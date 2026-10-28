@@ -1,6 +1,6 @@
 # Multitude task ledger
 
-Status as of 28 Oct 2026, 02:05 GMT. Owner "Claude" means Claude Code in this repo. Codex is the
+Status as of 28 Oct 2026, 09:20 GMT. Owner "Claude" means Claude Code in this repo. Codex is the
 reviewer for now (no live channel; reviews are run with the Codex CLI and recorded in
 `docs/reviews/`).
 
@@ -14,11 +14,13 @@ reviewer for now (no live channel; reviews are run with the Codex CLI and record
 | MT-06 | Static UI composition | Claude | done | superseded by the working app |
 | MT-07 | Close M0 and re-estimate | Claude | done | see `docs/STATUS.md` |
 | MT-08 | Browser-to-backend slice | Claude | done | load site, change parameter, generate, metrics, compare, autosave/reload |
-| MT-09 | Solar and passive/EWS study | Claude | in progress | solar done and checked; facade sun pending |
-| MT-10 | Portfolio demo and decision sheet | Claude | not started | |
+| MT-09 | Solar and passive/EWS study | Claude | in progress | solar done, checked and reviewed; facade sun pending |
+| MT-10 | Portfolio demo and decision sheet | Claude | sheet done; demo write-up next | `/sheet.html`; `test_sheet.py` |
 | MT-11 | Rhino Python client | Claude | done | verified in live Rhino 8 |
-| MT-12 | Rhino dockable panel (C#, hosts the web app) | Claude | done (macOS) | loaded in Rhino 8.15; generate + bake from inside the panel verified; Windows untested |
-| MT-13 | Codex review of the repo | Codex (run by Claude) | scheduled 04:07 | findings to `docs/reviews/` |
+| MT-12 | Rhino dockable panel (C#, hosts the web app) | Claude | done (macOS), fixes pending live test | first build verified live; review fixes built, need Rhino restart to test |
+| MT-13 | Codex review of the repo | Codex (run by Claude) | round 1 done and fixed; round 2 running | `docs/reviews/` |
+| MT-14 | Design repair (minimal change keeping locks) | Claude | done | `service.repair`, `test_repair.py` |
+| MT-15 | Facade sun per elevation | Claude | next | grounds strategies R1, R2, R6 |
 
 ## Task record template
 

@@ -125,6 +125,9 @@ and over a year our angles match pvlib (a separate open-source library) within 0
 **Then:** It took 13 s per option. Made it about 15 times faster (skip buildings whose shadow cannot
 reach the site, use a convex hull for convex footprints, use a spatial index). The results did not
 change, which is the check that the speed-up was safe.
+**Correction (after the Codex review):** "did not change" was true for the options I compared,
+but a fixed 150 m context cutoff that came before the speed-up could miss shade from tall distant
+buildings at low sun. See entry 22.
 **Lesson:** Validate with something that does not share your code. If both your test and your code
 come from the same misunderstanding, they agree and are both wrong.
 
@@ -216,3 +219,56 @@ then made sense: the best fix for FAR 3.51 was FAR 2.42 with a stepped south win
 it also raised sun on the open ground from 58% to 78%.
 **Lesson:** Search is only as good as the thing it optimises. Look at the top results and ask
 "would a designer agree this is the smallest change?" before trusting the metric.
+
+### 21. Codex review: a second model reads everything (28 Oct, 08:50)
+**Action:** At the agreed time, ran Codex CLI in read-only mode (`codex exec -s read-only`) with a
+written brief (`docs/reviews/codex-review-prompt.md`): what to read, where to look hardest, and an
+output format with severity, file, evidence and fix. The output landed in
+`docs/reviews/2026-10-28-codex-review.md`.
+**Result:** 15 findings: 3 high, 11 medium, 1 low. The three high ones were real and serious:
+- "Open a passage" cut a slot *along* the wing instead of *through* it. The court stayed closed.
+  My own screenshots showed a "passage" and I never checked it opened anything.
+- Locked buildings changed height when the floor-to-floor height changed. The lock check only
+  compared footprints and storeys, so it said "pass".
+- The study graph's geometry fingerprint left out building heights, so after a height change it
+  could reuse an old sun study and call it current. Codex showed a case where this flipped the verdict.
+**Lesson:** All my tests and evals passed while these bugs existed. Tests check what you thought
+of. A reviewer with different blind spots finds what you didn't. The brief matters: asking "where
+could a lock silently change?" is what led Codex to the height bug.
+
+### 22. Reproduce before fixing, then lock the fix in
+**Action:** For each finding I first reproduced it myself (for example, a 60 m square: every passage
+left two enclosed holes). Then I fixed it, then wrote a regression test that fails on the old code
+(`backend/tests/test_review_regressions.py`, 11 tests). I also strengthened the two evals that
+should have caught the bugs: E4 now checks that every applied passage really opens the court
+(37/37), and E5 now changes the floor height between parent and child.
+**A fix that caused a new problem:** removing the 150 m context cutoff (finding 7) made the sun
+study 3.7 s per option. I guessed at the cause, vectorised the wrong part, and saw no gain. Then I
+profiled: 90% of the time was merging shadow shapes that never needed merging. Result: 0.46 s,
+identical numbers.
+**Lesson:** Measure, don't guess. One profile run beat a whole guessed optimisation.
+Every finding is listed with its evidence in `docs/reviews/2026-10-28-response.md`, including the
+two Rhino fixes I could not verify live.
+
+### 23. Silence is not success (again)
+**Action:** A commit failed because of a lint error, but I had filtered the output through
+`grep "PASSED|FAIL"`, which matched neither line, so I saw nothing. Now commit commands end with
+`|| echo "COMMIT FAILED"`. Also, a Rhino test script failed silently because Rhino does not return
+errors from scripts that write to files. I now wrap test scripts in try/except and write the
+traceback to the result file.
+**Lesson:** Every check needs a visible "this failed" path. A filter or a tool that swallows output
+turns failures into silence, and silence looks like success.
+
+### 24. Decision sheet (MT-10)
+**Action:** Added a printable decision sheet per option (`/sheet.html?pid=..&oid=..`): plan drawn
+as SVG from real metres with north arrow, scale bar and sun hours; metrics, checks, strategies,
+declared brief, unknowns, data sources with checksums, the operation trace, and the alternatives
+considered. It is what a design team would file at the end of RIBA Stage 1 or 2.
+**Lesson:** The output a person keeps (the sheet) must carry the same honesty as the screen:
+"unassessed" and "declared" travel with the numbers.
+
+### 25. Review loop, round two
+**Action:** Asked Codex to review only the fixes (`git diff ff5ecde..HEAD`), judge each of its
+own findings as fixed, partial or wrong, and check my response document for overclaiming.
+**Lesson:** Review, fix, re-review is a loop with a stopping rule: stop when a round finds nothing
+new and serious, not after a fixed number of rounds.
