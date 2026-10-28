@@ -231,3 +231,4 @@ table.limits th.num { text-align: right; }
 .climate svg .month:hover .range { opacity: 1; }
 .climate svg .month:hover .hit { fill: #0000000a; }
 dl.facts.light { grid-template-columns: 140px 1fr; font-size: 11px; }
+.fill-row { display: flex; gap: 10px; align-items: center; margin: 4px 0 12px; }

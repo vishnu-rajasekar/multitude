@@ -152,8 +152,14 @@ def rotate(geom, deg: float):
 
 
 def mass_depth(poly: Polygon) -> float:
-    """Floorplate depth: short side of the minimum rotated rectangle."""
-    rect = list(poly.minimum_rotated_rectangle.exterior.coords)
-    a = math.dist(rect[0], rect[1])
-    b = math.dist(rect[1], rect[2])
-    return min(a, b)
+    """Floorplate depth: the plan's thickness, twice the radius of the largest circle inside it.
+
+    Same as the short side for a rectangle; for an L, a ring around a court or any wing shape it
+    is close to the wing's own depth, a little more at inside corners (a 10 m ring reads about
+    11.7 m), which is where plans really are deepest. (Until 29 Oct this was the short side of
+    the smallest rotated rectangle, which for a ring is the whole building's width.)
+    """
+    import shapely
+
+    line = shapely.maximum_inscribed_circle(poly, tolerance=0.01)
+    return 2 * line.length

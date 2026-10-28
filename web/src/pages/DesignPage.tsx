@@ -73,6 +73,10 @@ export function DesignPage({ s }: { s: Study }) {
           <button type="button" className={s.mode === 'develop' ? 'on' : ''} disabled={!v} onClick={() => s.setMode('develop')}>Develop this one</button>
         </div>
 
+        <div className="fill-row">
+          <button type="button" className="primary" disabled={!!s.busy} onClick={s.fillEnvelope}>Fill the envelope to the target</button>
+          <small className="dim">{s.brief?.target_floor_area_m2.value ? `target ${Math.round(s.brief.target_floor_area_m2.value).toLocaleString('en-GB')} m²` : 'no target: up to the zoning maximum'}</small>
+        </div>
         <div className="recipe">
           <div className="row2"><span>Type</span>
             <Seg value={p.family ?? 'court'} options={[['court', 'court block'], ['bars', 'parallel bars']]} onChange={(x) => set('family', x)} /></div>

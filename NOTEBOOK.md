@@ -451,3 +451,18 @@ climate, structure). 22 findings, 11 rated high. All reproduced, all fixed, most
 moved each ring's start point. Undo and redo now land on the same options every time.
 **Lesson:** for a rules engine, ask of every default "does this make the building bigger?". If
 yes, it needs evidence, not convenience.
+
+### 39. A recipe that starts from the rules: fill the envelope to the target
+**Action:** `fill.py` takes the zoning envelope's ground plan, cuts a court so wings stay within
+the brief's depth, stacks storeys up to the base height and set-back storeys above, then trims to
+the brief's target floor area (never above the zoning maximum), topping up with part of a storey
+so it lands just under the target.
+**A design choice made by numbers:** the first version reached the target by cutting storeys
+from a deep plan: 3 storeys covering 86% of the lot, 59% of open ground with 2 h of sun. The
+second thins the wings first and keeps the allowed height: 4 storeys around a bigger court, 76%
+sun, same floor area. Same rules, very different courtyard.
+**Bug found on the way:** plan depth was the short side of the smallest rotated rectangle, which
+for a ring around a court is the whole building's width. It is now the plan's thickness (twice
+the largest inscribed circle): unchanged for rectangles, honest for rings and L-shapes.
+**Process note:** Codex round 5 could not run (the Codex account hit its usage limit until about
+03:04). No credits were bought; the review waits.

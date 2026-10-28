@@ -70,7 +70,15 @@ with sync_playwright() as p:
     page.screenshot(path=out / "03-brief.png")
 
     # 4 Design: generate, repair, lock and develop.
-    page.get_by_role("button", name="Design →").click()
+    # The fill recipe: envelope filled to the brief's target, then the Design page.
+    page.get_by_role("button", name="Fill the envelope to this target →").click()
+    page.wait_for_selector(".verdict", timeout=60000)
+    page.locator("summary", has_text="Operations").click()
+    assert "recipe:fill_envelope" in page.locator(".trace").inner_text(), "fill did not run"
+    page.wait_for_timeout(1500)
+    page.screenshot(path=out / "04-fill.png")
+    page.locator("summary", has_text="Operations").click()
+    page.get_by_role("button", name="New option", exact=True).click()
     page.get_by_role("button", name="Generate", exact=True).click()
     page.wait_for_selector(".verdict", timeout=60000)
     page.wait_for_timeout(2500)
