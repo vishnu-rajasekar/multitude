@@ -1,0 +1,31 @@
+[
+  {
+    "file": "data/sample/raw/mappluto_lots.geojson",
+    "url": "https://services5.arcgis.com/GfwWNkhOj9bNBqoJ/arcgis/rest/services/MAPPLUTO/FeatureServer/0/query",
+    "params": {
+      "where": "1=1",
+      "geometry": "-73.88,40.6535,-73.865,40.66",
+      "geometryType": "esriGeometryEnvelope",
+      "inSR": 4326,
+      "outSR": 4326,
+      "spatialRel": "esriSpatialRelIntersects",
+      "outFields": "BBL,Address,LandUse,BldgClass,ZoneDist1,ZoneDist2,Overlay1,SPDist1,LotArea,LotFront,LotDepth,ResidFAR,CommFAR,FacilFAR,NumFloors,OwnerName,OwnerType,YearBuilt,BldgArea,Version",
+      "f": "geojson",
+      "resultRecordCount": 4000
+    },
+    "retrieved_utc": "2026-10-28T01:29:40+00:00",
+    "sha256": "6f325473f2ddf093f1b9afe7d1b5b117954803432add0557a8eef60b12f59ed9",
+    "feature_count": 791
+  },
+  {
+    "file": "data/sample/raw/building_footprints.geojson",
+    "url": "https://data.cityofnewyork.us/resource/5zhs-2jue.geojson",
+    "params": {
+      "$where": "within_box(the_geom, 40.66, -73.88, 40.6535, -73.865)",
+      "$limit": 20000
+    },
+    "retrieved_utc": "2026-10-28T01:29:46+00:00",
+    "sha256": "9e496a8bb4174f0e87569554a25499e9903c71dcfdc5496b2674966a5bfee1df",
+    "feature_count": 741
+  }
+]

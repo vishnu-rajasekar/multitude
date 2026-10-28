@@ -1,0 +1,207 @@
+"""Authoritative geometric metrics and screening checks for a design option.
+
+Definitions (frozen for the pilot, see docs/CONTRACTS.md):
+- site area: area of the lot polygon in EPSG:32118.
+- GFA (geometric): for each storey level, area of the union of masses present at that level,
+  summed over levels. Overlaps are never counted twice. Every storey counts its full footprint;
+  no zoning exclusions are applied.
+- geometric FAR: GFA / site area. Not a statutory zoning floor area calculation.
+- coverage: union of all footprints / site area.
+- open ground: site minus the footprint union. Not automatically usable or accessible space.
+- facade area by facing: exterior boundary length of each storey's union, binned by the compass
+  facing of its outward normal, times floor-to-floor height. Walls on the lot line are included and
+  flagged; party walls with neighbours are not deducted.
+"""
+
+from __future__ import annotations
+
+import math
+import time
+
+from shapely.geometry import Point, Polygon
+from shapely.geometry.polygon import orient
+from shapely.ops import unary_union
+
+from .contracts import Brief, Check, DesignOption, Metric, StudyRun
+from .geometry import facing_of, mass_depth, polygons, to_polygon
+
+ADAPTER_VERSION = "metrics/0.1.0"
+
+
+def level_unions(option: DesignOption) -> list[Polygon]:
+    """Union of footprints present at each storey, from ground upward."""
+    if not option.masses:
+        return []
+    top = max(m.floors for m in option.masses)
+    out = []
+    for lvl in range(top):
+        present = [to_polygon(m.footprint) for m in option.masses if m.floors > lvl]
+        out.append(unary_union(present))
+    return out
+
+
+def gfa(option: DesignOption) -> float:
+    return sum(u.area for u in level_unions(option))
+
+
+def facade_by_facing(option: DesignOption, ftf: float, site: Polygon) -> tuple[dict, float]:
+    """Facade area (m2) per facing, and the part of it that lies on the lot line."""
+    areas = {"N": 0.0, "E": 0.0, "S": 0.0, "W": 0.0}
+    on_lot_line = 0.0
+    edge = site.exterior.buffer(0.05)
+    for u in level_unions(option):
+        for poly in polygons(u):
+            # orient() makes the exterior CCW and holes CW, so for every ring the right-hand
+            # normal points away from the building: outward, or into the court for holes.
+            p = orient(poly, 1.0)
+            for ring in [p.exterior, *p.interiors]:
+                c = list(ring.coords)
+                for a, b in zip(c[:-1], c[1:]):
+                    L = math.dist(a, b)
+                    if L < 1e-6:
+                        continue
+                    areas[facing_of(b[0] - a[0], b[1] - a[1])] += L * ftf
+                    if edge.contains(Point((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)):
+                        on_lot_line += L * ftf
+    return areas, on_lot_line
+
+
+def run_metrics(option: DesignOption, site: Polygon, brief: Brief, input_hash: str,
+                parent: DesignOption | None = None) -> StudyRun:
+    t0 = time.perf_counter()
+    ftf = brief.floor_to_floor_m
+    site_area = site.area
+    metrics: list[Metric] = []
+    checks: list[Check] = []
+
+    def M(key, label, value, unit, kind, note=""):
+        metrics.append(Metric(key=key, label=label, value=value, unit=unit, kind=kind, note=note))
+
+    M("site_area", "Site area", site_area, "m2", "geometric", "Lot polygon, EPSG:32118")
+    if not option.generated:
+        checks.append(Check(key="generated", label="Option generated", assessment="fail",
+                            kind="geometric", basis=option.method_version,
+                            explanation="The grammar could not produce this option. See trace."))
+        return StudyRun(study="metrics", adapter_version=ADAPTER_VERSION, option_id=option.id,
+                        input_hash=input_hash, exec_state="ok",
+                        runtime_ms=(time.perf_counter() - t0) * 1000, metrics=metrics,
+                        checks=checks)
+
+    polys = [to_polygon(m.footprint) for m in option.masses]
+    footprint = unary_union(polys)
+    total_gfa = gfa(option)
+    far = total_gfa / site_area
+    cover = footprint.area / site_area
+    open_ground = site.difference(footprint).area
+    top_h = max(m.height_m for m in option.masses)
+
+    M("gfa", "Gross floor area (geometric)", total_gfa, "m2", "geometric",
+      "Every storey counts its full footprint. No zoning exclusions.")
+    M("far", "FAR (geometric)", far, "ratio", "geometric", "GFA / site area. Not a zoning calculation.")
+    M("coverage", "Ground coverage", cover, "ratio", "geometric")
+    M("open_ground", "Open ground", open_ground, "m2", "geometric",
+      "Geometric remainder. Not automatically usable or accessible.")
+    M("max_height", "Tallest mass", top_h, "m", "geometric")
+    M("storeys", "Storeys (max)", max(m.floors for m in option.masses), "count", "geometric")
+
+    a_unit, n2g = brief.avg_unit_gia_m2.value, brief.net_to_gross.value
+    units = None if (a_unit is None or n2g is None) else total_gfa * n2g / a_unit
+    M("units_est", "Homes (estimate)", units, "count", "rule_of_thumb",
+      f"GFA x {n2g} net-to-gross / {a_unit} m2 average home. Not a unit layout.")
+
+    facades, lot_line = facade_by_facing(option, ftf, site)
+    for f in ("N", "E", "S", "W"):
+        M(f"facade_{f}", f"Facade area facing {f}", facades[f], "m2", "geometric",
+          "Includes court walls. Openings not deducted.")
+    M("facade_lot_line", "Facade on the lot line", lot_line, "m2", "geometric",
+      "May be a party wall or need fire-rated construction. Not assessed.")
+    roof = sum(to_polygon(m.footprint).area for m in option.masses)
+    M("roof_area", "Roof area", roof, "m2", "geometric")
+
+    # Checks ---------------------------------------------------------------
+    cap = brief.planning_far_cap.value
+    if cap is None:
+        checks.append(Check(key="far_cap", label="FAR within declared cap", assessment="unassessed",
+                            value=far, kind="declared", basis=brief.planning_far_cap.source,
+                            explanation="No FAR cap declared."))
+    else:
+        checks.append(Check(
+            key="far_cap", label="FAR within declared cap",
+            assessment="pass" if far <= cap + 1e-9 else "fail", value=far, threshold=cap,
+            unit="ratio", kind="declared", basis=brief.planning_far_cap.source,
+            explanation=f"Geometric FAR {far:.2f} vs declared cap {cap:.2f}. "
+                        f"Statutory zoning floor area is not calculated."))
+    hmax = brief.max_height_m.value
+    checks.append(Check(
+        key="height_cap", label="Height within declared limit",
+        assessment="unassessed" if hmax is None else ("pass" if top_h <= hmax else "fail"),
+        value=top_h, threshold=hmax, unit="m", kind="declared", basis=brief.max_height_m.source,
+        explanation="No height limit declared; zoning height rules are not encoded."
+        if hmax is None else f"Tallest mass {top_h:.1f} m vs declared {hmax:.1f} m."))
+    dmax = brief.max_floorplate_depth_m.value
+    depths = {m.id: mass_depth(to_polygon(m.footprint)) for m in option.masses}
+    worst = max(depths, key=depths.get)
+    checks.append(Check(
+        key="depth", label="Floorplate depth screen",
+        assessment="pass" if depths[worst] <= dmax + 1e-6 else "fail",
+        value=depths[worst], threshold=dmax, unit="m", kind="rule_of_thumb",
+        basis=brief.max_floorplate_depth_m.source,
+        explanation=f"Deepest mass {worst} is {depths[worst]:.1f} m. A pass does not prove good "
+                    f"daylight or ventilation; a fail is a prompt to investigate."))
+    checks.append(Check(
+        key="inside_lot", label="All geometry inside the lot",
+        assessment="pass" if footprint.difference(site).area < 0.01 else "fail",
+        value=footprint.difference(site).area, threshold=0.01, unit="m2", kind="geometric",
+        basis="Hard rule", explanation="Generated masses must not cross the lot line."))
+    overlap = sum(p.area for p in polys) - footprint.area
+    checks.append(Check(
+        key="no_overlap", label="Masses do not overlap",
+        assessment="pass" if overlap < 0.05 else "fail", value=overlap, threshold=0.05, unit="m2",
+        kind="geometric", basis="Hard rule", explanation="Overlapping masses would double count."))
+
+    if option.family == "court":
+        court = [h for p in polygons(footprint) for h in p.interiors]
+        if court:
+            cpoly = Polygon(max(court, key=lambda r: Polygon(r).area))
+            w = mass_depth(cpoly)
+            M("court_area", "Court area", cpoly.area, "m2", "geometric")
+            M("court_width", "Court width (narrow side)", w, "m", "geometric")
+            M("court_hw", "Court height / width", top_h / w if w else None, "ratio", "geometric",
+              "Higher means a deeper, darker court.")
+        else:
+            M("court_area", "Court area", None, "m2", "geometric",
+              "Court is open to one side (passage) or absent, so no enclosed court polygon.")
+    if option.family == "bars":
+        bars = [to_polygon(m.footprint) for m in option.masses if m.role == "bar"]
+        gaps = [bars[i].distance(bars[j]) for i in range(len(bars)) for j in range(i + 1, len(bars))
+                if bars[i].distance(bars[j]) > 0.5]
+        if gaps:
+            g = min(gaps)
+            ratio = g / top_h
+            need = brief.min_bar_spacing_ratio.value
+            M("bar_gap", "Smallest gap between bars", g, "m", "geometric")
+            checks.append(Check(
+                key="bar_spacing", label="Bar spacing / height",
+                assessment="pass" if need is None or ratio >= need - 1e-6 else "fail",
+                value=ratio, threshold=need, unit="ratio", kind="rule_of_thumb",
+                basis=brief.min_bar_spacing_ratio.source,
+                explanation=f"Gap {g:.1f} m over tallest mass {top_h:.1f} m."))
+
+    if option.locks:
+        ok = parent is not None and all(
+            any(pm.id == lid and pm.footprint == m.footprint and pm.floors == m.floors
+                for pm in parent.masses)
+            for lid in option.locks for m in option.masses if m.id == lid
+        ) and all(any(m.id == lid for m in option.masses) for lid in option.locks)
+        checks.append(Check(
+            key="locks", label="Locked masses unchanged",
+            assessment="pass" if ok else "fail", kind="geometric", basis="User locks",
+            explanation="Every locked mass is present with identical footprint and storeys."
+            if ok else "A locked mass is missing or changed."))
+
+    return StudyRun(
+        study="metrics", adapter_version=ADAPTER_VERSION, option_id=option.id,
+        input_hash=input_hash, exec_state="ok", runtime_ms=(time.perf_counter() - t0) * 1000,
+        metrics=metrics, checks=checks,
+        assumptions=[f"Floor to floor {ftf} m", "Flat ground", "No zoning area exclusions"],
+    )
