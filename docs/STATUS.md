@@ -19,6 +19,7 @@
 | API + service | FastAPI over explicit commands; projects autosaved as JSON and reload as current. | `backend/tests/test_api.py` |
 | Web app (MT-06/08) | React + TypeScript + MapLibre; sites, brief, design, explore/develop modes, locks, metrics, checks, sun map, strategies, trace, compare tray. | Headless Chrome run, no console errors; `docs/screens/01-04` |
 | Rhino (MT-11) | Rhino 8 Python client bakes an option from the API onto named layers with mass IDs as user text. | Run in live Rhino 8: 4 closed solids in metres; `docs/screens/05-rhino-bake.jpg` |
+| Rhino panel (MT-12) | C# Rhino 8 plugin: dockable panel hosting the React app; bake via `multitude://` link interception. | Loaded in live Rhino 8.15; generated and baked from inside the panel (6 masses, 31 context) |
 | Harness | `scripts/check.sh` (lint, tests, contract drift, web build, evals); git pre-commit hook runs the fast checks. | Hook has already blocked two bad commits |
 
 ## Not done / known limits
@@ -30,14 +31,13 @@
 - Facade sun exposure (per elevation, with context) is not calculated yet; strategies say so.
 - Party walls are not deducted from facade area; lot-line walls are reported separately.
 - Court width uses the narrow side of the court's bounding rectangle; misleading for L-shaped courts.
-- Rhino dockable panel (C#) not built yet (MT-12). The Python client works.
+- Rhino panel tested on macOS only; Windows (WebView2) untested.
 - Printable decision sheet / export not built yet (MT-10).
 - No user testing yet. No second-site transfer test (all three lots were in view when rules were written).
 - Codex review not yet run (scheduled after 04:07).
 
 ## Next actions (in order)
 
-1. MT-12: C# Rhino 8 plugin with a dockable panel hosting the web app and baking via the bridge.
-2. Codex review of the whole repo (after 04:07), then fix findings.
-3. MT-10: printable decision sheet for the selected option; README demo script.
-4. Facade sun hours per elevation to ground the R1/R2/R6 strategies.
+1. Codex review of the whole repo (after 04:07), then fix findings.
+2. MT-10: printable decision sheet for the selected option; README demo script.
+3. Facade sun hours per elevation to ground the R1/R2/R6 strategies.

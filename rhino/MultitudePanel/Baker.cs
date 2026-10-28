@@ -1,0 +1,114 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Linq;
+using System.Net.Http;
+using System.Text.Json;
+using Rhino;
+using Rhino.DocObjects;
+using Rhino.Geometry;
+
+namespace MultitudeRhino;
+
+/// <summary>
+/// Draws a Multitude option in Rhino from GET /api/projects/{pid}/options/{oid}/rhino.
+/// Same layers and user text as rhino/multitude_rhino.py. No geometry is computed here.
+/// </summary>
+public static class Baker
+{
+    public static JsonElement Fetch(string pid, string oid)
+    {
+        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
+        var url = $"{MultitudePlugIn.BaseUrl}/api/projects/{Uri.EscapeDataString(pid)}/options/{Uri.EscapeDataString(oid)}/rhino";
+        var text = http.GetStringAsync(url).GetAwaiter().GetResult();
+        return JsonDocument.Parse(text).RootElement.Clone();
+    }
+
+    public static string Bake(RhinoDoc doc, JsonElement payload)
+    {
+        var scale = RhinoMath.UnitScale(UnitSystem.Meters, doc.ModelUnitSystem);
+        var option = payload.GetProperty("option");
+        var oid = option.GetProperty("id").GetString()!;
+        var site = Layer(doc, "Multitude::Site", Color.Black);
+        var ctx = Layer(doc, "Multitude::Context", Color.FromArgb(200, 200, 200));
+        var opt = Layer(doc, "Multitude::Option " + oid, Color.Black);
+        var locked = Layer(doc, $"Multitude::Option {oid}::Locked", Color.FromArgb(70, 70, 70));
+        foreach (var idx in new[] { site, opt, locked, ctx }) Clear(doc, idx);
+
+        var undo = doc.BeginUndoRecord("Multitude bake " + oid);
+        try
+        {
+            var sa = new ObjectAttributes { LayerIndex = site, Name = "site " + option.GetProperty("site_bbl").GetString() };
+            doc.Objects.AddCurve(Curve(payload.GetProperty("site")[0], scale), sa);
+
+            var masses = 0;
+            foreach (var m in payload.GetProperty("masses").EnumerateArray())
+            {
+                var isLocked = m.GetProperty("locked").GetBoolean();
+                var ext = Extrude(m.GetProperty("footprint"), m.GetProperty("base_m").GetDouble(),
+                    m.GetProperty("height_m").GetDouble(), scale);
+                if (ext is null) continue;
+                var id = m.GetProperty("id").GetString()!;
+                var a = new ObjectAttributes { LayerIndex = isLocked ? locked : opt, Name = id };
+                a.SetUserString("multitude.option", oid);
+                a.SetUserString("multitude.mass", id);
+                a.SetUserString("multitude.floors", m.GetProperty("floors").GetInt32().ToString());
+                a.SetUserString("multitude.locked", isLocked.ToString());
+                doc.Objects.AddExtrusion(ext, a);
+                masses++;
+            }
+
+            var context = 0;
+            foreach (var c in payload.GetProperty("context").EnumerateArray())
+            {
+                var h = c.GetProperty("height_m");
+                if (h.ValueKind == JsonValueKind.Null) continue; // unknown height: not drawn, never as zero
+                var ext = Extrude(c.GetProperty("footprint"), 0, h.GetDouble(), scale);
+                if (ext is null) continue;
+                doc.Objects.AddExtrusion(ext, new ObjectAttributes { LayerIndex = ctx });
+                context++;
+            }
+            doc.Views.Redraw();
+            var note = Math.Abs(scale - 1.0) < 1e-12 ? "" : $" (scaled from metres by {scale:g})";
+            return $"Baked {oid}: {masses} masses, {context} context buildings{note}";
+        }
+        finally
+        {
+            doc.EndUndoRecord(undo);
+        }
+    }
+
+    private static int Layer(RhinoDoc doc, string path, Color color)
+    {
+        var idx = doc.Layers.FindByFullPath(path, -1);
+        if (idx >= 0) return idx;
+        var parent = Guid.Empty;
+        var cut = path.LastIndexOf("::", StringComparison.Ordinal);
+        if (cut > 0) parent = doc.Layers[Layer(doc, path[..cut], color)].Id;
+        var name = cut > 0 ? path[(cut + 2)..] : path;
+        return doc.Layers.Add(new Rhino.DocObjects.Layer { Name = name, Color = color, ParentLayerId = parent });
+    }
+
+    private static void Clear(RhinoDoc doc, int layerIndex)
+    {
+        foreach (var o in doc.Objects.FindByLayer(doc.Layers[layerIndex]) ?? Array.Empty<RhinoObject>())
+            doc.Objects.Delete(o, true);
+    }
+
+    private static PolylineCurve Curve(JsonElement ring, double scale)
+    {
+        var pts = ring.EnumerateArray()
+            .Select(p => new Point3d(p[0].GetDouble() * scale, p[1].GetDouble() * scale, 0));
+        return new PolylineCurve(pts);
+    }
+
+    private static Extrusion? Extrude(JsonElement rings, double baseM, double heightM, double scale)
+    {
+        var crv = Curve(rings[0], scale);
+        if (crv.ClosedCurveOrientation(Vector3d.ZAxis) == CurveOrientation.Clockwise) crv.Reverse();
+        var ext = Extrusion.Create(crv, heightM * scale, true);
+        if (ext is null) return null;
+        if (baseM != 0) ext.Translate(0, 0, baseM * scale);
+        return ext;
+    }
+}
