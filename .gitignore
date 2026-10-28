@@ -8,3 +8,4 @@ dist/
 data/raw/
 *.sqlite
 .env
+data/projects/

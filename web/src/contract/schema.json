@@ -76,6 +76,17 @@
      "type": "string"
     }
    },
+   "required": [
+    "use",
+    "planning_far_cap",
+    "max_height_m",
+    "floor_to_floor_m",
+    "avg_unit_gia_m2",
+    "net_to_gross",
+    "max_floorplate_depth_m",
+    "min_court_width_m",
+    "min_bar_spacing_ratio"
+   ],
    "title": "Brief",
    "type": "object"
   },
@@ -143,6 +154,9 @@
     "key",
     "label",
     "assessment",
+    "value",
+    "threshold",
+    "unit",
     "kind",
     "basis",
     "explanation"
@@ -177,7 +191,8 @@
    "required": [
     "value",
     "unit",
-    "source"
+    "source",
+    "verified"
    ],
    "title": "Declared",
    "type": "object"
@@ -243,8 +258,10 @@
    "required": [
     "id",
     "site_bbl",
+    "parent_id",
     "family",
     "params",
+    "locks",
     "method_version",
     "masses",
     "trace",
@@ -342,6 +359,18 @@
      "default": null
     }
    },
+   "required": [
+    "family",
+    "floors",
+    "depth_m",
+    "edge_offset_m",
+    "passage_side",
+    "passage_width_m",
+    "step_side",
+    "step_floors",
+    "bar_axis",
+    "connector"
+   ],
    "title": "DesignParams",
    "type": "object"
   },
@@ -469,8 +498,10 @@
     "id",
     "role",
     "footprint",
+    "base_m",
     "floors",
     "height_m",
+    "locked",
     "created_by"
    ],
    "title": "Mass",
@@ -517,7 +548,8 @@
     "label",
     "value",
     "unit",
-    "kind"
+    "kind",
+    "note"
    ],
    "title": "Metric",
    "type": "object"
@@ -549,7 +581,8 @@
     "op",
     "params",
     "applied",
-    "reason"
+    "reason",
+    "masses_out"
    ],
    "title": "OperationRecord",
    "type": "object"
@@ -694,10 +727,20 @@
     }
    },
    "required": [
+    "schema_version",
     "id",
     "name",
     "created_utc",
-    "site_bbl"
+    "site_bbl",
+    "brief",
+    "options",
+    "runs",
+    "run_hashes",
+    "history",
+    "compare",
+    "selected",
+    "data_sources",
+    "log"
    ],
    "title": "Project",
    "type": "object"
@@ -970,7 +1013,14 @@
     "option_id",
     "input_hash",
     "exec_state",
-    "runtime_ms"
+    "freshness",
+    "runtime_ms",
+    "error",
+    "metrics",
+    "checks",
+    "findings",
+    "assumptions",
+    "data"
    ],
    "title": "StudyRun",
    "type": "object"

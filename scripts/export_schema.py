@@ -8,14 +8,13 @@ import json
 import sys
 from pathlib import Path
 
-from pydantic import BaseModel
 
 from multitude import contracts as c
 
 OUT = Path(__file__).resolve().parents[1] / "web" / "src" / "contract" / "schema.json"
 
 
-class Contracts(BaseModel):
+class Contracts(c.BaseModel):
     """Root that references every exchanged type, so all of them land in $defs."""
 
     project: c.Project
@@ -41,7 +40,7 @@ def _strip_property_titles(node):
 
 
 def build() -> str:
-    schema = Contracts.model_json_schema()
+    schema = Contracts.model_json_schema(mode="serialization")
     _strip_property_titles(schema)
     schema["title"] = "Contracts"
     schema["description"] = f"Generated from backend/multitude/contracts.py ({c.SCHEMA_VERSION})"

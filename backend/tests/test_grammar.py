@@ -1,11 +1,12 @@
 """Grammar behaviour on the real candidate sites."""
 
+from shapely.ops import unary_union
+
 from multitude.contracts import Brief, DesignParams
 from multitude.geometry import to_polygon
 from multitude.grammar import generate
 from multitude.metrics import run_metrics
 from multitude.sites import site_polygon
-from shapely.ops import unary_union
 
 ELTON, EGAN, ASHFORD = "3044480001", "3044520130", "3044460100"
 
