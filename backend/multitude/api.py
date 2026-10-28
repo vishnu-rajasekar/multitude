@@ -1,0 +1,146 @@
+"""HTTP API. Thin: validates input, calls service commands, shapes responses for clients.
+
+Run: uv run uvicorn multitude.api:app --reload --port 8000
+"""
+
+from __future__ import annotations
+
+from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel
+
+from . import service
+from .contracts import SCHEMA_VERSION, Brief, DesignParams
+from .sites import candidates, study_area
+
+app = FastAPI(title="Multitude API", version="0.1.0")
+app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+
+
+class NewProject(BaseModel):
+    name: str = "Untitled study"
+    site_bbl: str
+    brief: Brief | None = None
+
+
+class NewOption(BaseModel):
+    params: DesignParams
+    locks: list[str] = []
+    parent_id: str | None = None
+
+
+class Explore(BaseModel):
+    budget: int = 40
+    seed: int = 1
+
+
+class Compare(BaseModel):
+    option_ids: list[str]
+
+
+def _project(pid: str):
+    try:
+        return service.get(pid)
+    except KeyError:
+        raise HTTPException(404, f"No project {pid}") from None
+
+
+def _option_view(p, oid: str) -> dict:
+    opt = p.options[oid]
+    runs = p.runs.get(oid, {})
+    view = {"option": opt.model_dump(), "geojson": service.option_geojson(opt),
+            "runs": {k: r.model_dump(exclude={"data"}) for k, r in runs.items()},
+            "freshness": service.freshness(p.id).get(oid, {})}
+    if "solar" in runs:
+        view["solar_points"] = service.solar_points_geojson(runs["solar"])
+    return view
+
+
+@app.get("/api/health")
+def health():
+    return {"ok": True, "schema": SCHEMA_VERSION}
+
+
+@app.get("/api/study-area")
+def get_study_area():
+    sa = study_area()
+    return {"study_area": sa["study_area"], "crs": sa["crs"], "local_origin": sa["local_origin"],
+            "sources": sa["sources"], "notes": sa["notes"],
+            "candidates": [c.model_dump() for c in candidates()],
+            "candidates_geojson": {
+                "type": "FeatureCollection",
+                "features": [{"type": "Feature", "geometry": service.local_to_wgs84(
+                    service.site_polygon(c.bbl)), "properties": {"bbl": c.bbl,
+                                                                 "address": c.address}}
+                    for c in candidates()]},
+            "context": service.context_geojson()}
+
+
+@app.post("/api/sites/appraisal")
+def appraisal(brief: Brief | None = None):
+    return [a.model_dump() for a in service.appraise_sites(brief)]
+
+
+@app.get("/api/projects")
+def projects():
+    return service.list_saved()
+
+
+@app.post("/api/projects")
+def create(body: NewProject):
+    try:
+        return service.create_project(body.name, body.site_bbl, body.brief).model_dump()
+    except KeyError:
+        raise HTTPException(404, f"Unknown lot {body.site_bbl}") from None
+
+
+@app.get("/api/projects/{pid}")
+def project(pid: str):
+    p = _project(pid)
+    return {"project": p.model_dump(exclude={"runs", "history"}),
+            "history": [r.model_dump(exclude={"data"}) for r in p.history],
+            "freshness": service.freshness(pid)}
+
+
+@app.post("/api/projects/{pid}/options")
+def new_option(pid: str, body: NewOption):
+    p = _project(pid)
+    try:
+        opt, info = service.generate_option(pid, body.params, body.locks, body.parent_id)
+    except KeyError as e:
+        raise HTTPException(404, f"Unknown option {e}") from None
+    return {**_option_view(p, opt.id), "refresh": info.model_dump()}
+
+
+@app.get("/api/projects/{pid}/options/{oid}")
+def option(pid: str, oid: str):
+    p = _project(pid)
+    if oid not in p.options:
+        raise HTTPException(404, f"No option {oid}")
+    return _option_view(p, oid)
+
+
+@app.put("/api/projects/{pid}/brief")
+def brief(pid: str, body: Brief):
+    _project(pid)
+    return [i.model_dump() for i in service.update_brief(pid, body)]
+
+
+@app.put("/api/projects/{pid}/compare")
+def compare(pid: str, body: Compare):
+    _project(pid)
+    return service.set_compare(pid, body.option_ids).compare
+
+
+@app.post("/api/projects/{pid}/explore")
+def explore(pid: str, body: Explore):
+    _project(pid)
+    return service.explore(pid, body.budget, body.seed)
+
+
+@app.get("/api/projects/{pid}/options/{oid}/rhino")
+def rhino(pid: str, oid: str):
+    p = _project(pid)
+    if oid not in p.options:
+        raise HTTPException(404, f"No option {oid}")
+    return service.rhino_payload(pid, oid)
