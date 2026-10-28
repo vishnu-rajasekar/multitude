@@ -34,6 +34,23 @@ export interface PreparedSite {
 
 export type Track = 'standard' | 'qualifying_affordable'
 
+export interface ClimateSummary {
+  station: string
+  source: { url: string; sha256: string; description: string }
+  annual_mean_c: number
+  monthly: { month: string; mean_c: number; mean_max_c: number; mean_min_c: number }[]
+  summer_daily_range_k: number
+  heating_degree_days_18: number
+  cooling_degree_days_18: number
+  hours_above_26c: number
+  ventilation_hours: number
+  ventilation_share: number
+  summer_cool_night_share: number
+  wind_summer: { prevailing: string; mean_speed_ms: number | null }
+  wind_winter: { prevailing: string; mean_speed_ms: number | null }
+  annual_ghi_kwh_m2: number
+}
+
 export interface VerbSpec {
   name: string
   group: 'add' | 'displace' | 'subtract' | 'aggregate'
@@ -50,7 +67,7 @@ export interface LocalSite {
 export interface OptionView {
   option: DesignOption
   geojson: Fc
-  runs: Partial<Record<'metrics' | 'solar' | 'strategies', StudyRun>>
+  runs: Partial<Record<'metrics' | 'solar' | 'strategies' | 'structure', StudyRun>>
   freshness: Freshness
   solar_points?: Record<string, Fc>
   refresh?: RefreshInfo
@@ -122,6 +139,7 @@ export const api = {
   studyArea: () => call<StudyArea>('GET', '/study-area'),
   city: () => call<Fc>('GET', '/city/candidates'),
   prepare: (bbl: string) => call<PreparedSite>('POST', `/sites/${bbl}/prepare`),
+  climate: () => call<ClimateSummary>('GET', '/climate'),
   verbs: () => call<VerbSpec[]>('GET', '/verbs'),
   applyVerb: (pid: string, oid: string, verb: string, targets: string[], params: Record<string, number | string>) =>
     call<OptionView>('POST', `/projects/${pid}/options/${oid}/verb`, { verb, targets, params }),

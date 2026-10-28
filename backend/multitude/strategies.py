@@ -15,8 +15,8 @@ from datetime import datetime
 from .contracts import Declared, DesignOption, Finding, StudyRun
 from .solar import TZ, sun_position
 
-ADAPTER_VERSION = "strategies/0.2.0"
-RULES_VERSION = "rules/0.2.0"
+ADAPTER_VERSION = "strategies/0.3.0"
+RULES_VERSION = "rules/0.3.0"
 
 CLIMATE = {
     "koppen": Declared(
@@ -36,6 +36,18 @@ METRIC_KEYS = ("facade_N", "facade_E", "facade_S", "facade_W", "court_hw", "cour
 CHECK_KEYS = ("depth",)
 SOLAR_KEYS = ("sun2h_mar21", "sun2h_dec21", "facade_sun_S_jun21", "facade_sun_S_dec21",
               "facade_sun_E_jun21", "facade_sun_W_jun21")
+
+
+def weather_used() -> dict:
+    """The weather-file values the rules read (the study graph hashes exactly these)."""
+    from .climate import summary
+
+    c = summary()
+    return {k: c[k] for k in ("ventilation_hours", "ventilation_share", "summer_daily_range_k",
+                              "summer_cool_night_share", "heating_degree_days_18")} | {
+        "wind_summer": c["wind_summer"]["prevailing"],
+        "wind_summer_ms": c["wind_summer"]["mean_speed_ms"],
+        "source_sha256": c["source"]["sha256"]}
 
 
 def _noon_altitudes(lat: float, lon: float) -> dict[str, float]:
@@ -137,44 +149,68 @@ def run_strategies(option: DesignOption, metrics: dict, checks: dict, solar: dic
 
     # R4 Natural ventilation / dual aspect --------------------------------------------
     depth = checks.get("depth")
+    w = weather_used()
     add(rule_id="R4-cross-ventilation", title="Dual-aspect homes with cross ventilation",
         applies="unassessed" if depth is None else depth, target="whole option",
         conditions=["Floorplate depth screen: "
-                    f"{'not run' if depth is None else depth} (rule of thumb, 14 m)"],
+                    f"{'not run' if depth is None else depth} (rule of thumb, 14 m)",
+                    f"Outdoor air usable for ventilation {w['ventilation_hours']:.0f} h a year "
+                    f"({w['ventilation_share']:.0%}): 18 to 26 C, dew point 17 C or less "
+                    "(calculated from TMY3)",
+                    f"Summer wind mostly from {w['wind_summer']}, "
+                    f"{w['wind_summer_ms']:.1f} m/s mean at the airport (calculated)"],
         missing_inputs=["Street noise and air quality", "Window opening and security strategy",
-                        "Weather-based ventilation hours"],
-        action="Plan homes through the depth of the wing so most have two aspects.",
+                        "Wind at the site (the airport is open; streets slow the wind)"],
+        action="Plan homes through the depth of the wing so most have two aspects; put larger "
+               f"openings on the {w['wind_summer']}-facing side for summer breezes.",
         mechanism="Wind pressure difference across a shallow plan drives air through openings "
                   "on opposite facades.",
-        calculated="Mass depth from geometry only.",
-        next_check="Opening areas and a simple ventilation-hours estimate from an NYC EPW.",
-        source="Common rule of thumb for naturally ventilated housing (about 12 to 14 m).")
+        calculated="Mass depth from geometry; ventilation hours and summer wind from the TMY3 "
+                   "weather file.",
+        next_check="Opening areas per home and a single-zone ventilation estimate.",
+        source="Common rule of thumb for naturally ventilated housing (about 12 to 14 m); "
+               "NREL TMY3 New York JFK.")
 
     # R5 Thermal mass -----------------------------------------------------------------
+    rng, cool = w["summer_daily_range_k"], w["summer_cool_night_share"]
+    ok = rng >= 6 and cool >= 0.3
     add(rule_id="R5-exposed-thermal-mass", title="Exposed thermal mass inside the insulation",
-        applies="unassessed", target="floors and internal walls",
-        conditions=["Climate zone 4A, Koppen Cfa near Dfa (declared)",
-                    "Diurnal temperature range not yet known"],
-        missing_inputs=["Weather file for diurnal range", "Night ventilation possibility",
-                        "Structural system (concrete or timber)"],
-        action="If the diurnal swing and night ventilation support it, expose concrete floor "
-               "soffits or masonry internal walls, with insulation outside the mass.",
+        applies="pass" if ok else "fail", target="floors and internal walls",
+        conditions=[f"Summer daily temperature range {rng:.1f} K (calculated from TMY3). Mass "
+                    "helps most above about 10 K, somewhat from 6 K.",
+                    f"Summer night hours below 20 C: {cool:.0%} (calculated). Night flushing "
+                    "needs cool nights; suggested when at least 30%."],
+        missing_inputs=["Structural system (concrete or timber)", "Night ventilation openings",
+                        "Internal heat gains"],
+        action="Expose concrete soffits or masonry internal walls, with insulation outside the "
+               "mass, and plan secure night ventilation." if ok else
+               "Do not rely on passive night flushing: summer nights are mostly too warm. Mass "
+               "can still steady temperatures if paired with mechanical night cooling or "
+               "ceiling fans; check before choosing a heavy structure for this reason.",
         mechanism="Mass absorbs heat in the day and releases it at night, smoothing peaks. It "
-                  "only helps if the stored heat can be flushed out.",
-        calculated="Nothing yet. This is a prompt, not a recommendation.",
-        next_check="Load an NYC EPW, compute summer diurnal range and night cooling hours.",
-        source="yourhome.gov.au/passive-design/thermal-mass")
+                  "only helps if the stored heat can be flushed out at night.",
+        calculated="Summer daily range and cool night hours from the NREL TMY3 JFK file.",
+        next_check="A simple hourly model of one top-floor home with and without exposed mass.",
+        source="Diurnal range rule of thumb (e.g. Givoni, Climate Considerations in Building "
+               "and Urban Design, 1998); yourhome.gov.au/passive-design/thermal-mass")
 
     # R6 Trombe wall -----------------------------------------------------------------
+    s_dec = solar.get("facade_sun_S_dec21")
+    hdd = w["heating_degree_days_18"]
     add(rule_id="R6-trombe-wall", title="Trombe wall on south facade",
-        applies="unassessed", target="S facades",
-        conditions=[f"South facade area {fac['S']:.0f} m2",
+        applies="not_applicable" if fac["S"] == 0 else (
+            "unassessed" if s_dec is None else ("pass" if hdd >= 2000 and s_dec >= 3 else "fail")),
+        target="S facades",
+        conditions=[f"Heating degree days (18 C) {hdd:.0f} (calculated from TMY3); "
+                    "heating-led above about 2,000",
+                    f"South facade area {fac['S']:.0f} m2",
                     f"Winter sun on south walls: {hrs('facade_sun_S_dec21')} on 21 Dec "
-                    "(calculated, with context)"],
-        missing_inputs=["Heating demand", "Summer overheating control",
+                    "(calculated, with context). Suggested when at least 3 h."],
+        missing_inputs=["Heating demand of the homes behind the wall", "Summer overheating control",
                         "Conflict with windows of homes"],
-        action="Not suggested yet. Consider only on a south wall with good winter sun and few "
-               "windows, with summer venting.",
+        action="Worth testing on south walls with few windows (stair cores, gables), with "
+               "summer venting and shading." if (hdd >= 2000 and (s_dec or 0) >= 3) else
+               "Not suggested: winter sun on the south walls is too short, or heating need is low.",
         mechanism="Dark mass wall behind glazing stores winter solar gain and releases it to "
                   "the room later in the day.",
         calculated="South facade area and winter sun hours on south walls.",

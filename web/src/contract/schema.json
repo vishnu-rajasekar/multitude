@@ -51,6 +51,15 @@
       "verified": false
      }
     },
+    "min_clear_height_m": {
+     "$ref": "#/$defs/Declared",
+     "default": {
+      "source": "Designer assumption: 8 ft clear in homes, usual NYC practice (check the NYC Building Code and Housing Maintenance Code for the room types)",
+      "unit": "m",
+      "value": 2.44,
+      "verified": false
+     }
+    },
     "min_court_width_m": {
      "$ref": "#/$defs/Declared",
      "default": {
@@ -78,6 +87,24 @@
       "verified": false
      }
     },
+    "services_zone_m": {
+     "$ref": "#/$defs/Declared",
+     "default": {
+      "source": "Rule of thumb: ceiling void for ducts and pipes in housing",
+      "unit": "m",
+      "value": 0.25,
+      "verified": false
+     }
+    },
+    "structural_system": {
+     "default": "concrete_flat_slab",
+     "enum": [
+      "concrete_flat_slab",
+      "clt",
+      "steel_composite"
+     ],
+     "type": "string"
+    },
     "target_floor_area_m2": {
      "$ref": "#/$defs/Declared",
      "default": {
@@ -99,6 +126,9 @@
     "max_height_m",
     "floor_to_floor_m",
     "housing_track",
+    "structural_system",
+    "services_zone_m",
+    "min_clear_height_m",
     "target_floor_area_m2",
     "avg_unit_gia_m2",
     "net_to_gross",
@@ -682,6 +712,12 @@
        "value": 1.0,
        "verified": false
       },
+      "min_clear_height_m": {
+       "source": "Designer assumption: 8 ft clear in homes, usual NYC practice (check the NYC Building Code and Housing Maintenance Code for the room types)",
+       "unit": "m",
+       "value": 2.44,
+       "verified": false
+      },
       "min_court_width_m": {
        "source": "Designer assumption for a usable shared court",
        "unit": "m",
@@ -700,6 +736,13 @@
        "value": 2.43,
        "verified": false
       },
+      "services_zone_m": {
+       "source": "Rule of thumb: ceiling void for ducts and pipes in housing",
+       "unit": "m",
+       "value": 0.25,
+       "verified": false
+      },
+      "structural_system": "concrete_flat_slab",
       "target_floor_area_m2": {
        "source": "Not set. Pick a target up to the zoning maximum.",
        "unit": "m2",
@@ -1161,7 +1204,8 @@
      "enum": [
       "metrics",
       "solar",
-      "strategies"
+      "strategies",
+      "structure"
      ],
      "type": "string"
     }

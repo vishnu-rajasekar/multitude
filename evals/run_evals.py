@@ -309,14 +309,18 @@ def e8():
             {"metrics", "strategies"},
         ),
         ("no change", lambda b: None, set()),
+        ("structural system CLT", lambda b: b.__setattr__("structural_system", "clt"),
+         {"structure"}),
         # Facade areas come from the stored building heights, which a brief change does not
         # alter, so strategies stay current. The geometry itself is flagged stale instead
         # (regenerate to build at the new floor height). Before 28 Oct round-2 fixes, facades
         # used the brief's floor height and strategies reran here.
+        # Since 28 Oct (structure study), floor height also reruns structure: clear height
+        # under the slab depends on it.
         (
             "floor to floor 3.2 m",
             lambda b: b.__setattr__("floor_to_floor_m", 3.2),
-            {"metrics"},
+            {"metrics", "structure"},
         ),
     ]
     correct = 0

@@ -222,3 +222,12 @@ table.limits th.num { text-align: right; }
 .verb-form { border-left: 2px solid var(--ink); padding: 2px 0 6px 10px; margin-top: 8px; }
 .verb-form .row2 { grid-template-columns: 80px 70px 1fr; }
 .verb-form input { border: 0; border-bottom: 1px solid var(--line); width: 100%; }
+.climate svg text { font: 9px var(--font); fill: var(--dim); }
+.climate svg line.grid { stroke: var(--hair); }
+.climate svg line.zero { stroke: var(--line); }
+.climate svg .range { fill: var(--ink); opacity: 0.75; }
+.climate svg .mean { fill: #fff; stroke: var(--ink); stroke-width: 1.2; }
+.climate svg .hit { fill: transparent; }
+.climate svg .month:hover .range { opacity: 1; }
+.climate svg .month:hover .hit { fill: #0000000a; }
+dl.facts.light { grid-template-columns: 140px 1fr; font-size: 11px; }

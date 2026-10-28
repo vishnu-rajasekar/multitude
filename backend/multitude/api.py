@@ -170,6 +170,13 @@ class VerbCall(BaseModel):
     params: dict = {}
 
 
+@app.get("/api/climate")
+def climate():
+    from .climate import summary
+
+    return summary()
+
+
 @app.get("/api/verbs")
 def verbs():
     from .verbs import catalogue

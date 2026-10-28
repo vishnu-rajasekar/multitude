@@ -1,0 +1,9 @@
+[
+  {
+    "file": "data/climate/USA_NY_New.York-J.F.Kennedy.Intl.AP.744860_TMY3.epw",
+    "url": "https://energyplus-weather.s3.amazonaws.com/north_and_central_america_wmo_region_4/USA/NY/USA_NY_New.York-J.F.Kennedy.Intl.AP.744860_TMY3/USA_NY_New.York-J.F.Kennedy.Intl.AP.744860_TMY3.epw",
+    "retrieved_utc": "2026-10-28T22:36:22+00:00",
+    "sha256": "02c84581d781ec76f56072932cdc0fa07f916c49e475331360135bee7a138dd2",
+    "description": "NREL TMY3 typical meteorological year (1991-2005 base period) for New York JFK airport, as distributed in the U.S. DOE EnergyPlus weather library. U.S. government data."
+  }
+]

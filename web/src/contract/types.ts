@@ -65,10 +65,13 @@ export interface Brief {
   max_floorplate_depth_m: Declared1;
   max_height_m: Declared2;
   min_bar_spacing_ratio: Declared3;
-  min_court_width_m: Declared4;
-  net_to_gross: Declared5;
-  planning_far_cap: Declared6;
-  target_floor_area_m2: Declared7;
+  min_clear_height_m: Declared4;
+  min_court_width_m: Declared5;
+  net_to_gross: Declared6;
+  planning_far_cap: Declared7;
+  services_zone_m: Declared8;
+  structural_system: "concrete_flat_slab" | "clt" | "steel_composite";
+  target_floor_area_m2: Declared9;
   use: "residential";
 }
 /**
@@ -138,6 +141,24 @@ export interface Declared6 {
  * A number the designer (or a default) declares, with where it came from.
  */
 export interface Declared7 {
+  source: string;
+  unit: string;
+  value: number | null;
+  verified: boolean;
+}
+/**
+ * A number the designer (or a default) declares, with where it came from.
+ */
+export interface Declared8 {
+  source: string;
+  unit: string;
+  value: number | null;
+  verified: boolean;
+}
+/**
+ * A number the designer (or a default) declares, with where it came from.
+ */
+export interface Declared9 {
   source: string;
   unit: string;
   value: number | null;
@@ -252,10 +273,13 @@ export interface Brief1 {
   max_floorplate_depth_m: Declared1;
   max_height_m: Declared2;
   min_bar_spacing_ratio: Declared3;
-  min_court_width_m: Declared4;
-  net_to_gross: Declared5;
-  planning_far_cap: Declared6;
-  target_floor_area_m2: Declared7;
+  min_clear_height_m: Declared4;
+  min_court_width_m: Declared5;
+  net_to_gross: Declared6;
+  planning_far_cap: Declared7;
+  services_zone_m: Declared8;
+  structural_system: "concrete_flat_slab" | "clt" | "steel_composite";
+  target_floor_area_m2: Declared9;
   use: "residential";
 }
 /**
@@ -277,7 +301,7 @@ export interface StudyRun {
   metrics: Metric[];
   option_id: string;
   runtime_ms: number;
-  study: "metrics" | "solar" | "strategies";
+  study: "metrics" | "solar" | "strategies" | "structure";
 }
 /**
  * A passive design or external wall system strategy suggestion.
@@ -411,7 +435,7 @@ export interface SiteSummary {
  * This interface was referenced by `Contracts`'s JSON-Schema
  * via the `definition` "Declared".
  */
-export interface Declared8 {
+export interface Declared10 {
   source: string;
   unit: string;
   value: number | null;
