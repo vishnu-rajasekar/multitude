@@ -1,0 +1,19 @@
+/* Rhino-like chrome: grey views, small title tabs, command line and status bar at the bottom. */
+.vp { position: absolute; inset: 0; display: grid; grid-template-rows: 30px minmax(0, 1fr) auto 24px; background: #e6e6e6; font: 11px/1.4 var(--font); }
+.vp-tools { display: flex; gap: 2px; padding: 3px 6px; border-bottom: 1px solid #b8b8b8; background: #efefef; }
+.vp-tools button { padding: 2px 8px; font-size: 11px; background: #f8f8f8; border: 1px solid #c4c4c4; }
+.vp-host { position: relative; overflow: hidden; }
+.vp-canvas { display: block; position: absolute; inset: 0; cursor: default; }
+.vp-title { position: absolute; z-index: 2; padding: 1px 6px; color: #333; background: #d8d8d8cc; font-size: 11px; cursor: pointer; user-select: none; }
+.vp-title.on { font-weight: 600; color: #000; background: #f0f0f0; }
+.vp-window { display: none; position: absolute; z-index: 3; border: 1px solid #000; background: #3366ff14; pointer-events: none; }
+.vp-window.crossing { border-style: dashed; background: #33cc6614; }
+.vp-cmdline { border-top: 1px solid #b8b8b8; background: #fff; padding: 2px 8px 4px; }
+.vp-log { color: #666; min-height: 30px; }
+.vp-cmdline form { display: flex; gap: 6px; align-items: center; }
+.vp-cmdline label { white-space: nowrap; }
+.vp-cmdline input { flex: 1; border: 0; outline: none; padding: 2px 0; background: transparent; }
+.vp-status { display: flex; gap: 12px; align-items: center; padding: 0 8px; border-top: 1px solid #b8b8b8; background: #efefef; color: #444; }
+.vp-status .coords { min-width: 260px; }
+.vp-status button { border: 0; background: none; padding: 0 4px; color: #888; }
+.vp-status button.on { color: #000; font-weight: 600; }

@@ -74,7 +74,8 @@ with sync_playwright() as p:
     page.get_by_role("button", name="Generate", exact=True).click()
     page.wait_for_selector(".verdict", timeout=60000)
     page.wait_for_timeout(2500)
-    assert_map(page, "design")
+    vp = page.locator(".vp-canvas").bounding_box()
+    assert vp and vp["width"] > 300 and vp["height"] > 300, f"design: viewport is not visible: {vp}"
     page.screenshot(path=out / "04-design.png")
     if page.get_by_role("button", name="Find the smallest change that passes").count():
         page.get_by_role("button", name="Find the smallest change that passes").click()
@@ -83,6 +84,25 @@ with sync_playwright() as p:
         page.locator(".repair .link-row").first.click()
         page.wait_for_timeout(3500)
     page.get_by_role("button", name="Add to comparison").click()
+    # Rhino-like viewport: four views must be drawn; draw a mass by typed commands.
+    assert page.locator(".vp-title").count() == 4, "viewport did not show four views"
+    vp = page.locator(".vp-canvas").bounding_box()
+    assert vp["width"] > 300 and vp["height"] > 300, f"viewport is not visible: {vp}"
+    page.screenshot(path=out / "04a-viewport.png")
+    before_box = page.locator(".panel h2").filter(has_text="OPT").first.inner_text()
+    cmd = page.locator("input.vp-cmd")
+    for t in ["Box", "-25,-45", "@8,8", "6"]:
+        cmd.fill(t)
+        cmd.press("Enter")
+        page.wait_for_timeout(150)
+    gone = f"() => !document.querySelector('.panel').innerText.includes('{before_box}')"
+    page.wait_for_function(gone, timeout=30000)
+    assert "Add h" in page.locator(".vp-log").inner_text(), "Box command did not add a mass"
+    page.wait_for_timeout(800)
+    page.screenshot(path=out / "04d-viewport-box.png")
+    page.locator("input.vp-cmd").fill("Undo")
+    page.locator("input.vp-cmd").press("Enter")
+    page.wait_for_timeout(2500)
     page.locator("summary", has_text="Masses and locks").click()
     page.locator(".lock").first.click()
     page.get_by_role("button", name="parallel bars", exact=True).click()
@@ -92,10 +112,11 @@ with sync_playwright() as p:
     page.screenshot(path=out / "04c-develop-locked.png")
 
     # Reload restores the study, the page and the shown option.
-    before = page.locator(".panel h2").first.inner_text()
+    shown = lambda: page.locator(".panel h2").filter(has_text="OPT").first.inner_text()  # noqa: E731
+    before = shown()
     page.reload()
     page.wait_for_selector(".verdict", timeout=60000)
-    after = page.locator(".panel h2").first.inner_text()
+    after = shown()
     print("reload restores option:", before == after, "|", after)
     assert before == after, "reload did not restore the shown option"
 

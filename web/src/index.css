@@ -208,3 +208,7 @@ table.compare th.on { box-shadow: inset 0 2px 0 var(--accent); }
 .float input.search { width: 100%; background: #0d0d10; border: 1px solid var(--dark-line); color: var(--dark-ink); padding: 6px 8px; margin: 4px 0 6px; }
 table.limits th { font-weight: 400; color: var(--dim); font-size: 10.5px; padding: 2px 4px; }
 table.limits th.num { text-align: right; }
+.canvas-switch { position: absolute; top: 4px; right: 8px; z-index: 5; display: flex; }
+.canvas-switch button { margin-left: -1px; padding: 2px 10px; font-size: 11px; }
+.canvas-switch button.on { background: var(--ink); color: #fff; border-color: var(--ink); }
+.props { border: 1px solid var(--line); padding: 0 10px 8px; margin: 10px 0; }
