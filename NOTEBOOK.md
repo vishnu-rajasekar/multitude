@@ -326,3 +326,15 @@ quote measured wall sun with context, instead of listing "facade exposure not ca
 The study graph knows strategies read these values, so they rerun when wall sun changes.
 **Lesson:** Prefer test expectations derived from an independent calculation over remembered
 numbers. A guessed range is a belief, not a check.
+
+### 29. The map vanished and every check still passed
+**What happened:** Adding the decision sheet as a second page made the bundler split the shared
+stylesheet into its own file, which now loaded *before* MapLibre's stylesheet. MapLibre's rule
+`position: relative` then beat mine, and the map collapsed to zero height. Tests, evals, the type
+checker, the build and my browser script (which checked text and console errors) all passed. For
+several commits the app had no map, and I only noticed by looking at a screenshot.
+**Fix:** a more specific CSS selector that does not depend on load order, and a new assertion in
+`scripts/screenshot.py` that fails if the map is smaller than 300 x 300 pixels.
+**Lesson:** Checks only cover what they measure. "No console errors" said nothing about whether
+the most important part of the screen was visible. When a check misses something, turn that
+something into a check.
