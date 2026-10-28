@@ -19,8 +19,9 @@ def street_block(street_w: float, depth: float = 30.0):
     return lot, nbrs
 
 
-def limit(za, key, rules=None):
-    return next(x.value for x in za.limits if x.key == key and (rules is None or rules in x.label))
+def limit(za, key, portion=None):
+    return next(x.value for x in za.limits
+                if x.key == key and (portion is None or x.portion == portion))
 
 
 def test_interior_lot_on_narrow_street():
@@ -47,6 +48,9 @@ def test_wide_street_whole_lot_within_100_ft():
     assert za.max_floor_area_m2 == pytest.approx(3.00 * 900)
     assert limit(za, "max_height") == pytest.approx(75 * FT)
     assert limit(za, "setback") == pytest.approx(10 * FT)
+    # Above the base, a wide-street wall sets back 10 ft (not 15).
+    upper = zoning.envelope_at(21.0, za)
+    assert upper.area == pytest.approx(30 * (30 - 20 * FT - 10 * FT), rel=1e-6)
 
 
 def test_deep_lot_splits_at_100_ft_from_wide_street():

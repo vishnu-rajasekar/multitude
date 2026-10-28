@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import type { Check, Metric } from './contract/types'
+import type { Check, Finding, Metric } from './contract/types'
 import { fmt, KIND_LABEL } from './format'
 
 // Status never relies on colour alone: every state has a symbol and a word.
@@ -65,5 +65,22 @@ export function Seg<T extends string | null>({ value, options, onChange }: {
         <button key={String(v)} type="button" className={v === value ? 'on' : ''} onClick={() => onChange(v)}>{l}</button>
       ))}
     </div>
+  )
+}
+
+export function FindingCard({ f }: { f: Finding }) {
+  return (
+    <details className="finding">
+      <summary><Chip state={f.applies} /> <span className="label">{f.title}</span> <span className="dim">{f.target}</span></summary>
+      <dl>
+        <dt>Conditions</dt><dd>{f.conditions.join(' · ')}</dd>
+        <dt>Action</dt><dd>{f.action}</dd>
+        <dt>Mechanism</dt><dd>{f.mechanism}</dd>
+        <dt>Calculated</dt><dd>{f.calculated}</dd>
+        <dt>Missing</dt><dd>{f.missing_inputs.join(' · ') || 'none'}</dd>
+        <dt>Next check</dt><dd>{f.next_check}</dd>
+        <dt>Source</dt><dd className="dim">{f.source} ({f.rule_id} {f.rule_version})</dd>
+      </dl>
+    </details>
   )
 }

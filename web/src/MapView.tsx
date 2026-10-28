@@ -1,6 +1,6 @@
 import maplibregl, { type GeoJSONSource, type Map as MlMap } from 'maplibre-gl'
 import { useEffect, useRef } from 'react'
-import type { Fc, StudyArea } from './api'
+import type { Fc, SiteContext } from './api'
 import { SUN_SCALE } from './format'
 
 // Blank white style: no basemap tiles, only the project's own data.
@@ -14,12 +14,14 @@ const EMPTY: Fc = { type: 'FeatureCollection', features: [] }
 
 
 interface Props {
-  area: StudyArea
+  context: SiteContext
   siteBbl: string
-  masses: Fc | null
-  sun: Fc | null
-  selectedMass: string | null
-  onSelectMass: (id: string | null) => void
+  masses?: Fc | null
+  sun?: Fc | null
+  envelope?: Fc | null
+  streets?: Fc | null
+  selectedMass?: string | null
+  onSelectMass?: (id: string | null) => void
 }
 
 function bboxOf(fc: Fc): [number, number, number, number] {
@@ -34,7 +36,8 @@ function bboxOf(fc: Fc): [number, number, number, number] {
   return [a, b, c, d]
 }
 
-export function MapView({ area, siteBbl, masses, sun, selectedMass, onSelectMass }: Props) {
+export function MapView({ context, siteBbl, masses = null, sun = null, envelope = null, streets = null,
+  selectedMass = null, onSelectMass = () => undefined }: Props) {
   const el = useRef<HTMLDivElement>(null)
   const map = useRef<MlMap | null>(null)
   const ready = useRef(false)
@@ -52,8 +55,10 @@ export function MapView({ area, siteBbl, masses, sun, selectedMass, onSelectMass
       compact: true, customAttribution: 'NYC DCP MapPLUTO 26v2 · NYC OTI building footprints',
     }))
     m.on('load', () => {
-      m.addSource('lots', { type: 'geojson', data: area.context.lots })
-      m.addSource('buildings', { type: 'geojson', data: area.context.buildings })
+      m.addSource('lots', { type: 'geojson', data: context.lots })
+      m.addSource('buildings', { type: 'geojson', data: context.buildings })
+      m.addSource('envelope', { type: 'geojson', data: EMPTY })
+      m.addSource('streets', { type: 'geojson', data: EMPTY })
       m.addSource('site', { type: 'geojson', data: EMPTY })
       m.addSource('masses', { type: 'geojson', data: EMPTY, promoteId: 'id' })
       m.addSource('sun', { type: 'geojson', data: EMPTY })
@@ -70,6 +75,13 @@ export function MapView({ area, siteBbl, masses, sun, selectedMass, onSelectMass
       m.addLayer({ id: 'buildings', type: 'fill-extrusion', source: 'buildings', paint: {
         'fill-extrusion-color': '#eeeeee', 'fill-extrusion-height': ['coalesce', ['get', 'height_m'], 0],
         'fill-extrusion-opacity': 0.85,
+      } })
+      m.addLayer({ id: 'streets', type: 'line', source: 'streets', paint: {
+        'line-color': '#1f5fbf', 'line-width': ['case', ['==', ['get', 'wide'], true], 4, 2],
+      } })
+      m.addLayer({ id: 'envelope', type: 'fill-extrusion', source: 'envelope', paint: {
+        'fill-extrusion-color': '#1f5fbf', 'fill-extrusion-height': ['get', 'top_m'],
+        'fill-extrusion-base': ['get', 'base_m'], 'fill-extrusion-opacity': 0.18,
       } })
       m.addLayer({ id: 'masses', type: 'fill-extrusion', source: 'masses', paint: {
         'fill-extrusion-color': ['case',
@@ -90,7 +102,7 @@ export function MapView({ area, siteBbl, masses, sun, selectedMass, onSelectMass
     })
     map.current = m
     return () => { m.remove(); map.current = null; ready.current = false }
-  }, [area])
+  }, [context])
 
   // Each data update waits for the style if the map is still loading.
   function whenReady(fn: (m: MlMap) => void) {
@@ -103,12 +115,19 @@ export function MapView({ area, siteBbl, masses, sun, selectedMass, onSelectMass
   useEffect(() => {
     whenReady((m) => {
       const site: Fc = { type: 'FeatureCollection',
-        features: area.candidates_geojson.features.filter((f: GeoJSON.Feature) => f.properties?.bbl === siteBbl) }
+        features: context.lots.features.filter((f: GeoJSON.Feature) => f.properties?.bbl === siteBbl) }
       ;(m.getSource('site') as GeoJSONSource).setData(site)
       const [a, b, c, d] = bboxOf(site)
       if (a < c) m.fitBounds([[a, b], [c, d]], { padding: 220, pitch: 55, bearing: -28, duration: 600 })
     })
-  }, [area, siteBbl])
+  }, [context, siteBbl])
+
+  useEffect(() => {
+    whenReady((m) => {
+      (m.getSource('envelope') as GeoJSONSource).setData(envelope ?? EMPTY)
+      ;(m.getSource('streets') as GeoJSONSource).setData(streets ?? EMPTY)
+    })
+  }, [envelope, streets])
 
   useEffect(() => {
     whenReady((m) => (m.getSource('masses') as GeoJSONSource).setData(masses ?? EMPTY))

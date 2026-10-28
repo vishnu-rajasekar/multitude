@@ -1,4 +1,11 @@
-"""Drive the running app in headless Chrome and save screenshots. Used to check the UI.
+"""Drive the running app in headless Chrome through every page and save screenshots.
+
+Hard assertions, so this is a check and not only pictures:
+  - every page's canvas (map) has real size: a collapsed map passes every text check;
+  - picking a lot shows its zoning; starting a study lands on Rules with limits listed;
+  - reload restores the same study, page and option (pid and page are in the URL);
+  - an explore pick never inherits locks from development mode;
+  - no console errors anywhere.
 
   uv run python scripts/screenshot.py [url] [outdir]
 """
@@ -11,6 +18,18 @@ from playwright.sync_api import sync_playwright
 url = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8000/"
 out = Path(sys.argv[2] if len(sys.argv) > 2 else "docs/screens")
 out.mkdir(parents=True, exist_ok=True)
+LOT = "3044460100"  # 1090 Ashford Street, the L-shaped demo lot
+
+
+def canvas_size(page):
+    return page.evaluate("() => { const m = document.querySelector('.canvas .map');"
+                         " return m ? [m.clientWidth, m.clientHeight] : [0, 0] }")
+
+
+def assert_map(page, where):
+    size = canvas_size(page)
+    assert size[0] > 300 and size[1] > 300, f"{where}: map is not visible: {size}"
+
 
 with sync_playwright() as p:
     b = p.chromium.launch(channel="chrome", headless=True,
@@ -19,58 +38,98 @@ with sync_playwright() as p:
     errors = []
     page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
     page.on("pageerror", lambda e: errors.append(str(e)))
-    page.goto(url)
-    page.wait_for_selector(".site", timeout=30000)
+
+    # 1 Site: citywide dark map, pick the demo lot from the list.
+    page.goto(url + "#site")
+    page.wait_for_selector(".lot-list button", timeout=30000)
+    page.wait_for_timeout(3000)
+    assert_map(page, "site")
+    page.screenshot(path=out / "01-site.png")
+    page.evaluate(f"() => fetch('/api/sites/{LOT}/prepare', {{method: 'POST'}})")
+    page.locator("input.search").fill("1090 ASHFORD")
+    page.locator(".lot-list button", has_text="1090 ASHFORD").first.click()
+    page.wait_for_selector(".lot-card", timeout=30000)
     page.wait_for_timeout(2500)
-    # The map must actually have size: a collapsed map passes every text check.
-    size = page.evaluate("() => { const m = document.querySelector('main .map');"
-                         " return m ? [m.clientWidth, m.clientHeight] : [0, 0] }")
-    assert size[0] > 300 and size[1] > 300, f"map is not visible: {size}"
-    print("map size:", size)
-    page.screenshot(path=out / "01-start.png")
+    page.screenshot(path=out / "01b-site-picked.png")
+    assert "Max floor area" in page.locator(".lot-card").inner_text()
+
+    # 2 Rules: start the study.
+    page.get_by_role("button", name="Study this lot →").click()
+    page.wait_for_selector("table.limits", timeout=30000)
+    page.wait_for_timeout(2500)
+    assert_map(page, "rules")
+    assert "ZR 23-22" in page.locator("table.limits").inner_text()
+    page.screenshot(path=out / "02-rules.png")
+
+    # 3 Brief: set a target.
+    page.get_by_role("button", name="Set the brief →").click()
+    page.wait_for_selector(".capacity", timeout=10000)
+    page.locator("input.target").fill("5000")
+    page.get_by_role("button", name="Save brief").click()
+    page.wait_for_timeout(1000)
+    page.screenshot(path=out / "03-brief.png")
+
+    # 4 Design: generate, repair, lock and develop.
+    page.get_by_role("button", name="Design →").click()
     page.get_by_role("button", name="Generate", exact=True).click()
-    page.wait_for_selector(".finding", timeout=60000)
+    page.wait_for_selector(".verdict", timeout=60000)
     page.wait_for_timeout(2500)
-    page.screenshot(path=out / "02-court.png")
-    page.get_by_role("button", name="Repair: nearest passing variant, keep locks").click()
-    page.wait_for_selector(".repair .pick", timeout=60000)
-    page.wait_for_timeout(500)
-    page.screenshot(path=out / "02b-repair.png")
-    page.locator(".repair .pick").first.click()
-    page.wait_for_timeout(4000)
-    page.screenshot(path=out / "02c-repaired.png")
-    page.get_by_role("button", name="Add to compare").click()
+    assert_map(page, "design")
+    page.screenshot(path=out / "04-design.png")
+    if page.get_by_role("button", name="Find the smallest change that passes").count():
+        page.get_by_role("button", name="Find the smallest change that passes").click()
+        page.wait_for_selector(".repair .link-row", timeout=60000)
+        page.screenshot(path=out / "04b-repair.png")
+        page.locator(".repair .link-row").first.click()
+        page.wait_for_timeout(3500)
+    page.get_by_role("button", name="Add to comparison").click()
+    page.locator("summary", has_text="Masses and locks").click()
     page.locator(".lock").first.click()
-    page.get_by_role("button", name="parallel bars", exact=True).first.click()
+    page.get_by_role("button", name="parallel bars", exact=True).click()
     page.get_by_role("button", name="Regenerate, keep locks").click()
-    page.wait_for_timeout(4000)
-    page.screenshot(path=out / "03-develop-locked.png")
-    page.get_by_role("button", name="Add to compare").click()
-    page.wait_for_timeout(1500)
-    page.screenshot(path=out / "04-compare.png")
-    # Reload must restore the same study and option (pid is kept in the URL).
-    before = page.locator(".right h2").first.inner_text()
+    page.wait_for_timeout(3500)
+    page.get_by_role("button", name="Add to comparison").click()
+    page.screenshot(path=out / "04c-develop-locked.png")
+
+    # Reload restores the study, the page and the shown option.
+    before = page.locator(".panel h2").first.inner_text()
     page.reload()
-    page.wait_for_selector(".finding", timeout=60000)
-    after = page.locator(".right h2").first.inner_text()
-    print("reload restores option:", before == after, "|", after.splitlines()[0])
+    page.wait_for_selector(".verdict", timeout=60000)
+    after = page.locator(".panel h2").first.inner_text()
+    print("reload restores option:", before == after, "|", after)
     assert before == after, "reload did not restore the shown option"
+
     # An explore pick made while developing must not inherit locks.
     page.get_by_role("button", name="Explore 40").click()
-    page.wait_for_selector(".explore .pick", timeout=60000)
-    page.locator(".explore .pick").first.click()
+    page.wait_for_selector("details.more .link-row", timeout=60000)
+    page.locator("details.more .link-row").first.click()
     page.wait_for_timeout(3000)
+    page.locator("summary", has_text="Masses and locks").click()
     locked = page.locator(".lock.on").count()
     print("explore pick locked masses:", locked)
     assert locked == 0, "an explore pick inherited locks from development mode"
-    # Decision sheet for the current option.
+
+    # 5 Evaluate: three tabs.
+    page.get_by_role("button", name="Evaluate →").click()
+    page.wait_for_selector(".tabs", timeout=10000)
+    page.wait_for_timeout(2500)
+    assert_map(page, "evaluate")
+    page.screenshot(path=out / "05-evaluate-climate.png")
+    page.locator(".tabs button", has_text="facade").click()
+    page.wait_for_timeout(800)
+    page.screenshot(path=out / "05b-evaluate-facade.png")
+
+    # 6 Decide: comparison and the decision sheet.
+    page.get_by_role("button", name="Decide →").click()
+    page.wait_for_selector("table.compare", timeout=10000)
+    page.screenshot(path=out / "06-decide.png")
     with page.context.expect_page() as info:
         page.get_by_role("button", name="Decision sheet").click()
     sheet = info.value
     sheet.set_viewport_size({"width": 1600, "height": 1100})
     sheet.wait_for_selector(".plan", timeout=30000)
     sheet.wait_for_timeout(800)
-    sheet.screenshot(path=out / "06-decision-sheet.png", full_page=True)
+    sheet.screenshot(path=out / "07-decision-sheet.png", full_page=True)
     print("console errors:", errors or "none")
     assert not errors, errors
     b.close()
