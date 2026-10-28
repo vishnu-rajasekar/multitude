@@ -338,3 +338,17 @@ several commits the app had no map, and I only noticed by looking at a screensho
 **Lesson:** Checks only cover what they measure. "No console errors" said nothing about whether
 the most important part of the screen was visible. When a check misses something, turn that
 something into a check.
+
+### 30. Draw the whole workflow before building more parts
+**Why:** the user saw that the app is one crowded page and that the massing is primitive. Before
+writing more features I drew the full path from lot to building as a chart (`/workflow.html`),
+in the style of the Senseable City Lab org chart they pointed to.
+**What the chart says:** seven columns, one per future page. Each step is coloured by who acts
+(you decide, script runs, data and rules, check) and marked working, partly there or planned.
+Two loops go back to Massing: editing reruns only the affected studies, and repair proposes the
+smallest change. 11 of 31 steps work today.
+**Design choice:** the chart reads one typed list (`web/src/workflow/data.ts`). When a step is
+built I change its status in that list, so the chart doubles as a progress map.
+**Lesson:** a map of the whole job shows where effort went. Most of my work so far is in Studies
+and Compare; Site, Rules and Brief, which come first for a designer, are thin. That is the
+order to fix next.

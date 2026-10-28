@@ -47,3 +47,12 @@ with a dockable panel that holds a web view showing the same React app, and a me
 panel can ask Rhino to bake geometry or read a selection. React/TypeScript stays the one UI;
 C# only does Rhino-specific work. Environment checked: .NET SDK 8.0.419, Rhino 8, RhinoCommon package
 in the local NuGet cache. Scheduled after the browser slice works (task MT-12).
+
+## D11. Proposed, not agreed: pages, zoning envelope, spatial verbs, browser viewport (28 Oct 2026)
+After the user's review: the app becomes a sequence of pages (Site, Rules, Brief, Massing, Studies,
+Compare, Object), drawn in `/workflow.html`. The site page uses a dark city map after Senseable City
+Lab. Zoning limits come from the Zoning Resolution text, each tagged with its section. Massing moves
+from two fixed families to named spatial verbs from Operative Design (Di Mari and Yoo, 2012).
+A real Rhino viewport cannot run in a browser (Rhino Compute is headless, Windows only and needs a
+licence), so the browser gets a three.js viewport and the Rhino panel stays for work inside Rhino.
+Waiting for the user to confirm the order before building.
