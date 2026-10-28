@@ -26,7 +26,7 @@ from .data.nyc import ROOT
 
 CLIMATE_DIR = ROOT / "data" / "climate"
 EPW = CLIMATE_DIR / "USA_NY_New.York-J.F.Kennedy.Intl.AP.744860_TMY3.epw"
-ADAPTER_VERSION = "climate/0.1.0"
+ADAPTER_VERSION = "climate/0.2.0"
 SECTORS = ["N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSW", "SW", "WSW", "W", "WNW",
            "NW", "NNW"]
 MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
@@ -74,7 +74,9 @@ def summary() -> dict:
     cdd = sum(max(0.0, mean(v) - 18) for v in days.values())
     summer = [v for (m, _), v in days.items() if m in (6, 7, 8)]
     vent = [r for r in rows if 18 <= r["t"] <= 26 and r["dew"] <= 17]
-    nights = [r for r in rows if r["month"] in (6, 7, 8) and (r["hour"] >= 22 or r["hour"] <= 6)]
+    # EPW hours are numbered by when they end (hour 1 is 00:00 to 01:00), so 22:00 to 06:00 is
+    # hours 23, 24 and 1 to 6: eight hours a night (review round 4 found hour 22 counted too).
+    nights = [r for r in rows if r["month"] in (6, 7, 8) and (r["hour"] >= 23 or r["hour"] <= 6)]
     return {
         "adapter_version": ADAPTER_VERSION,
         "station": f"{header[1]} ({header[4]}, WMO {header[5]})",

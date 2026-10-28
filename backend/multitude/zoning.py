@@ -52,7 +52,7 @@ FAR = {
     "R6B": (2.00, 2.40),
     "R6D": (2.50, 3.00),
     "R7A": (4.00, 5.01),
-    "R7-wide": (3.44, 5.01),
+    "R7-wide": (4.00, 5.01),
     "R7-narrow": (3.44, 5.01),
     "R7D": (4.66, 5.60),
     "R7X": (5.00, 6.00),
@@ -112,6 +112,21 @@ def _outward(a, b) -> tuple[float, float]:
     return ((b[1] - a[1]) / L, -(b[0] - a[0]) / L)  # right-hand normal of a CCW ring
 
 
+WIDE_MARGIN_M = 1.0  # measurements this close to 75 ft are too uncertain to grant wide limits
+
+
+def _wide(width: float | None) -> bool | None:
+    """True only when clearly 75 ft or more; None when unknown or within the margin of it."""
+    if width is None:
+        return None
+    w = WIDE_STREET_FT * FT
+    if width >= w + WIDE_MARGIN_M:
+        return True
+    if width <= w - WIDE_MARGIN_M:
+        return False
+    return None
+
+
 def street_edges(lot: Polygon, neighbours: list[Polygon]) -> list[StreetEdge]:
     """Lot edges with no lot directly behind them, with the measured distance across the street."""
     tree = shapely.STRtree(neighbours) if neighbours else None
@@ -150,7 +165,7 @@ def street_edges(lot: Polygon, neighbours: list[Polygon]) -> list[StreetEdge]:
                 length_m=L,
                 normal=(nx, ny),
                 width_m=width,
-                wide=None if width is None else width >= WIDE_STREET_FT * FT - 0.5,
+                wide=_wide(width),
             )
         )
     return out
@@ -217,7 +232,11 @@ def analyse(
 ) -> ZoningAnalysis:
     aff = track == "qualifying_affordable"
     streets = street_edges(lot, neighbours)
-    fronts = _group_fronts(streets)
+    # Only edges with a lot found across them count as confirmed streets. An edge with nothing
+    # across may be a street or missing data: it still gets street setbacks (the stricter
+    # reading) but it may not change the lot type or remove a yard (review round 4).
+    confirmed = [e for e in streets if e.width_m is not None]
+    fronts = _group_fronts(confirmed)
     kind = lot_kind(fronts)
     base = dict(
         bbl=bbl,
@@ -242,13 +261,23 @@ def analyse(
         )
 
     notes = []
+    complete = True
     # Split the lot into portions within 100 ft of a wide street and beyond, where it matters.
     wide_edges = [s for s in streets if s.wide]
-    unknown_w = [s for s in streets if s.wide is None]
-    if unknown_w:
+    unconfirmed = [s for s in streets if s.width_m is None]
+    near = [s for s in streets if s.width_m is not None and s.wide is None]
+    if unconfirmed:
+        complete = False
         notes.append(
-            f"{len(unknown_w)} street edge(s) with no lot across within {MAX_STREET_M:.0f} m; "
-            "treated as narrow streets (the lower limits)."
+            f"{len(unconfirmed)} edge(s) with no lot across within {MAX_STREET_M:.0f} m: maybe a "
+            "street, maybe missing data. They get street setbacks but do not change the lot "
+            "type or remove yards. Confirm against the City Map."
+        )
+    if near:
+        complete = False
+        notes.append(
+            f"{len(near)} street(s) measured within {WIDE_MARGIN_M:g} m of the 75 ft wide-street "
+            "threshold: treated as narrow (lower limits) until confirmed against the City Map."
         )
     if district in SPLIT_BY_STREET:
         stem = SPLIT_BY_STREET[district]
@@ -273,10 +302,12 @@ def analyse(
             f"{d_low / FT:.0f} ft along {len(rears)} rear lot line(s) up to 75 ft, 30 ft above."
         )
     elif kind == "through":
+        complete = False
         notes.append(
             "Through lot: rear yard equivalent (23-343) not encoded; no rear yard applied."
         )
     elif kind == "unknown":
+        complete = False
         notes.append(
             "No street frontage found from the lot data, so yards and setbacks are not applied."
         )
@@ -364,15 +395,36 @@ def analyse(
                     note=f"{ft_:.0f} ft from {n} street wall(s)",
                 )
             )
-    cov = 1.0 if kind == "corner" else 0.8
+    cov, cov_note = 0.8, "80% interior and through lots"
+    if kind == "corner":
+        # ZR 12-10: the corner lot portion is bounded by the two street lines and lines 100 ft
+        # from them. Only that portion gets 100% coverage and no rear yard; the rest is
+        # treated as interior (80%), and its rear yard rules (23-344) are not encoded.
+        a, b = fronts[0], fronts[1]
+        corner = lot.intersection(_band(a, NEAR_WIDE_FT * FT)).intersection(
+            _band(b, NEAR_WIDE_FT * FT)
+        )
+        rest = lot.area - corner.area
+        cov = (corner.area + 0.8 * rest) / lot.area
+        cov_note = (
+            f"100% on the corner portion ({corner.area:.0f} m2, within 100 ft of both "
+            f"streets), 80% on the rest ({rest:.0f} m2)"
+        )
+        if rest > 1.0:
+            complete = False
+            notes.append(
+                f"{rest:.0f} m2 of this corner lot lies more than 100 ft from one of its streets. "
+                "It is treated as interior for coverage, but its rear yard rules (23-344) are not "
+                "encoded, so the envelope is only an outer bound there."
+            )
     limits += [
         ZoningLimit(
             key="coverage",
             label=f"Maximum lot coverage ({kind} lot)",
             value=cov,
             unit="ratio",
-            section="23-362",
-            note="80% interior and through lots, 100% corner lots",
+            section="23-362, 12-10",
+            note=cov_note,
         ),
         ZoningLimit(
             key="rear_yard",
@@ -412,6 +464,7 @@ def analyse(
         max_floor_area_m2=max_fa,
         envelope_volume_m3=vol,
         notes=notes,
+        complete=complete,
     )
 
 
@@ -423,3 +476,48 @@ def envelope_at(z: float, za: ZoningAnalysis) -> Polygon:
         if t.base_m - 1e-6 <= z < t.top_m - 1e-6
     ]
     return shapely.union_all(ps) if ps else Polygon()
+
+
+def _plan_at(masses: list[tuple[Polygon, float, float]], z: float) -> Polygon:
+    ps = [p for p, b, t in masses if b - 1e-6 <= z < t - 1e-6]
+    return shapely.union_all(ps) if ps else Polygon()
+
+
+def setback_issues(masses: list[tuple[Polygon, float, float]], za: ZoningAnalysis) -> list[str]:
+    """Upper storeys must step back from the base wall below them (23-433).
+
+    Required distance of an upper wall from the street line: the setback (10 ft wide, 15 ft
+    narrow street), reduced by one foot for each foot the base wall stands back from the street
+    line, but never less than 7 ft from the base wall: max(setback, recess + 7 ft). Walls more
+    than 50 ft from the street line need no setback. The envelope alone cannot check this,
+    because a recessed base moves the line the setback is measured from (review round 4).
+    """
+    bases = [x.value for x in za.limits if x.key == "max_base" and x.value is not None]
+    if not bases or not masses:
+        return []
+    zb = min(bases)  # the stricter portion's maximum base height
+    if max(t for _, _, t in masses) <= zb + 1e-6:
+        return []
+    # The base wall is the street wall below the minimum base height: every building must
+    # rise that far before it may step back, so that is where the recess is measured.
+    mins = [x.value for x in za.limits if x.key == "min_base" and x.value is not None]
+    base_plan = _plan_at(masses, min(mins) - 0.01 if mins else zb - 0.01)
+    levels = sorted({zb + 0.01, *[b + 0.01 for _, b, _ in masses if b > zb]})
+    issues = []
+    for e in za.streets:
+        line = LineString([e.a, e.b])
+        s_req = (SETBACK_WIDE_FT if e.wide else SETBACK_NARROW_FT) * FT
+        recess = line.distance(base_plan) if not base_plan.is_empty else 0.0
+        if recess > 50 * FT:
+            continue
+        need = max(s_req, recess + 7 * FT)
+        strip = _band([e], need)
+        for z in levels:
+            bad = _plan_at(masses, z).intersection(strip).area
+            if bad > 0.5:
+                issues.append(
+                    f"{bad:.0f} m2 above {zb:.1f} m within {need:.1f} m of a street line "
+                    f"(base wall {recess:.1f} m back; at least 7 ft step required)"
+                )
+                break
+    return issues

@@ -44,8 +44,26 @@ def lot_record(bbl: str) -> dict:
     raise KeyError(bbl)
 
 
+class MultipartLot(ValueError):
+    pass
+
+
+def is_multipart(geom: dict) -> bool:
+    """True when a lot is several separate pieces. Pieces under 0.1% of the lot are ignored as
+    slivers; the test is relative so it works in degrees (city list) and metres (site packs)."""
+    if geom.get("type") != "MultiPolygon":
+        return False
+    areas = [Polygon(p[0], p[1:]).area for p in geom["coordinates"]]
+    return sum(1 for a in areas if a >= 0.001 * sum(areas)) > 1
+
+
 def site_polygon(bbl: str) -> Polygon:
-    return from_geojson(lot_record(bbl)["geometry"])
+    g = lot_record(bbl)["geometry"]
+    if is_multipart(g):
+        # Refuse rather than silently study the largest piece and lose land (review round 4).
+        raise MultipartLot(f"lot {bbl} is in several separate pieces; the pilot studies "
+                           "single-piece lots only")
+    return from_geojson(g)
 
 
 def neighbour_lots(bbl: str) -> list[Polygon]:

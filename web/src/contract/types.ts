@@ -333,6 +333,7 @@ export interface ZoningAnalysis {
   adapter_version: string;
   as_of: string;
   bbl: string;
+  complete: boolean;
   district: string | null;
   envelope: EnvelopeTier[];
   envelope_volume_m3: number | null;

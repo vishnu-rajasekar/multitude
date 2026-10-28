@@ -203,7 +203,9 @@ def manual_option(pid: str, masses: list[Mass], parent_id: str | None = None,
                              "and at least one storey")
         clean.append(m.model_copy(update={
             "role": "manual" if m.role not in ("wing", "bar", "connector") else m.role,
-            "footprint": to_rings(poly),
+            # Locked masses are kept exactly as they came, ring order included, so the lock
+            # check (which compares coordinates) sees them unchanged.
+            "footprint": m.footprint if m.locked else to_rings(poly),
             "height_m": m.height_m if m.locked else round(m.floors * ftf, 6),
             "created_by": m.created_by or "manual"}))
     gh = geometry_hash(clean)
@@ -326,7 +328,7 @@ def explore(pid: str, budget: int = 40, seed: int = 1) -> dict:
             bar_axis=rng.choice(["east_west", "north_south", "site_long"]),
             connector=rng.random() < 0.3 if fam == "bars" else False)
         opt = generate(p.site_bbl, site, p.brief, prm)
-        m = run_metrics(opt, site, p.brief, "explore")
+        m = run_metrics(opt, site, p.brief, "explore", zoning=p.zoning)
         mv = {x.key: x.value for x in m.metrics}
         fails = [c.key for c in m.checks if c.assessment == "fail"]
         rows.append({"params": prm.model_dump(), "option_id": opt.id, "generated": opt.generated,
@@ -528,7 +530,7 @@ def repair(pid: str, oid: str, locks: list[str] | None = None, max_evals: int = 
         if key not in seen:
             seen.add(key)
             grid.append(prm)
-    base_gfa = run_metrics(base, site, p.brief, "repair")
+    base_gfa = run_metrics(base, site, p.brief, "repair", zoning=p.zoning)
     base_gfa = next(m.value for m in base_gfa.metrics if m.key == "gfa")
     evaluated, rows, seen_geom = 0, [], set()
     for prm in grid[:max_evals]:
@@ -537,7 +539,7 @@ def repair(pid: str, oid: str, locks: list[str] | None = None, max_evals: int = 
         if not opt.generated or opt.geometry_hash in seen_geom:
             continue
         seen_geom.add(opt.geometry_hash)
-        m = run_metrics(opt, site, p.brief, "repair", base if locks else None)
+        m = run_metrics(opt, site, p.brief, "repair", base if locks else None, p.zoning)
         fails = [c.key for c in m.checks if c.assessment == "fail"]
         if fails:
             continue

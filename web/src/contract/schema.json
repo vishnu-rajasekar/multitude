@@ -1239,6 +1239,10 @@
     "bbl": {
      "type": "string"
     },
+    "complete": {
+     "default": true,
+     "type": "boolean"
+    },
     "district": {
      "anyOf": [
       {
@@ -1347,6 +1351,7 @@
     "envelope_volume_m3",
     "notes",
     "not_encoded",
+    "complete",
     "adapter_version",
     "as_of"
    ],

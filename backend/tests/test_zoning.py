@@ -103,3 +103,50 @@ def test_envelope_check_catches_rear_yard_and_height():
     assert not ok and "outside" in why[0]
     ok, _ = envelope_check(_option(box(0, 0, 30, 10), 6), za)  # 18 m > 55 ft and no setback
     assert not ok
+
+
+# ---- review round 4 regressions ------------------------------------------------------------
+
+
+def test_street_just_under_75_ft_is_not_wide():
+    lot, nbrs = street_block(22.5)  # 73.8 ft
+    za = zoning.analyse("x", "R6", lot, nbrs)
+    assert za.streets[0].wide is None and not za.complete
+    assert za.max_floor_area_m2 == pytest.approx(2.20 * 900)
+
+
+def test_missing_rear_neighbour_does_not_remove_the_rear_yard():
+    lot, nbrs = street_block(18.0)
+    nbrs = [n for n in nbrs if n.bounds[1] < 30]  # drop the lot behind
+    za = zoning.analyse("x", "R6", lot, nbrs)
+    assert za.lot_kind == "interior" and not za.complete
+    assert zoning.envelope_at(1.0, za).area == pytest.approx(30 * (30 - 20 * FT), rel=1e-6)
+
+
+def test_corner_allowance_only_on_the_corner_portion():
+    lot = box(0, 0, 50, 50)
+    nbrs = [box(50, 0, 80, 50), box(0, 50, 50, 80), box(-48, -48, -18, 80), box(-48, -48, 80, -18)]
+    za = zoning.analyse("x", "R6", lot, nbrs)
+    corner = (100 * FT) ** 2
+    assert za.lot_kind == "corner" and not za.complete
+    assert limit(za, "coverage") == pytest.approx((corner + 0.8 * (2500 - corner)) / 2500)
+
+
+def test_r7_within_100_ft_of_a_wide_street_gets_far_4():
+    lot, nbrs = street_block(25.0)
+    za = zoning.analyse("x", "R7-1", lot, nbrs)
+    assert za.max_floor_area_m2 == pytest.approx(4.00 * 900)
+
+
+def test_recessed_base_still_needs_an_upper_setback():
+    lot, nbrs = street_block(25.0)  # R6 wide street: base up to 65 ft (19.8 m), 75 ft max
+    za = zoning.analyse("x", "R6", lot, nbrs)
+    recessed = box(0, 10 * FT, 30, 30 - 20 * FT)  # base wall 10 ft back, clear of the rear yard
+    ok, why = envelope_check(_option(recessed, 7), za)  # 21 m, no step at all
+    assert not ok and "street line" in " ".join(why)
+    stepped = [_option(recessed, 6).masses[0],
+               _option(box(0, 10 * FT + 7 * FT, 30, 30 - 20 * FT), 1).masses[0]
+               .model_copy(update={"id": "m2", "base_m": 18.0})]
+    o = _option(recessed, 6)
+    o.masses = stepped
+    assert envelope_check(o, za)[0]

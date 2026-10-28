@@ -194,8 +194,15 @@ def apply(
         parts = _pieces(u)
         if len(parts) != 1:
             raise VerbError("these masses do not touch, so they cannot merge into one")
-        floors = max(m.floors for m in ts)
-        base = min(m.base_m for m in ts)
+        # Only masses that occupy the same heights can become one extrusion without changing
+        # volume; anything else would silently add or delete floor area.
+        if len({(round(m.base_m, 3), m.floors, round(m.height_m, 3)) for m in ts}) != 1:
+            raise VerbError(
+                "merge needs masses with the same base and storeys; set storeys "
+                "first (Floors n), or merge level by level"
+            )
+        floors = ts[0].floors
+        base = ts[0].base_m
         new = [_mass(ts[0], f"{ts[0].id}+", parts[0], floors, base, ftf, tag)]
         return _unique_ids(
             keep, new
@@ -209,18 +216,35 @@ def apply(
         if verb == "extrude":
             dx, dy = _rect_dir(poly, p["side"])
             depth, share = float(p["depth"]), min(1.0, max(0.05, float(p["width"])))
-            edge = _band(poly, p["side"], 0.01).intersection(poly)
-            ex0, ey0, ex1, ey1 = edge.bounds if not edge.is_empty else poly.bounds
-            cx, cy = (ex0 + ex1) / 2, (ey0 + ey1) / 2
-            if dx:  # east or west side: the new volume spans part of the y extent
-                half = (ey1 - ey0) * share / 2
-                x = ex1 if dx > 0 else ex0
-                piece = box(min(x, x + dx * depth), cy - half, max(x, x + dx * depth), cy + half)
-            else:
-                half = (ex1 - ex0) * share / 2
-                y = ey1 if dy > 0 else ey0
-                piece = box(cx - half, min(y, y + dy * depth), cx + half, max(y, y + dy * depth))
+            # Attach to a real wall: the longest exterior edge facing the requested side
+            # (outward normal within 60 degrees of it). The new volume grows from the middle of
+            # that edge, along its normal, so rotated masses work too.
+            ring = list(shapely.geometry.polygon.orient(poly, 1.0).exterior.coords)
+            best = None
+            for a, b in zip(ring[:-1], ring[1:], strict=True):
+                L = math.dist(a, b)
+                if L < 0.5:
+                    continue
+                nx, ny = (b[1] - a[1]) / L, -(b[0] - a[0]) / L
+                if nx * dx + ny * dy >= 0.5 and (best is None or L > best[2]):
+                    best = (a, b, L, nx, ny)
+            if best is None:
+                raise VerbError(f"{m.id} has no wall facing {p['side']} to extrude from")
+            a, b, L, nx, ny = best
+            ux, uy = (b[0] - a[0]) / L, (b[1] - a[1]) / L
+            mx, my = (a[0] + b[0]) / 2, (a[1] + b[1]) / 2
+            h = L * share / 2
+            piece = Polygon(
+                [
+                    (mx - ux * h, my - uy * h),
+                    (mx + ux * h, my + uy * h),
+                    (mx + ux * h + nx * depth, my + uy * h + ny * depth),
+                    (mx - ux * h + nx * depth, my - uy * h + ny * depth),
+                ]
+            )
             piece = piece.difference(poly)
+            if piece.area < MIN_AREA:
+                raise VerbError(f"the extrusion from {m.id} would be smaller than {MIN_AREA:g} m2")
             nf = int(p["floors"]) or f
             out += [m, _mass(m, f"{m.id}.x{p['side']}", piece, nf, m.base_m, ftf, tag)]
             notes.append(

@@ -25,7 +25,7 @@ from shapely.geometry import Polygon
 from .contracts import Brief, Check, DesignOption, Finding, Metric, StudyRun
 from .geometry import mass_depth, to_polygon
 
-ADAPTER_VERSION = "structure/0.1.0"
+ADAPTER_VERSION = "structure/0.2.0"
 SYSTEMS = {
     "concrete_flat_slab": {
         "label": "Concrete flat slab",
@@ -79,31 +79,40 @@ def run_structure(option: DesignOption, brief: Brief, input_hash: str) -> StudyR
             assumptions=["No option geometry, so nothing to screen."],
         )
 
-    worst_span, worst_depth, lines, bays, cores, plate = 0.0, 0.0, 0, 0, 0, 0.0
+    services = brief.services_zone_m.value  # None stays unknown, never 0
+    worst_span, worst_depth, lines, bays, plate, core_area = 0.0, 0.0, 0, 0, 0.0, 0.0
+    clear, clear_at = math.inf, ""
+    cores_at: dict[float, int] = {}
     rows = []
     for m in option.masses:
         poly = to_polygon(m.footprint)
         d = mass_depth(poly)
+        # Across the depth, as few spans as the economic maximum allows (fewer internal columns).
+        # Along the length, bays aim at the middle of the economic range: the bay is a free choice.
         n, span = _spans(d, sy["max"])
-        nb, bay = _spans(_long_side(poly), sy["max"])
+        nb, bay = _spans(_long_side(poly), (sy["min"] + sy["max"]) / 2)
         depth = sy["depth"](max(span, bay))
         c = max(1, math.ceil(poly.area / CORE_PER_M2))
         worst_span = max(worst_span, span, bay)
         worst_depth = max(worst_depth, depth)
         lines += n - 1
         bays += nb
-        cores += c
         plate += poly.area * m.floors
+        core_area += c * CORE_AREA_M2 * m.floors  # each mass's cores rise only through its storeys
+        storey = m.height_m / m.floors  # the building's own storey height, not the brief's
+        if services is not None and storey - depth - services < clear:
+            clear, clear_at = storey - depth - services, f"{m.id} ({storey:.2f} m storeys)"
+        for k in range(m.floors):
+            z = round(m.base_m + k * storey, 2)
+            cores_at[z] = cores_at.get(z, 0) + c
         rows.append(
             f"{m.id}: {d:.1f} m deep in {n} span(s) of {span:.1f} m, {nb} bay(s) of "
             f"{bay:.1f} m, {depth:.2f} m structure, {c} core(s)"
         )
 
-    ftf = brief.floor_to_floor_m
-    services = brief.services_zone_m.value or 0.0
     need = brief.min_clear_height_m.value
-    clear = ftf - worst_depth - services
-    core_area = cores * CORE_AREA_M2 * max(m.floors for m in option.masses)
+    clear_v = None if services is None else clear
+    cores = max(cores_at.values()) if cores_at else 0
     n2g = brief.net_to_gross.value
 
     def M(key, label, value, unit, note=""):
@@ -122,12 +131,20 @@ def run_structure(option: DesignOption, brief: Brief, input_hash: str) -> StudyR
     M(
         "clear_height",
         "Clear height under structure and services",
-        clear,
+        clear_v,
         "m",
-        f"{ftf} m floor to floor - {worst_depth:.2f} m structure - {services:.2f} m services",
+        "unknown: services zone not set"
+        if services is None
+        else f"lowest is {clear_at}: storey height - structure - {services:.2f} m services",
     )
     M("internal_column_lines", "Internal column lines across the depth", lines, "count")
-    M("cores", "Stair and lift cores, about", cores, "count", f"one per {CORE_PER_M2:.0f} m2 plate")
+    M(
+        "cores",
+        "Stair and lift cores, about",
+        cores,
+        "count",
+        f"most on any one level; one per {CORE_PER_M2:.0f} m2 plate",
+    )
     M(
         "core_area_share",
         "Core area share of floor area",
@@ -141,15 +158,17 @@ def run_structure(option: DesignOption, brief: Brief, input_hash: str) -> StudyR
             key="clear_height",
             label="Clear height fits the floor to floor",
             assessment="unassessed"
-            if need is None
-            else ("pass" if clear >= need - 1e-6 else "fail"),
-            value=clear,
+            if need is None or clear_v is None
+            else ("pass" if clear_v >= need - 1e-6 else "fail"),
+            value=clear_v,
             threshold=need,
             unit="m",
             kind="rule_of_thumb",
             basis=brief.min_clear_height_m.source,
-            explanation=f"{ftf} m minus {worst_depth:.2f} m structure ({sy['label']}) minus "
-            f"{services:.2f} m services zone.",
+            explanation="Services zone not set, so clear height is unknown."
+            if clear_v is None
+            else f"Lowest clear height is in {clear_at}: storey height minus structure "
+            f"({sy['label']}) minus {services:.2f} m services zone.",
         )
     )
     checks.append(
@@ -168,7 +187,7 @@ def run_structure(option: DesignOption, brief: Brief, input_hash: str) -> StudyR
     )
 
     # Cantilevers and transfers: any part of a raised mass with nothing directly below it.
-    worst_cant, transfer = 0.0, []
+    worst_cant, transfer, floating = 0.0, [], []
     for m in option.masses:
         if m.base_m <= 1e-6:
             continue
@@ -183,26 +202,26 @@ def run_structure(option: DesignOption, brief: Brief, input_hash: str) -> StudyR
         if over.area > 1.0:
             # Reach: the furthest point of the unsupported part from any support below.
             pts = shapely.get_coordinates(shapely.segmentize(over.boundary, 0.5))
-            reach = (
-                max(support.distance(shapely.Point(x, y)) for x, y in pts)
-                if not support.is_empty
-                else math.inf
-            )
+            if support.is_empty:
+                floating.append(m.id)
+                transfer.append(f"{m.id}: raised {m.base_m:.1f} m with nothing at all below it")
+                continue
+            reach = max(support.distance(shapely.Point(x, y)) for x, y in pts)
             worst_cant = max(worst_cant, reach)
             transfer.append(
-                f"{m.id}: {over.area:.0f} m2 with nothing below, reaching "
-                + ("with no support" if math.isinf(reach) else f"{reach:.1f} m")
+                f"{m.id}: {over.area:.0f} m2 with nothing below, reaching {reach:.1f} m"
             )
     if transfer:
         checks.append(
             Check(
                 key="cantilever",
                 label="Cantilevers within a few metres",
-                assessment="pass" if worst_cant <= MAX_CANTILEVER_M else "fail",
-                value=worst_cant,
+                assessment="pass" if worst_cant <= MAX_CANTILEVER_M and not floating else "fail",
+                # A mass with nothing below has no cantilever length: the value is left unknown.
+                value=None if floating else worst_cant,
                 threshold=MAX_CANTILEVER_M,
                 unit="m",
-                kind="rule_of_thumb",  # inf = floating
+                kind="rule_of_thumb",
                 basis="Rule of thumb for residential cantilevers without special structure",
                 explanation="; ".join(transfer) + ". Columns must transfer or the floor must "
                 "cantilever.",

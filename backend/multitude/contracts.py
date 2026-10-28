@@ -105,12 +105,14 @@ class Brief(BaseModel):
             raise ValueError("floor_to_floor_m must be between 0 and 10 m")
         positive = {"avg_unit_gia_m2": self.avg_unit_gia_m2, "max_height_m": self.max_height_m,
                     "target_floor_area_m2": self.target_floor_area_m2,
+                    "min_clear_height_m": self.min_clear_height_m,
                     "max_floorplate_depth_m": self.max_floorplate_depth_m,
                     "planning_far_cap": self.planning_far_cap}
         for name, d in positive.items():
             if d.value is not None and d.value <= 0:
                 raise ValueError(f"{name} must be positive when set")
-        for name, d in {"min_court_width_m": self.min_court_width_m,
+        for name, d in {"services_zone_m": self.services_zone_m,
+                        "min_court_width_m": self.min_court_width_m,
                         "min_bar_spacing_ratio": self.min_bar_spacing_ratio}.items():
             if d.value is not None and d.value < 0:
                 raise ValueError(f"{name} must not be negative")
@@ -273,6 +275,9 @@ class ZoningAnalysis(BaseModel):
     envelope_volume_m3: float | None = None
     notes: list[str] = []
     not_encoded: list[str] = []
+    # False when some rule could not be applied (unconfirmed frontage, through lot, corner lot
+    # remainder...). The envelope is then only an outer bound: a pass is not conclusive.
+    complete: bool = True
     adapter_version: str
     as_of: str
 

@@ -66,3 +66,26 @@ def test_grid_points_lie_inside_region():
     pts = grid_points(box(0, 0, 10, 4), 2.0)
     assert len(pts) == 10
     assert pts[:, 0].min() == pytest.approx(1.0) and pts[:, 1].max() == pytest.approx(3.0)
+
+
+def test_raised_block_lets_sun_under_it_and_casts_its_shadow_further_away():
+    """Regression (review round 4): ground shadows ignored a mass's base, so a block lifted 30 m
+    shaded the ground as if it stood on it."""
+    import numpy as np
+    from shapely.geometry import box as _box
+
+    from multitude.solar import DAYS, day_steps, sun_hours
+
+    steps = day_steps(DAYS["mar21"], 40.66, -73.88)
+    under = np.array([[5.0, 5.0]])
+    block = _box(0, 0, 10, 10)
+    on_ground = sun_hours(under, [(block, 3.0)], steps)[0]
+    same = sun_hours(under, [(block, 3.0, 0.0)], steps)[0]
+    lifted = sun_hours(under, [(block, 33.0, 30.0)], steps)[0]
+    assert on_ground == 0 and same == on_ground
+    assert lifted == 12  # at 30 m up, a 10 m block's shadow lands well away from its foot
+    # About 30 m north the lifted block's midday shadow lands where a ground block's never does.
+    north = np.array([[5.0, 30.0]])
+    high = sun_hours(north, [(block, 33.0, 30.0)], steps)[0]
+    low = sun_hours(north, [(block, 3.0)], steps)[0]
+    assert high < low
