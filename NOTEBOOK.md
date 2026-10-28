@@ -202,3 +202,17 @@ Rhino's window was hidden, so a screenshot showed only the desktop; I deleted it
 through code instead.
 **Lesson:** One UI written once (React) and one geometry source (the API) means the Rhino version
 is about 250 lines of C#, not a second application.
+
+### 20. Design repair (search with an honest negative)
+**Action:** Added `repair`: when an option fails a check, search a *declared, finite* neighbourhood
+of its parameters (fewer storeys, depth within 2 m, roof step and passage choices), keeping the
+family and every locked mass. Rank passing variants by disruption. Because the neighbourhood is
+small (450 points on the L-shaped lot, about 3 s), it is searched completely, so "no passing
+variant exists in this neighbourhood" is a true statement. If the budget runs out first, the app
+says "this does not mean none exists" instead. Both cases are tested.
+**Found by looking at results:** my first disruption measure compared only footprints, so dropping
+two storeys counted as "0% change". Switched to comparing built volume level by level. The ranking
+then made sense: the best fix for FAR 3.51 was FAR 2.42 with a stepped south wing, 31% change, and
+it also raised sun on the open ground from 58% to 78%.
+**Lesson:** Search is only as good as the thing it optimises. Look at the top results and ask
+"would a designer agree this is the smallest change?" before trusting the metric.

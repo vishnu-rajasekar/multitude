@@ -141,6 +141,19 @@ def explore(pid: str, body: Explore):
     return service.explore(pid, body.budget, body.seed)
 
 
+class Repair(BaseModel):
+    locks: list[str] | None = None
+    max_evals: int = 800
+
+
+@app.post("/api/projects/{pid}/options/{oid}/repair")
+def repair(pid: str, oid: str, body: Repair):
+    p = _project(pid)
+    if oid not in p.options:
+        raise HTTPException(404, f"No option {oid}")
+    return service.repair(pid, oid, body.locks, body.max_evals)
+
+
 @app.get("/api/projects/{pid}/options/{oid}/rhino")
 def rhino(pid: str, oid: str):
     p = _project(pid)
