@@ -66,7 +66,7 @@ function shapeOf(rings: Ring[]): THREE.Shape {
   return sh
 }
 
-function prism(rings: Ring[], base: number, height: number): THREE.BufferGeometry {
+export function prism(rings: Ring[], base: number, height: number): THREE.BufferGeometry {
   const g = new THREE.ExtrudeGeometry(shapeOf(rings), { depth: Math.max(0.01, height), bevelEnabled: false })
   g.translate(0, 0, base)
   return g

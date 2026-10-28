@@ -48,6 +48,6 @@ spatial verbs, a weather file and a structure screen. Codex review round 4 found
 ## Next actions
 
 1. Short Codex round 5 to confirm the round 4 fixes. Brief written (`docs/reviews/codex-review-5-prompt.md`); the first attempt stopped because the Codex account hit its usage limit (resets 29 Oct about 03:04). Retry then; no credits bought.
-2. Export .3dm and .glb from the browser (MT-27).
+2. Export .3dm and .glb (MT-27): written and building, buttons on Decide; NOT yet verified. Next: download in the browser check and read the .3dm back with Python rhino3dm (added as a dev dependency).
 3. Restart Rhino (user) and retest the panel; check one undo per bake.
 4. Case study draft for the application; designers try the demo task.
