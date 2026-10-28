@@ -1,6 +1,7 @@
 // Typed client for the Multitude API. Types come from the generated contract.
 import type {
   Brief, DesignOption, DesignParams, Project, RefreshInfo, SiteAppraisal, SiteSummary, StudyRun,
+  ZoningAnalysis,
 } from './contract/types'
 
 export type Fc = GeoJSON.FeatureCollection
@@ -16,6 +17,22 @@ export interface StudyArea {
   candidates_geojson: Fc
   context: { buildings: Fc; lots: Fc }
 }
+
+export interface SiteContext { buildings: Fc; lots: Fc }
+
+export interface ZoningView {
+  analysis: ZoningAnalysis
+  envelope_geojson: Fc
+  streets_geojson: Fc
+}
+
+export interface PreparedSite {
+  site: SiteSummary
+  context: SiteContext
+  zoning: ZoningView
+}
+
+export type Track = 'standard' | 'qualifying_affordable'
 
 export interface OptionView {
   option: DesignOption
@@ -90,6 +107,9 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
 
 export const api = {
   studyArea: () => call<StudyArea>('GET', '/study-area'),
+  city: () => call<Fc>('GET', '/city/candidates'),
+  prepare: (bbl: string) => call<PreparedSite>('POST', `/sites/${bbl}/prepare`),
+  zoning: (bbl: string, track: Track) => call<ZoningView>('GET', `/sites/${bbl}/zoning?track=${track}`),
   appraisal: (brief?: Brief) => call<SiteAppraisal[]>('POST', '/sites/appraisal', brief),
   projects: () => call<{ id: string; name: string; site_bbl: string; options: number }[]>('GET', '/projects'),
   createProject: (name: string, site_bbl: string, brief?: Brief) =>

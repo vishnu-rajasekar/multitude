@@ -38,6 +38,8 @@ ZR_AS_OF = "Zoning Resolution, sections last amended 5 Dec 2024 (City of Yes), r
 FT = 0.3048
 WIDE_STREET_FT = 75.0  # ZR 12-10: a wide street is 75 feet or more wide
 NEAR_WIDE_FT = 100.0  # "within 100 feet of a wide street"
+SETBACK_WIDE_FT = 10.0  # 23-433
+SETBACK_NARROW_FT = 15.0
 PROBE_M = 1.5  # how far outside an edge we look for a neighbouring lot
 MAX_STREET_M = 60.0  # longest street width we search for
 
@@ -288,54 +290,55 @@ def analyse(
         mb, sb, sh, ab, ah = HEIGHTS[key]
         max_base = (ab if aff else sb) * FT
         max_h = (ah if aff else sh) * FT
-        wide_here = key.endswith("wide") or any(s.wide for s in streets)
-        setback = (10 if wide_here else 15) * FT
         max_fa += far * part.area
         portion_out.append({"rules": key, "area_m2": part.area, "far": far})
-        lbl = key.replace("-wide", " within 100 ft of a wide street").replace(
-            "-narrow", " on a narrow street"
-        )
+        ft = {"min_base": mb, "max_base": ab if aff else sb, "max_height": ah if aff else sh}
         limits += [
             ZoningLimit(
-                key="far", label=f"Maximum FAR · {lbl}", value=far, unit="ratio", section="23-22"
+                key="far",
+                label="Maximum FAR",
+                value=far,
+                unit="ratio",
+                section="23-22",
+                portion=key,
             ),
             ZoningLimit(
                 key="min_base",
-                label=f"Minimum base height · {lbl}",
+                label="Minimum base height",
                 value=mb * FT,
                 unit="m",
                 section="23-432",
-                note=f"{mb} ft",
+                portion=key,
+                note=f"{ft['min_base']} ft",
             ),
             ZoningLimit(
                 key="max_base",
-                label=f"Maximum base height · {lbl}",
+                label="Maximum base height",
                 value=max_base,
                 unit="m",
                 section="23-432",
-                note=f"{(ab if aff else sb)} ft",
+                portion=key,
+                note=f"{ft['max_base']} ft",
             ),
             ZoningLimit(
                 key="max_height",
-                label=f"Maximum building height · {lbl}",
+                label="Maximum building height",
                 value=max_h,
                 unit="m",
                 section="23-432",
-                note=f"{(ah if aff else sh)} ft",
-            ),
-            ZoningLimit(
-                key="setback",
-                label=f"Setback above base · {lbl}",
-                value=setback,
-                unit="m",
-                section="23-433",
-                note=f"{setback / FT:.0f} ft from street walls on "
-                f"{'wide' if wide_here else 'narrow'} streets",
+                portion=key,
+                note=f"{ft['max_height']} ft",
             ),
         ]
         # Envelope tiers for this portion. Breaks at the base height (setback starts) and at
         # 75 ft (deeper rear yard starts). Each tier is the portion minus what applies there.
-        street_band = _band(streets, setback)
+        # The setback is measured from each street wall: 10 ft on wide streets, 15 ft on narrow.
+        street_band = shapely.union_all(
+            [
+                _band([e for e in streets if e.wide], SETBACK_WIDE_FT * FT),
+                _band([e for e in streets if not e.wide], SETBACK_NARROW_FT * FT),
+            ]
+        )
         zs = sorted({0.0, max_base, 75 * FT, max_h})
         zs = [z for z in zs if z <= max_h + 1e-9]
         for z0, z1 in zip(zs[:-1], zs[1:], strict=True):
@@ -348,6 +351,19 @@ def analyse(
                         EnvelopeTier(footprint=to_rings(poly), base_m=z0, top_m=z1, rules=key)
                     )
 
+    for wide, ft_ in ((True, SETBACK_WIDE_FT), (False, SETBACK_NARROW_FT)):
+        n = sum(1 for e in streets if bool(e.wide) == wide)
+        if n:
+            limits.append(
+                ZoningLimit(
+                    key="setback",
+                    label=f"Setback above base, {'wide' if wide else 'narrow'} street",
+                    value=ft_ * FT,
+                    unit="m",
+                    section="23-433",
+                    note=f"{ft_:.0f} ft from {n} street wall(s)",
+                )
+            )
     cov = 1.0 if kind == "corner" else 0.8
     limits += [
         ZoningLimit(

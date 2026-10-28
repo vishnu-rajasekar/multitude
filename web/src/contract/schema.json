@@ -1327,6 +1327,10 @@
      "default": "",
      "type": "string"
     },
+    "portion": {
+     "default": "",
+     "type": "string"
+    },
     "section": {
      "type": "string"
     },
@@ -1350,6 +1354,7 @@
     "value",
     "unit",
     "section",
+    "portion",
     "note",
     "applies"
    ],

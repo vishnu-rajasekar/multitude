@@ -233,6 +233,7 @@ class ZoningLimit(BaseModel):
     value: float | None
     unit: str
     section: str  # Zoning Resolution section the value comes from
+    portion: str = ""  # which part of the lot the value applies to (e.g. R6-wide), if split
     note: str = ""
     applies: Literal["applied", "not_applicable", "not_encoded"] = "applied"
 

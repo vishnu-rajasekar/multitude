@@ -346,6 +346,7 @@ export interface ZoningLimit {
   key: string;
   label: string;
   note: string;
+  portion: string;
   section: string;
   unit: string;
   value: number | null;

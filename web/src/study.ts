@@ -1,0 +1,205 @@
+// The study: one project (site + brief + options) and every action on it.
+// All pages read and change the study through this hook, so the request ordering rules live in
+// one place: responses for a project the user has left are dropped, and only the newest
+// create/open request and the newest option choice may install their results.
+import { useCallback, useEffect, useRef, useState } from 'react'
+import {
+  api, type ExploreResult, type Fc, type OptionView, type PreparedSite, type RepairResult, type Track,
+  type ZoningView,
+} from './api'
+import { rhinoHost, sendToHost } from './bridge'
+import type { Brief, DesignParams, RefreshInfo } from './contract/types'
+
+export const DEFAULT_PARAMS: DesignParams = {
+  family: 'court', floors: 5, depth_m: 10, edge_offset_m: 0, passage_side: null, passage_width_m: 6,
+  step_side: null, step_floors: 2, bar_axis: 'east_west', connector: false,
+}
+
+export type Intent = 'explore' | 'develop'
+export type Page = 'site' | 'rules' | 'brief' | 'design' | 'evaluate' | 'decide'
+export const PAGES: { id: Page; label: string; use: string }[] = [
+  { id: 'site', label: 'Site', use: 'Find a lot' },
+  { id: 'rules', label: 'Rules', use: 'What may be built' },
+  { id: 'brief', label: 'Brief', use: 'What you want' },
+  { id: 'design', label: 'Design', use: 'Shape options' },
+  { id: 'evaluate', label: 'Evaluate', use: 'Climate, facade, structure' },
+  { id: 'decide', label: 'Decide', use: 'Compare and hand over' },
+]
+
+/** Page and project live in the URL, so a reload or a shared link restores both. */
+function readUrl(): { page: Page; pid: string | null } {
+  const q = new URLSearchParams(window.location.search)
+  const page = (window.location.hash.replace('#', '') || 'site') as Page
+  return { page: PAGES.some((p) => p.id === page) ? page : 'site', pid: q.get('pid') }
+}
+
+function writeUrl(page: Page, pid: string | null) {
+  const q = new URLSearchParams(window.location.search)
+  if (pid) q.set('pid', pid)
+  else q.delete('pid')
+  window.history.replaceState(null, '', `${window.location.pathname}?${q.toString()}#${page}`)
+}
+
+export function useStudy() {
+  const [page, setPageState] = useState<Page>(readUrl().page)
+  const [city, setCity] = useState<Fc | null>(null)
+  const [saved, setSaved] = useState<{ id: string; name: string; site_bbl: string; options: number }[]>([])
+  const [site, setSite] = useState<PreparedSite | null>(null)
+  const [zoning, setZoning] = useState<ZoningView | null>(null)
+  const [pid, setPid] = useState<string | null>(null)
+  const [brief, setBrief] = useState<Brief | null>(null)
+  const [savedBrief, setSavedBrief] = useState('')
+  const [params, setParams] = useState<DesignParams>(DEFAULT_PARAMS)
+  const [mode, setMode] = useState<Intent>('explore')
+  const [view, setView] = useState<OptionView | null>(null)
+  const [locks, setLocks] = useState<string[]>([])
+  const [selectedMass, setSelectedMass] = useState<string | null>(null)
+  const [explore, setExplore] = useState<ExploreResult | null>(null)
+  const [compare, setCompare] = useState<OptionView[]>([])
+  const [repair, setRepair] = useState<RepairResult | null>(null)
+  const [briefRefresh, setBriefRefresh] = useState<RefreshInfo[] | null>(null)
+  const [busy, setBusy] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  const live = useRef<string | null>(null)
+  const current = (p: string) => live.current === p
+  const latest = useRef(0)
+  const choice = useRef(0)
+  const pidRef = useRef<string | null>(null)
+  useEffect(() => { pidRef.current = pid }, [pid])
+
+  const go = useCallback((p: Page) => { setPageState(p); writeUrl(p, pidRef.current) }, [])
+
+  const run = useCallback(async (label: string, fn: () => Promise<void>) => {
+    setBusy(label); setError(null)
+    try { await fn() } catch (e) { setError(`${label}: ${(e as Error).message}`) } finally { setBusy(null) }
+  }, [])
+
+  const resetStudy = () => {
+    setView(null); setCompare([]); setLocks([]); setExplore(null); setRepair(null)
+    setMode('explore'); setBriefRefresh(null); setSelectedMass(null); setParams(DEFAULT_PARAMS)
+  }
+
+  /** Look at a lot before starting a study on it: fetches its surroundings and zoning. */
+  const preview = useCallback((bbl: string) => run('loading lot', async () => {
+    const ticket = ++latest.current
+    const s = await api.prepare(bbl)
+    if (ticket !== latest.current) return
+    setSite(s); setZoning(s.zoning)
+  }), [run])
+
+  const startStudy = useCallback((bbl: string) => run('starting study', async () => {
+    const ticket = ++latest.current
+    live.current = null; setPid(null); resetStudy()
+    const s = site?.site.bbl === bbl ? site : await api.prepare(bbl)
+    const p = await api.createProject(`Study · ${s.site.address ?? bbl}`, bbl)
+    if (ticket !== latest.current) return
+    live.current = p.id; setPid(p.id); setSite(s); setZoning(s.zoning)
+    setBrief(p.brief); setSavedBrief(JSON.stringify(p.brief))
+    setPageState('rules'); writeUrl('rules', p.id)
+  }), [run, site])
+
+  const openProject = useCallback((id: string, toPage?: Page) => run('opening study', async () => {
+    const ticket = ++latest.current
+    live.current = null; setPid(null); resetStudy()
+    const pv = await api.project(id)
+    const p = pv.project
+    const [s, views, sel] = await Promise.all([
+      api.prepare(p.site_bbl),
+      Promise.all(p.compare.map((o) => api.option(id, o))),
+      p.selected ? api.option(id, p.selected) : Promise.resolve(null),
+    ])
+    const z = await api.zoning(p.site_bbl, p.brief.housing_track)
+    if (ticket !== latest.current) return
+    live.current = id; setPid(id); setSite(s); setZoning(z)
+    setBrief(p.brief); setSavedBrief(JSON.stringify(p.brief)); setCompare(views)
+    if (sel) { setView(sel); setParams(sel.option.params); setLocks(sel.option.locks) }
+    const pg = toPage ?? readUrl().page
+    setPageState(pg); writeUrl(pg, id)
+  }), [run])
+
+  useEffect(() => {
+    run('loading', async () => {
+      const [c, sv] = await Promise.all([api.city(), api.projects()])
+      setCity(c); setSaved(sv)
+      const { pid: fromUrl } = readUrl()
+      if (fromUrl && sv.some((s) => s.id === fromUrl)) await openProject(fromUrl)
+    })
+  }, [run, openProject])
+
+  const generate = (p: DesignParams = params, intent: Intent = mode) => pid && run('generating', async () => {
+    const ticket = ++choice.current
+    const develop = intent === 'develop' && view
+    const v = await api.generate(pid, p, develop ? locks : [], develop ? view.option.id : null)
+    if (!current(pid) || ticket !== choice.current) return
+    setView(v); setSelectedMass(null); setRepair(null); setParams(p)
+    setLocks(v.option.masses.filter((m) => m.locked).map((m) => m.id))
+    setCompare((cs) => cs.map((c) => (c.option.id === v.option.id ? v : c)))
+  })
+
+  const applyBrief = (next: Brief = brief!) => pid && run('updating brief', async () => {
+    const info = await api.updateBrief(pid, next)
+    const pv = await api.project(pid)
+    const v = view ? await api.option(pid, view.option.id) : null
+    const cs = await Promise.all(compare.map((c) => api.option(pid, c.option.id)))
+    const z = site ? await api.zoning(site.site.bbl, pv.project.brief.housing_track) : null
+    if (!current(pid)) return
+    setBrief(pv.project.brief); setSavedBrief(JSON.stringify(pv.project.brief))
+    setBriefRefresh(info); setView(v); setCompare(cs)
+    if (z) setZoning(z)
+  })
+
+  const setTrack = (t: Track) => brief && applyBrief({ ...brief, housing_track: t })
+
+  const toggleLock = (id: string) => {
+    setLocks((ls) => (ls.includes(id) ? ls.filter((x) => x !== id) : [...ls, id]))
+    setMode('develop')
+  }
+
+  const saveCompare = (next: OptionView[]) => pid && run('saving', async () => {
+    setCompare(next)
+    await api.compare(pid, next.map((c) => c.option.id))
+  })
+
+  const pin = () => view && saveCompare([...compare.filter((c) => c.option.id !== view.option.id), view].slice(-4))
+
+  const openOption = (id: string) => pid && run('opening option', async () => {
+    const ticket = ++choice.current
+    const v = await api.option(pid, id)
+    if (!current(pid) || ticket !== choice.current) return
+    await api.select(pid, id)
+    if (!current(pid) || ticket !== choice.current) return
+    setView(v); setParams(v.option.params); setLocks(v.option.locks)
+  })
+
+  const runExplore = () => pid && run('exploring', async () => {
+    const r = await api.explore(pid, 40, 1)
+    if (current(pid)) setExplore(r)
+  })
+
+  const runRepair = () => pid && view && run('repairing', async () => {
+    const r = await api.repair(pid, view.option.id, locks)
+    if (current(pid)) setRepair(r)
+  })
+
+  const rhino = () => pid && view && run('rhino', async () => {
+    if (rhinoHost) { sendToHost('bake', { pid, oid: view.option.id }); return }
+    const payload = await api.rhino(pid, view.option.id)
+    const url = URL.createObjectURL(new Blob([JSON.stringify(payload, null, 1)], { type: 'application/json' }))
+    const a = document.createElement('a'); a.href = url; a.download = `${view.option.id}.rhino.json`; a.click()
+    URL.revokeObjectURL(url)
+  })
+
+  const sheet = () => pid && view && window.open(`/sheet.html?pid=${pid}&oid=${view.option.id}`, '_blank')
+
+  const refreshSaved = () => api.projects().then(setSaved, () => undefined)
+
+  return {
+    page, go, city, saved, refreshSaved, site, zoning, pid, brief, setBrief, savedBrief, params, setParams,
+    mode, setMode, view, locks, selectedMass, setSelectedMass, explore, compare, repair, briefRefresh,
+    busy, error, setError, preview, startStudy, openProject, generate, applyBrief, setTrack, toggleLock,
+    saveCompare, pin, openOption, runExplore, runRepair, rhino, sheet, rhinoHost,
+  }
+}
+
+export type Study = ReturnType<typeof useStudy>
