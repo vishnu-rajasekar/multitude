@@ -13,6 +13,7 @@ interface Props {
   onSelect: (ids: string[]) => void
   selected: string[]
   engineRef?: (e: Engine | null) => void
+  onUnknown?: (text: string, selected: string[]) => boolean
 }
 
 const TOOLS: [string, string, string][] = [
@@ -28,12 +29,13 @@ const TOOLS: [string, string, string][] = [
   ['4View', '4 views', 'Back to four views (or double-click a view title)'],
 ]
 
-export function Viewport({ scene, masses, optionKey, floorToFloor, onCommit, onSelect, selected, engineRef }: Props) {
+export function Viewport({ scene, masses, optionKey, floorToFloor, onCommit, onSelect, selected, engineRef, onUnknown }: Props) {
   const host = useRef<HTMLDivElement>(null)
   const eng = useRef<Engine | null>(null)
   const commit = useRef(onCommit)
   const sel = useRef(onSelect)
-  useEffect(() => { commit.current = onCommit; sel.current = onSelect }, [onCommit, onSelect])
+  const unknown = useRef(onUnknown)
+  useEffect(() => { commit.current = onCommit; sel.current = onSelect; unknown.current = onUnknown }, [onCommit, onSelect, onUnknown])
   const [prompt, setPrompt] = useState('Command:')
   const [log, setLog] = useState<string[]>(['Right-drag to rotate (Perspective) or pan; wheel to zoom; type a command below.'])
   const [cursor, setCursor] = useState<[number, number, number] | null>(null)
@@ -48,6 +50,7 @@ export function Viewport({ scene, masses, optionKey, floorToFloor, onCommit, onS
       onPrompt: setPrompt,
       onLog: (t) => setLog((l) => [...l.slice(-40), t]),
       onCursor: (p) => setCursor(p ? [p.x, p.y, p.z] : null),
+      onUnknown: (t, ids) => unknown.current?.(t, ids) ?? false,
     })
     eng.current = e
     engineRef?.(e)
@@ -84,7 +87,7 @@ export function Viewport({ scene, masses, optionKey, floorToFloor, onCommit, onS
         <form onSubmit={(ev) => { ev.preventDefault(); run(text); setText('') }}>
           <label>{prompt}</label>
           <input className="vp-cmd" value={text} onChange={(ev) => setText(ev.target.value)} spellCheck={false}
-            onKeyDown={(ev) => { if (ev.key === 'Escape') { eng.current?.cancel(); setText('') } }} placeholder="Box, Mass, Floors 6, Lift 1, Copy, Delete, Lock, Undo..." />
+            onKeyDown={(ev) => { if (ev.key === 'Escape') { eng.current?.cancel(); setText('') } }} placeholder="Box, Mass, Floors 6, Copy, Lock, Undo, or a verb: Notch NE 6 6 2, Carve S 4 2, Puncture..." />
         </form>
       </div>
       <div className="vp-status">

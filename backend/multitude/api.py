@@ -164,6 +164,33 @@ def new_option(pid: str, body: NewOption):
     return {**_option_view(p, opt.id), "refresh": info.model_dump()}
 
 
+class VerbCall(BaseModel):
+    verb: str
+    targets: list[str]
+    params: dict = {}
+
+
+@app.get("/api/verbs")
+def verbs():
+    from .verbs import catalogue
+
+    return catalogue()
+
+
+@app.post("/api/projects/{pid}/options/{oid}/verb")
+def apply_verb(pid: str, oid: str, body: VerbCall):
+    from .verbs import VerbError
+
+    p = _project(pid)
+    if oid not in p.options:
+        raise HTTPException(404, f"Unknown option {oid}")
+    try:
+        opt, info = service.apply_verb(pid, oid, body.verb, body.targets, body.params)
+    except (VerbError, ValueError) as e:
+        raise HTTPException(422, str(e)) from None
+    return {**_option_view(p, opt.id), "refresh": info.model_dump()}
+
+
 class ManualOption(BaseModel):
     masses: list[Mass]
     parent_id: str | None = None

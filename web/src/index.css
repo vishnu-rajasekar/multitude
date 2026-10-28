@@ -212,3 +212,13 @@ table.limits th.num { text-align: right; }
 .canvas-switch button { margin-left: -1px; padding: 2px 10px; font-size: 11px; }
 .canvas-switch button.on { background: var(--ink); color: #fff; border-color: var(--ink); }
 .props { border: 1px solid var(--line); padding: 0 10px 8px; margin: 10px 0; }
+.verbs { margin: 12px 0; }
+.verb-group { margin: 6px 0; }
+.verb-group > small { color: var(--dim); text-transform: uppercase; letter-spacing: 0.08em; font-size: 10px; }
+.verb-row { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 3px; }
+.verb-row button { display: flex; flex-direction: column; align-items: center; width: 62px; padding: 3px 2px; font-size: 10px; }
+.verb-row button.on { border-color: var(--ink); background: #f3f3f3; }
+.verb-row svg path { fill: none; stroke: var(--ink); stroke-width: 1.4; }
+.verb-form { border-left: 2px solid var(--ink); padding: 2px 0 6px 10px; margin-top: 8px; }
+.verb-form .row2 { grid-template-columns: 80px 70px 1fr; }
+.verb-form input { border: 0; border-bottom: 1px solid var(--line); width: 100%; }
