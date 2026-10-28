@@ -23,15 +23,17 @@ from .contracts import (
     Declared,
     DesignOption,
     DesignParams,
+    Mass,
     Metric,
+    OperationRecord,
     Project,
     RefreshInfo,
     SiteAppraisal,
     ZoningAnalysis,
 )
 from .data.nyc import ROOT
-from .geometry import from_geojson, to_polygon
-from .grammar import generate, option_id
+from .geometry import from_geojson, to_polygon, to_rings
+from .grammar import generate, geometry_hash, option_id
 from .metrics import run_metrics, volume_difference
 from .sites import (
     candidates,
@@ -177,6 +179,64 @@ def generate_option(pid: str, params: DesignParams, locks: list[str] | None = No
     return opt, RefreshInfo(option_id=opt.id, rerun=rep.rerun, reused=rep.reused)
 
 
+MANUAL_VERSION = "manual/0.1.0"
+
+
+def manual_option(pid: str, masses: list[Mass], parent_id: str | None = None,
+                  note: str = "") -> tuple[DesignOption, RefreshInfo]:
+    """Save masses drawn or edited by hand (the viewport) as an option and run every study.
+
+    Heights follow storeys: each mass is floors x the brief's floor-to-floor height, except a
+    mass marked locked, which keeps its own height (it was carried from a parent). Nothing is
+    clipped or corrected; the checks say what is wrong.
+    """
+    p = get(pid)
+    parent = p.options.get(parent_id) if parent_id else None
+    ftf = p.brief.floor_to_floor_m
+    clean = []
+    for m in masses:
+        poly = to_polygon(m.footprint)
+        if not poly.is_valid or poly.area < 1.0 or m.floors < 1:
+            raise ValueError(f"mass {m.id}: footprint must be a valid polygon of 1 m2 or more "
+                             "and at least one storey")
+        clean.append(m.model_copy(update={
+            "role": "manual" if m.role not in ("wing", "bar", "connector") else m.role,
+            "footprint": to_rings(poly),
+            "height_m": m.height_m if m.locked else round(m.floors * ftf, 6),
+            "created_by": m.created_by or "manual"}))
+    gh = geometry_hash(clean)
+    oid = "opt-" + gh[:10]
+    locks = [m.id for m in clean if m.locked]
+    opt = DesignOption(id=oid, site_bbl=p.site_bbl, parent_id=parent.id if parent else None,
+                       family="manual", params=DesignParams(family="manual"), locks=locks,
+                       method_version=MANUAL_VERSION, masses=clean, geometry_hash=gh,
+                       generated=bool(clean),
+                       trace=[OperationRecord(op="manual_edit", params={"masses": len(clean)},
+                                              applied=bool(clean),
+                                              reason=note or "Edited by hand in the viewport",
+                                              masses_out=[m.id for m in clean])])
+    p.options[oid] = opt
+    seed_runs = p.runs.get(oid) or (p.runs.get(parent.id, {}) if parent else {})
+    seed_hashes = p.run_hashes.get(oid) or (p.run_hashes.get(parent.id, {}) if parent else {})
+    runs, hashes, rep = graph.refresh(opt, study_ctx(p, parent if locks else None), seed_runs,
+                                      seed_hashes, p.history if oid in p.runs else [])
+    p.runs[oid], p.run_hashes[oid] = runs, hashes
+    p.selected = oid
+    p.log.append(f"Manual edit {oid} from {parent_id or 'scratch'}: {note}")
+    save(p)
+    return opt, RefreshInfo(option_id=oid, rerun=rep.rerun, reused=rep.reused)
+
+
+def local_context(bbl: str, radius: float = 200.0) -> dict:
+    """Site and surrounding buildings in local metres, for the 3D viewport."""
+    site = site_polygon(bbl)
+    near = site.buffer(radius)
+    ctx, _ = _context(bbl)
+    return {"site": _rings(site),
+            "context": [{"height_m": h, "footprint": _rings(poly)} for poly, h in ctx
+                        if poly.intersects(near)]}
+
+
 def update_brief(pid: str, brief: Brief) -> list[RefreshInfo]:
     """Change the brief and bring every option's studies up to date, reporting what reran."""
     p = get(pid)
@@ -205,7 +265,9 @@ def freshness(pid: str) -> dict[str, dict[str, str]]:
         f = graph.check_freshness(opt, study_ctx(p, parent), p.runs.get(oid, {}))
         # The grammar reads some brief fields (floor height, court width, bar spacing). If they
         # changed since generation, the geometry itself is stale and must be regenerated.
-        same = option_id(p.site_bbl, opt.params, p.brief, opt.locks, parent) == opt.id
+        # Hand-edited geometry is authored, not derived from the brief, so it is never stale.
+        same = opt.family == "manual" or option_id(
+            p.site_bbl, opt.params, p.brief, opt.locks, parent) == opt.id
         out[oid] = {"geometry": "current" if same else "stale", **f}
     return out
 
@@ -419,6 +481,11 @@ def repair(pid: str, oid: str, locks: list[str] | None = None, max_evals: int = 
     """
     p = get(pid)
     base = p.options[oid]
+    if base.family == "manual":
+        return {"method": "none", "exhaustive": False, "size": 0, "evaluated": 0, "passing": 0,
+                "statement": "Repair searches recipe parameters, and this option was edited by "
+                             "hand. Change it in the viewport, or lock what you like and "
+                             "regenerate from a recipe.", "results": []}
     if not base.generated:
         return {"method": "none", "exhaustive": False, "size": 0, "evaluated": 0, "passing": 0,
                 "statement": "Nothing to repair: this option was not generated. See its trace.",

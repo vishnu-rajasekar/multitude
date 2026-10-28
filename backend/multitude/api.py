@@ -13,7 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from . import service
-from .contracts import SCHEMA_VERSION, Brief, DesignParams
+from .contracts import SCHEMA_VERSION, Brief, DesignParams, Mass
 from .sheet import sheet_payload
 from .sites import candidates, study_area
 
@@ -115,6 +115,14 @@ def prepare_site(bbl: str):
             "zoning": service.zoning_view(bbl, "standard")}
 
 
+@app.get("/api/sites/{bbl}/local")
+def site_local(bbl: str):
+    try:
+        return service.local_context(bbl)
+    except KeyError:
+        raise HTTPException(404, f"Unknown lot {bbl}") from None
+
+
 @app.get("/api/sites/{bbl}/zoning")
 def site_zoning(bbl: str, track: str = "standard"):
     if track not in ("standard", "qualifying_affordable"):
@@ -153,6 +161,22 @@ def new_option(pid: str, body: NewOption):
         opt, info = service.generate_option(pid, body.params, body.locks, body.parent_id)
     except KeyError as e:
         raise HTTPException(404, f"Unknown option {e}") from None
+    return {**_option_view(p, opt.id), "refresh": info.model_dump()}
+
+
+class ManualOption(BaseModel):
+    masses: list[Mass]
+    parent_id: str | None = None
+    note: str = ""
+
+
+@app.post("/api/projects/{pid}/options/manual")
+def new_manual_option(pid: str, body: ManualOption):
+    p = _project(pid)
+    try:
+        opt, info = service.manual_option(pid, body.masses, body.parent_id, body.note)
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from None
     return {**_option_view(p, opt.id), "refresh": info.model_dump()}
 
 

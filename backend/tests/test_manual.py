@@ -1,0 +1,57 @@
+"""Masses drawn or edited by hand (the 3D viewport) become ordinary options with every study."""
+
+import pytest
+
+from multitude import service
+from multitude.contracts import Mass
+from multitude.geometry import to_rings
+from multitude.sites import site_polygon
+
+BBL = "3044480001"  # 1070 Elton Street, a plain rectangle
+
+
+@pytest.fixture
+def pid(tmp_path, monkeypatch):
+    monkeypatch.setattr(service, "PROJECTS_DIR", tmp_path)
+    return service.create_project("manual", BBL).id
+
+
+def _box(mid, floors, inset=4.0, locked=False, height=None):
+    fp = site_polygon(BBL).buffer(-inset, join_style="mitre")
+    return Mass(id=mid, role="manual", footprint=to_rings(fp), floors=floors,
+                height_m=height if height is not None else 0.0, locked=locked, created_by="")
+
+
+def test_manual_option_runs_every_study_and_heights_follow_storeys(pid):
+    opt, info = service.manual_option(pid, [_box("m1", 4)], note="box")
+    p = service.get(pid)
+    assert opt.family == "manual" and opt.generated
+    assert opt.masses[0].height_m == pytest.approx(4 * p.brief.floor_to_floor_m)
+    runs = p.runs[opt.id]
+    assert {k: r.exec_state for k, r in runs.items()} == {"metrics": "ok", "solar": "ok",
+                                                         "strategies": "ok"}
+    keys = {c.key for c in runs["metrics"].checks}
+    assert {"inside_lot", "no_overlap", "envelope"} <= keys
+    # Same masses give the same option: editing back to a shape you had finds it again.
+    again, _ = service.manual_option(pid, [_box("m1", 4)])
+    assert again.id == opt.id
+    assert service.freshness(pid)[opt.id]["geometry"] == "current"
+
+
+def test_locked_manual_mass_keeps_its_height(pid):
+    opt, _ = service.manual_option(pid, [_box("m1", 4, locked=True, height=13.7)])
+    assert opt.masses[0].height_m == pytest.approx(13.7)
+    assert opt.locks == ["m1"]
+
+
+def test_bad_footprint_is_refused_not_fixed(pid):
+    bad = Mass(id="x", role="manual", footprint=[[(0, 0), (1, 0), (0, 0.5), (1, 0.5)]], floors=2,
+               height_m=6, created_by="")
+    with pytest.raises(ValueError):
+        service.manual_option(pid, [bad])
+
+
+def test_repair_explains_it_does_not_apply_to_hand_edits(pid):
+    opt, _ = service.manual_option(pid, [_box("m1", 9)])
+    r = service.repair(pid, opt.id)
+    assert r["results"] == [] and "by hand" in r["statement"]

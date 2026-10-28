@@ -148,7 +148,7 @@ export interface Declared7 {
  * via the `definition` "DesignOption".
  */
 export interface DesignOption {
-  family: "court" | "bars";
+  family: "court" | "bars" | "manual";
   generated: boolean;
   geometry_hash: string;
   id: string;
@@ -174,7 +174,7 @@ export interface Mass {
   height_m: number;
   id: string;
   locked: boolean;
-  role: "wing" | "bar" | "connector";
+  role: "wing" | "bar" | "connector" | "manual";
 }
 /**
  * This interface was referenced by `Contracts`'s JSON-Schema
@@ -185,7 +185,7 @@ export interface DesignParams {
   connector: boolean;
   depth_m: number;
   edge_offset_m: number;
-  family: "court" | "bars";
+  family: "court" | "bars" | "manual";
   floors: number;
   passage_side: ("N" | "E" | "S" | "W") | null;
   passage_width_m: number;
