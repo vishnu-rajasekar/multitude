@@ -35,9 +35,9 @@ says what kind of number it is, what it rests on, and when it stops being true.
 - Click "Repair: nearest passing variant, keep locks" (`02b-repair.png`).
 - It searched all 450 variants in a declared neighbourhood in about 4 s. Because the search is
   complete, it could truthfully say "none exists" if that were the case.
-- Pick the top result: 4 storeys, 9 m deep, south wing stepped down one storey. FAR 2.42 passes, and sun on the
-  open ground rises from 58% to 78% (`02c-repaired.png`). The repair improved daylight as a side
-  effect, and the study shows it.
+- Pick the top result: 4 storeys, 9 m deep, south wing stepped down one storey. FAR 2.42 passes,
+  and open ground with 2 h+ of direct sun rises from 58% to 78% (`02c-repaired.png`). The repair
+  improved direct sun on the court as a side effect (sun, not daylight), and the study shows it.
 
 ## 4. Develop with a lock (40 s)
 
