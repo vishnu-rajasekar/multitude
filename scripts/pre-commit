@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Git pre-commit hook: refuse a commit when the fast checks fail.
+# Install once with: ln -sf ../../scripts/pre-commit .git/hooks/pre-commit
+exec "$(git rev-parse --show-toplevel)/scripts/check.sh" --fast

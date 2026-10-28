@@ -8,7 +8,6 @@ import json
 import sys
 from pathlib import Path
 
-
 from multitude import contracts as c
 
 OUT = Path(__file__).resolve().parents[1] / "web" / "src" / "contract" / "schema.json"
