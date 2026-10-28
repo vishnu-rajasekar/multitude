@@ -15,7 +15,8 @@ def test_workflow_and_staleness(tmp_path, monkeypatch):
 
     a = c.post(f"/api/projects/{pid}/options",
                json={"params": {"family": "court", "floors": 4, "depth_m": 10}}).json()
-    assert a["refresh"]["rerun"] == {s: ["first run"] for s in ("metrics", "solar", "strategies")}
+    assert a["refresh"]["rerun"] == {s: ["first run"] for s in ("metrics", "solar", "strategies",
+                                                                "structure")}
     oid = a["option"]["id"]
     assert all(v == "current" for v in a["freshness"].values())
 
@@ -23,7 +24,7 @@ def test_workflow_and_staleness(tmp_path, monkeypatch):
     b = c.post(f"/api/projects/{pid}/options", json={
         "params": {"family": "court", "floors": 6, "depth_m": 10},
         "locks": ["court.wing.N1"], "parent_id": oid}).json()
-    assert set(b["refresh"]["rerun"]) == {"metrics", "solar", "strategies"}
+    assert set(b["refresh"]["rerun"]) == {"metrics", "solar", "strategies", "structure"}
     assert "geometry" in b["refresh"]["rerun"]["solar"]
     checks = {x["key"]: x["assessment"] for x in b["runs"]["metrics"]["checks"]}
     assert checks["locks"] == "pass"
@@ -33,13 +34,14 @@ def test_workflow_and_staleness(tmp_path, monkeypatch):
     brief["avg_unit_gia_m2"]["value"] = 85.0
     info = {i["option_id"]: i for i in c.put(f"/api/projects/{pid}/brief", json=brief).json()}
     assert info[oid]["rerun"] == {"metrics": ["brief"]}
-    assert set(info[oid]["reused"]) == {"solar", "strategies"}
+    assert set(info[oid]["reused"]) == {"solar", "strategies", "structure"}
 
     # Reload from disk in a fresh process state: same results and all still current.
     service._PROJECTS.clear()
     p = c.get(f"/api/projects/{pid}").json()
     assert p["freshness"][oid] == {"geometry": "current", "metrics": "current",
-                                   "solar": "current", "strategies": "current"}
+                                   "solar": "current", "strategies": "current",
+                                   "structure": "current"}
     assert len(p["history"]) >= 1 and all(r["freshness"] == "stale" for r in p["history"])
 
     r = c.get(f"/api/projects/{pid}/options/{oid}/rhino").json()

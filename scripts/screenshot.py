@@ -151,10 +151,15 @@ with sync_playwright() as p:
     page.wait_for_selector(".tabs", timeout=10000)
     page.wait_for_timeout(2500)
     assert_map(page, "evaluate")
+    assert "Heating degree days" in page.locator(".panel").inner_text(), "climate summary missing"
     page.screenshot(path=out / "05-evaluate-climate.png")
     page.locator(".tabs button", has_text="facade").click()
     page.wait_for_timeout(800)
     page.screenshot(path=out / "05b-evaluate-facade.png")
+    page.locator(".tabs button", has_text="structure").click()
+    page.wait_for_timeout(800)
+    assert "Clear height" in page.locator(".panel").inner_text(), "structure study missing"
+    page.screenshot(path=out / "05c-evaluate-structure.png")
 
     # 6 Decide: comparison and the decision sheet.
     page.get_by_role("button", name="Decide →").click()

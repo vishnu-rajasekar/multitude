@@ -5,7 +5,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   api, type ExploreResult, type Fc, type OptionView, type PreparedSite, type RepairResult, type Track,
-  type LocalSite, type VerbSpec, type ZoningView,
+  type ClimateSummary, type LocalSite, type VerbSpec, type ZoningView,
 } from './api'
 import { rhinoHost, sendToHost } from './bridge'
 import type { Brief, DesignParams, Mass, RefreshInfo } from './contract/types'
@@ -48,6 +48,7 @@ export function useStudy() {
   const [zoning, setZoning] = useState<ZoningView | null>(null)
   const [local, setLocal] = useState<LocalSite | null>(null)
   const [verbs, setVerbs] = useState<VerbSpec[]>([])
+  const [climate, setClimate] = useState<ClimateSummary | null>(null)
   // Bumped when a different option is loaded (not on hand edits), so viewport undo restarts.
   const [epoch, setEpoch] = useState(0)
   const [pid, setPid] = useState<string | null>(null)
@@ -126,8 +127,8 @@ export function useStudy() {
 
   useEffect(() => {
     run('loading', async () => {
-      const [c, sv, vb] = await Promise.all([api.city(), api.projects(), api.verbs()])
-      setCity(c); setSaved(sv); setVerbs(vb)
+      const [c, sv, vb, cl] = await Promise.all([api.city(), api.projects(), api.verbs(), api.climate()])
+      setCity(c); setSaved(sv); setVerbs(vb); setClimate(cl)
       const { pid: fromUrl } = readUrl()
       if (fromUrl && sv.some((s) => s.id === fromUrl)) await openProject(fromUrl)
     })
@@ -220,7 +221,7 @@ export function useStudy() {
     page, go, city, saved, refreshSaved, site, zoning, pid, brief, setBrief, savedBrief, params, setParams,
     mode, setMode, view, locks, selectedMass, setSelectedMass, explore, compare, repair, briefRefresh,
     busy, error, setError, preview, startStudy, openProject, generate, applyBrief, setTrack, toggleLock,
-    saveCompare, pin, openOption, manualEdit, applyVerb, verbs, local, epoch, runExplore, runRepair, rhino, sheet, rhinoHost,
+    saveCompare, pin, openOption, manualEdit, applyVerb, verbs, climate, local, epoch, runExplore, runRepair, rhino, sheet, rhinoHost,
   }
 }
 

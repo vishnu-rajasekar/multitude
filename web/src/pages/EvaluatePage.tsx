@@ -3,7 +3,8 @@ import { useState } from 'react'
 import { fmt, metric, SUN_SCALE } from '../format'
 import { MapView } from '../MapView'
 import type { Study } from '../study'
-import { Chip, FindingCard, MetricRow, Seg } from '../ui'
+import { CheckRow, Chip, FindingCard, MetricRow, Seg } from '../ui'
+import { ClimateCard } from './ClimateCard'
 import { Empty } from './RulesPage'
 
 type Tab = 'climate' | 'facade' | 'structure'
@@ -35,7 +36,7 @@ export function EvaluatePage({ s }: { s: Study }) {
       </div>
       <aside className="panel">
         <h1>How it performs</h1>
-        <p className="lead">{v.option.id} · studies {fresh('metrics')} {fresh('solar')} {fresh('strategies')}</p>
+        <p className="lead">{v.option.id} · studies {fresh('metrics')} {fresh('solar')} {fresh('strategies')} {fresh('structure')}</p>
         <div className="tabs">
           {(['climate', 'facade', 'structure'] as Tab[]).map((t) => (
             <button key={t} type="button" className={tab === t ? 'on' : ''} onClick={() => setTab(t)}>{t}</button>
@@ -48,7 +49,8 @@ export function EvaluatePage({ s }: { s: Study }) {
             {sol?.filter((x) => x.key.endsWith(day) && !x.key.startsWith('facade_sun')).map((x) => <MetricRow key={x.key} m={x} />)}
             <p className="note">Clear-sky direct sun on a 2 m grid every 15 minutes, with every surrounding building. Not daylight or comfort.</p>
             <h2>Climate</h2>
-            <p className="note">New York: Köppen Cfa near Dfa; IECC climate zone 4A (mixed humid). Declared from published maps; no weather file loaded yet.</p>
+            {s.climate ? <ClimateCard c={s.climate} /> : null}
+            <p className="note">Köppen Cfa near Dfa; IECC climate zone 4A (mixed humid), declared from published maps.</p>
             {st.filter((f) => CLIMATE_RULES.includes(f.rule_id)).map((f) => <FindingCard key={f.rule_id} f={f} />)}
           </>
         ) : null}
@@ -72,12 +74,15 @@ export function EvaluatePage({ s }: { s: Study }) {
 
         {tab === 'structure' ? (
           <>
-            <p className="lead">Not built yet.</p>
-            <p className="note">
-              Planned: a column grid and span check from the plan depth, a slab depth by system (concrete flat slab, CLT,
-              steel), floor-to-floor fit, and a core allowance from floor area. Rules of thumb, labelled as such.
-            </p>
-            {['max_depth', 'court_width', 'bar_gap'].map((k) => { const x = metric(m, k); return x ? <MetricRow key={k} m={x} /> : null })}
+            <div className="row2"><span>System</span>
+              <Seg value={s.brief?.structural_system ?? 'concrete_flat_slab'}
+                options={[['concrete_flat_slab', 'concrete'], ['clt', 'CLT'], ['steel_composite', 'steel']]}
+                onChange={(x) => s.brief && s.applyBrief({ ...s.brief, structural_system: x })} />
+            </div>
+            {v.runs.structure?.metrics.map((x) => <MetricRow key={x.key} m={x} />)}
+            {v.runs.structure?.checks.map((c) => <CheckRow key={c.key} c={c} />)}
+            {v.runs.structure?.findings.map((f) => <FindingCard key={f.rule_id} f={f} />)}
+            <p className="note">Rules of thumb for early design: span-to-depth ratios, clear height, cores and overhangs. Not a structural design; wind, seismic and foundations are not assessed.</p>
           </>
         ) : null}
 

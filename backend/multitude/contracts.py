@@ -67,6 +67,17 @@ class Brief(BaseModel):
     # Which zoning column applies: standard residences, or qualifying affordable or senior housing
     # (Universal Affordability Preference). Changes the FAR and height limits.
     housing_track: Literal["standard", "qualifying_affordable"] = "standard"
+    structural_system: Literal["concrete_flat_slab", "clt", "steel_composite"] = (
+        "concrete_flat_slab"
+    )
+    services_zone_m: Declared = Declared(
+        value=0.25, unit="m", source="Rule of thumb: ceiling void for ducts and pipes in housing"
+    )
+    min_clear_height_m: Declared = Declared(
+        value=2.44, unit="m",
+        source="Designer assumption: 8 ft clear in homes, usual NYC practice (check the NYC "
+               "Building Code and Housing Maintenance Code for the room types)",
+    )
     target_floor_area_m2: Declared = Declared(
         value=None, unit="m2", source="Not set. Pick a target up to the zoning maximum."
     )
@@ -201,7 +212,7 @@ class Finding(BaseModel):
 
 
 class StudyRun(BaseModel):
-    study: Literal["metrics", "solar", "strategies"]
+    study: Literal["metrics", "solar", "strategies", "structure"]
     adapter_version: str
     option_id: str
     input_hash: str

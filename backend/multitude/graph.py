@@ -3,6 +3,7 @@
     site, brief, params, locks ──► option geometry ──► metrics ─┐   (metrics also read zoning)
     site, context, solar days ───────────┴───────────► solar ───┼──► strategies
     climate, rules version ─────────────────────────────────────┘
+    brief (system, floor height, services, clear height) ───────────► structure
 
 Each study's identity is a hash of exactly the inputs it reads plus its adapter version.
 On refresh, a study is reused when that hash is unchanged and recomputed otherwise. The old
@@ -25,13 +26,15 @@ from shapely.geometry import Polygon
 from . import metrics as metrics_mod
 from . import solar as solar_mod
 from . import strategies as strat_mod
+from . import structure as struct_mod
 from .contracts import Brief, DesignOption, StudyRun, ZoningAnalysis
 
-STUDIES = ("metrics", "solar", "strategies")
+STUDIES = ("metrics", "solar", "strategies", "structure")
 DEPENDS_ON = {
     "metrics": ("geometry", "site", "brief", "locks", "zoning"),
     "solar": ("geometry", "site", "context", "solar_days"),
     "strategies": ("geometry", "climate", "metrics_used", "solar_used"),
+    "structure": ("geometry", "structure_inputs"),
 }
 
 
@@ -66,11 +69,19 @@ def _input_hashes(study: str, option: DesignOption, ctx: StudyContext,
     parts = {
         "geometry": option.geometry_hash,
         "site": h(ctx.site.wkb_hex),
-        "brief": h(ctx.brief.model_dump()),
+        # Metrics read the brief, but not the fields only the structure screen uses.
+        "brief": h(ctx.brief.model_dump(exclude={"structural_system", "services_zone_m",
+                                                 "min_clear_height_m"})),
         "context": ctx.context_hash,
         "zoning": h(ctx.zoning.model_dump() if ctx.zoning else None),
         "solar_days": h(ctx.solar_days),
-        "climate": h({k: v.model_dump() for k, v in strat_mod.CLIMATE.items()}),
+        # The structure screen reads only these brief values.
+        "structure_inputs": h([ctx.brief.structural_system, ctx.brief.floor_to_floor_m,
+                               ctx.brief.services_zone_m.model_dump(),
+                               ctx.brief.min_clear_height_m.model_dump(),
+                               ctx.brief.net_to_gross.model_dump()]),
+        "climate": h([{k: v.model_dump() for k, v in strat_mod.CLIMATE.items()},
+                      strat_mod.weather_used()]),
         # The lock check compares against the parent, so the lock list and the locked parent
         # masses are inputs to metrics.
         "locks": h([sorted(option.locks),
@@ -85,7 +96,8 @@ def _input_hashes(study: str, option: DesignOption, ctx: StudyContext,
         parts["metrics_used"] = h([mv, cv])
         parts["solar_used"] = h(sv)
     version = {"metrics": metrics_mod.ADAPTER_VERSION, "solar": solar_mod.ADAPTER_VERSION,
-               "strategies": strat_mod.ADAPTER_VERSION + strat_mod.RULES_VERSION}[study]
+               "strategies": strat_mod.ADAPTER_VERSION + strat_mod.RULES_VERSION,
+               "structure": struct_mod.ADAPTER_VERSION}[study]
     out = {k: parts[k] for k in DEPENDS_ON[study]}
     out["adapter_version"] = h(version)
     return out
@@ -103,6 +115,8 @@ def _compute(study: str, option: DesignOption, ctx: StudyContext, key: str,
         if study == "solar":
             return solar_mod.run_solar(option, ctx.site, ctx.context, ctx.lat, ctx.lon, key,
                                        ctx.solar_days, ctx.baseline_cache)
+        if study == "structure":
+            return struct_mod.run_structure(option, ctx.brief, key)
         m = runs["metrics"]
         return strat_mod.run_strategies(
             option, {x.key: x.value for x in m.metrics},
