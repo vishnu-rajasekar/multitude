@@ -170,6 +170,17 @@ def open_passage(s: State) -> bool:
               f"Wing {wing.id} is {length:.1f} m long; a {w:.1f} m passage would leave pieces "
               f"shorter than {MIN_WING_LEN_M:.0f} m.")
         return True
+    court = getattr(s, "_court", None)
+    if court is not None:
+        # A passage is an opening in the court wall, not the removal of that wall: keep at
+        # least 1 m of wall on each side of it on the court face.
+        inner = wing.poly.exterior.intersection(court.exterior.buffer(0.01)).length
+        if w > inner - 2.0:
+            s.log("open_passage", p, False,
+                  f"The court side of {wing.id} is {inner:.1f} m; a {w:.1f} m passage would "
+                  f"remove that wall rather than open it. Use a passage of at most "
+                  f"{max(inner - 2.0, 0):.1f} m.")
+            return True
     ang = math.degrees(math.atan2(along[1], along[0]))
     cx, cy = wing.poly.centroid.x, wing.poly.centroid.y
     # The cutter is w wide along the wing and long across it, so it opens the wing from the
@@ -316,7 +327,9 @@ def apply_locks(s: State, parent: DesignOption | None, locks: list[str]) -> None
     for m in s.masses:
         if m.id in locks:
             continue  # the locked version wins
-        rest = m.poly.difference(locked_union.buffer(TOL)) if locked_union else m.poly
+        # Meet the locked mass exactly. A safety gap would leave slits that break the court
+        # and add false facade area on both sides of the slit.
+        rest = m.poly.difference(locked_union) if locked_union else m.poly
         parts = [q for q in polygons(rest) if q.area >= MIN_PIECE_M2]
         for k, q in enumerate(parts):
             new.append(_M(m.id if len(parts) == 1 else f"{m.id}.{k + 1}", m.role, q, m.floors,

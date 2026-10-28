@@ -32,6 +32,21 @@ def to_rings(poly: Polygon) -> PolygonRings:
     return [list(poly.exterior.coords)] + [list(i.coords) for i in poly.interiors]
 
 
+def union_touching(polys):
+    """Union of footprints where walls closer than TOL count as touching.
+
+    Coordinates are stored on a 0.1 mm grid, so two wings that meet in theory can end up a hair
+    apart. A TOL closing (grow, then shrink, square corners) joins them without changing areas
+    measurably, so courts stay enclosed and no false walls appear between touching masses.
+    """
+    from shapely.ops import unary_union
+
+    u = unary_union(list(polys))
+    if u.is_empty:
+        return u
+    return u.buffer(TOL, join_style="mitre").buffer(-TOL, join_style="mitre")
+
+
 def from_geojson(geom: dict) -> Polygon:
     g = shape(geom)
     if isinstance(g, MultiPolygon):

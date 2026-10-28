@@ -259,3 +259,20 @@ def test_selected_option_is_saved(tmp_path, monkeypatch):
     service.select(p.id, a.id)
     service._PROJECTS.clear()
     assert service.get(p.id).selected == a.id
+
+
+# ---------------------------------------------------------------- round 3 (codex-review-3.md)
+
+
+def test_wide_passage_does_not_erase_the_court():
+    small = box(0, 0, 32, 32)  # 12 x 12 m court
+    refused = []
+    for w in (4.0, 10.0, 11.5, 12.0, 14.0):
+        o = generate("t", small, Brief(), DesignParams(family="court", depth_m=10,
+                                                        passage_side="S", passage_width_m=w))
+        if not any(t.op == "open_passage" and t.applied for t in o.trace):
+            refused.append(w)  # wider than the court wall allows: refused, with a reason
+            continue
+        m = metrics(run_metrics(o, small, Brief(), "h"))
+        assert m["court_area"] == pytest.approx(144, abs=1), w
+    assert refused == [11.5, 12.0, 14.0]  # court side is 12 m, so at most 10 m
