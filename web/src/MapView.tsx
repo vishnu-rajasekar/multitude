@@ -87,7 +87,8 @@ export function MapView({ context, siteBbl, masses = null, sun = null, envelope 
         'fill-extrusion-color': ['case',
           ['boolean', ['feature-state', 'selected'], false], '#ff5a1f',
           ['get', 'locked'], '#4a4a4a', '#c9c9c9'],
-        'fill-extrusion-height': ['get', 'height_m'],
+        // Top above ground is base + height (review round 4: raised masses drew too short).
+        'fill-extrusion-height': ['+', ['get', 'base_m'], ['get', 'height_m']],
         'fill-extrusion-base': ['get', 'base_m'],
         'fill-extrusion-opacity': 0.95,
       } })

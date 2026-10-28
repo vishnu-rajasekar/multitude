@@ -231,12 +231,18 @@ def manual_option(pid: str, masses: list[Mass], parent_id: str | None = None,
     return opt, RefreshInfo(option_id=oid, rerun=rep.rerun, reused=rep.reused)
 
 
-def apply_verb(pid: str, oid: str, verb: str, targets: list[str], params: dict
-               ) -> tuple[DesignOption, RefreshInfo]:
-    """Apply a spatial verb to some masses of an option; the result is a new option."""
+def apply_verb(pid: str, oid: str, verb: str, targets: list[str], params: dict,
+               locks: list[str] | None = None) -> tuple[DesignOption, RefreshInfo]:
+    """Apply a spatial verb to some masses of an option; the result is a new option.
+
+    Masses named in `locks` (locked in the panel) count as locked: the verb refuses to change
+    them and they stay locked in the result.
+    """
     p = get(pid)
     base = p.options[oid]
-    masses, sentence = verbs_mod.apply(verb, base.masses, targets, params,
+    held = set(locks or [])
+    current = [m.model_copy(update={"locked": True}) if m.id in held else m for m in base.masses]
+    masses, sentence = verbs_mod.apply(verb, current, targets, params,
                                        p.brief.floor_to_floor_m)
     op = OperationRecord(op=f"verb:{verb}", params={"targets": targets, **params}, applied=True,
                          reason=f"{sentence} ({verbs_mod.VERBS_VERSION})",

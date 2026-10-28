@@ -174,6 +174,7 @@ class VerbCall(BaseModel):
     verb: str
     targets: list[str]
     params: dict = {}
+    locks: list[str] = []  # masses locked in the panel: the verb must not change them
 
 
 @app.get("/api/climate")
@@ -198,7 +199,7 @@ def apply_verb(pid: str, oid: str, body: VerbCall):
     if oid not in p.options:
         raise HTTPException(404, f"Unknown option {oid}")
     try:
-        opt, info = service.apply_verb(pid, oid, body.verb, body.targets, body.params)
+        opt, info = service.apply_verb(pid, oid, body.verb, body.targets, body.params, body.locks)
     except (VerbError, ValueError) as e:
         raise HTTPException(422, str(e)) from None
     return {**_option_view(p, opt.id), "refresh": info.model_dump()}

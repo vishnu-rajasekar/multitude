@@ -87,6 +87,23 @@ function onLayers(o: THREE.Object3D, ...layers: number[]) {
 
 const clone = (ms: VMass[]): VMass[] => JSON.parse(JSON.stringify(ms))
 
+/** Shape signature that ignores ring start point and direction: id, storeys, base, plan area
+ * and centroid, rounded. Equal signatures mean "the same masses". */
+function signature(ms: VMass[]): string {
+  return ms.map((m) => {
+    const r = m.footprint[0]
+    let a = 0, cx = 0, cy = 0
+    for (let i = 0; i < r.length - 1; i++) {
+      const [x1, y1] = r[i], [x2, y2] = r[i + 1]
+      const k = x1 * y2 - x2 * y1
+      a += k; cx += (x1 + x2) * k; cy += (y1 + y2) * k
+    }
+    const area = Math.abs(a / 2)
+    const c = a ? [cx / (3 * a), cy / (3 * a)] : [0, 0]
+    return `${m.id}:${m.floors}:${m.base_m.toFixed(2)}:${area.toFixed(1)}:${c[0].toFixed(2)},${c[1].toFixed(2)}:${m.footprint.length}`
+  }).sort().join('|')
+}
+
 export class Engine {
   private renderer: THREE.WebGLRenderer
   private scene = new THREE.Scene()
@@ -214,10 +231,16 @@ export class Engine {
     return new THREE.Vector3(x / n, y / n, 0)
   }
 
-  /** Replace the masses (from the server, or after undo). Keeps the selection where possible. */
+  /** Replace the masses (from the server, or after undo). Keeps the selection where possible.
+   *
+   * A server reply that only confirms the last local edit (same masses, perhaps re-ordered
+   * points) changes nothing in the undo history. A reply that differs is a change made
+   * elsewhere (a spatial verb, a recipe), so the state before it goes on the undo stack and
+   * Undo steps back over it (review round 4). */
   setMasses(ms: VMass[], resetHistory = false) {
-    this.masses = clone(ms)
     if (resetHistory) { this.history = []; this.future = [] }
+    else if (signature(ms) !== signature(this.masses)) { this.history.push(clone(this.masses)); this.future = [] }
+    this.masses = clone(ms)
     for (const m of ms) { const n = Number(m.id.replace(/\D/g, '')); if (m.id.startsWith('h') && n >= this.nextId) this.nextId = n + 1 }
     for (const id of [...this.selected]) if (!ms.some((m) => m.id === id)) this.selected.delete(id)
     this.rebuildMasses()

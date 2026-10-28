@@ -23,8 +23,8 @@ export function SitePage({ s }: { s: Study }) {
   }), [lots, boroughs, family, minArea, cityOwned, query])
   const visible = useMemo(() => new Set(shown.map((f) => String(f.properties?.bbl))), [shown])
   const list = useMemo(() => [...shown].sort((a, b) => b.properties!.LotArea - a.properties!.LotArea).slice(0, 60), [shown])
-  const sel = s.site
-  const za = s.zoning?.analysis
+  const sel = s.previewSite
+  const za = sel?.zoning.analysis
   const lim = (k: string) => za?.limits.find((x) => x.key === k)
   const toggle = (b: string) => setBoroughs((cur) => { const n = new Set(cur); if (n.has(b)) n.delete(b); else n.add(b); return n })
 

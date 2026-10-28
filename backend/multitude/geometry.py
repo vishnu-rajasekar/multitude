@@ -27,9 +27,19 @@ def snap(poly: Polygon) -> Polygon:
     return max(parts, key=lambda p: p.area) if parts else Polygon()
 
 
+def _canonical(ring) -> list:
+    """Start a closed ring at its lowest-left point, keeping its direction. Snapping alone moved
+    the start point by one vertex on every pass, so the same shape gave different rings (and
+    different option ids) each time it was saved (found in review round 4 follow-up)."""
+    pts = list(ring.coords)[:-1]
+    k = min(range(len(pts)), key=lambda i: (pts[i][0], pts[i][1]))
+    pts = pts[k:] + pts[:k]
+    return pts + [pts[0]]
+
+
 def to_rings(poly: Polygon) -> PolygonRings:
     poly = snap(poly)
-    return [list(poly.exterior.coords)] + [list(i.coords) for i in poly.interiors]
+    return [_canonical(poly.exterior)] + [_canonical(i) for i in poly.interiors]
 
 
 def union_touching(polys):
