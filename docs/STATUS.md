@@ -1,50 +1,43 @@
 # Multitude status
 
-**Baseline date:** 28 October 2026  
-**Current phase:** Planning handoff; M0 has not started in this pack.
+**Updated:** 28 October 2026, about 02:05 GMT, by Claude (Claude Code, Opus 5.5).
+**Branch:** `main` in the project's own git repo (local only, nothing pushed).
+**Phase:** M0 done in substance; first executable slice (MT-08) working; Release 3 pieces started.
+**Deadline:** application on 31 October 2026. Scope is a convincing pilot, not a complete product.
 
-## Completed
+## What exists and was checked
 
-- Product direction and the progression of the planning conversation have been consolidated in docs/MULTITUDE_PROJECT_HANDOFF.md.
-- Explicit requirements have been separated from proposed defaults and deferred modules.
-- Shared Codex/Claude instructions and initial tasks have been prepared.
+| Area | State | Evidence |
+|---|---|---|
+| Data (MT-02) | Three vacant R6 HPD lots in East New York plus 791 lots and 741 buildings around them, from MapPLUTO 26v2 and NYC building footprints. Raw files frozen with checksums. | `docs/DATA_REGISTER.md`, `data/sample/raw/sources.json`; polygon vs PLUTO area within 0 to 5.6%; CRS test against EPSG:2263 |
+| Contract (MT-03) | Pydantic models are the single source; JSON Schema and TypeScript types generated; check fails on drift. | `backend/multitude/contracts.py`, `scripts/export_schema.py`, `scripts/check.sh` |
+| Metrics (MT-04) | GFA by level union, geometric FAR, coverage, open ground, facade by facing, lot-line walls, checks with pass/fail/unassessed. | `backend/tests/test_metrics.py` control cases; eval E1 |
+| Grammar (MT-05) | Two families (perimeter court, parallel bars) and 8 named operations with stable IDs, traces and locks. | `backend/tests/test_grammar.py`; evals E4 (100% inside lot, no overlaps, 240 random cases) and E5 (100% locks preserved, 58 pairs) |
+| Solar (MT-09 part) | NOAA sun position, prism shadows, clear-sky sun hours on open ground for 21 Mar and 21 Dec, empty-site reference. | pvlib agreement max 0.013 deg altitude (E2); analytical shadow (E3); about 0.6 to 1.3 s per option |
+| Strategies (MT-09 part) | 7 passive / external wall rules, each conditions, action, mechanism, calculated, missing inputs, next check. | Shown in UI; rules mostly "unassessed" where weather data is missing, by design |
+| Study graph | Each study hashed on exactly the inputs it reads; reruns only what changed and says why; geometry marked stale when grammar-relevant brief fields change. | `backend/tests/test_api.py`; eval E8 5/5 |
+| API + service | FastAPI over explicit commands; projects autosaved as JSON and reload as current. | `backend/tests/test_api.py` |
+| Web app (MT-06/08) | React + TypeScript + MapLibre; sites, brief, design, explore/develop modes, locks, metrics, checks, sun map, strategies, trace, compare tray. | Headless Chrome run, no console errors; `docs/screens/01-04` |
+| Rhino (MT-11) | Rhino 8 Python client bakes an option from the API onto named layers with mass IDs as user text. | Run in live Rhino 8: 4 closed solids in metres; `docs/screens/05-rhino-bake.jpg` |
+| Harness | `scripts/check.sh` (lint, tests, contract drift, web build, evals); git pre-commit hook runs the fast checks. | Hook has already blocked two bad commits |
 
-## Not established by this handoff
+## Not done / known limits
 
-- An Multitude application repository or running frontend/backend.
-- A selected NYC neighbourhood, parcel set, local weather file or reviewed planning subset.
-- A final programme, grammar, external wall catalogue or physical evaluator.
-- A validated API contract, result database or deployment.
-- A live Claude session or direct Codex/Claude connection.
-- A firm development budget, application deadline or agreed weekly effort.
+- Zoning: FAR cap 2.43 is the PLUTO ResidFAR field, declared not verified. No height, setback, yard or
+  City of Yes rules are encoded. No statutory floor area.
+- Solar is clear-sky geometric sun only. No weather file yet, so thermal mass, Trombe wall and
+  ventilation strategies stay "unassessed".
+- Facade sun exposure (per elevation, with context) is not calculated yet; strategies say so.
+- Party walls are not deducted from facade area; lot-line walls are reported separately.
+- Court width uses the narrow side of the court's bounding rectangle; misleading for L-shaped courts.
+- Rhino dockable panel (C#) not built yet (MT-12). The Python client works.
+- Printable decision sheet / export not built yet (MT-10).
+- No user testing yet. No second-site transfer test (all three lots were in view when rules were written).
+- Codex review not yet run (scheduled after 04:07).
 
-Inspect the destination workspace for newer work before relying on this baseline.
+## Next actions (in order)
 
-## Working defaults
-
-- City: NYC, limited to one small prepared study area.
-- Programme: residential, provisionally.
-- Data comparison: three candidate parcels.
-- Design: two manual reference families first, followed by a small authored grammar.
-- Environment: bounded sun/shadow study and explainable passive/EWS suggestions.
-- Structural/HVAC input: explicit designer assumptions before calculated systems.
-- Stack: React/TypeScript and MapLibre with a Python geometry/API backend, subject to environment inspection.
-
-## Next action
-
-Claim MT-01, inspect the workspace, establish the task ledger and begin the data proof in MT-02. Prepare the independent Claude contract/rule review in MT-03 without overlapping implementation ownership.
-
-M0 should finish with a usable data sample, declared calculations, two reference options, a static UI composition and a bounded executable next slice. Re-estimate after those findings.
-
-## Session update format
-
-When work begins, append or replace this baseline with:
-
-- Date, agent and branch/commit when applicable.
-- Task IDs and files changed.
-- Decisions and evidence.
-- Commands/checks actually run and their outcomes.
-- Missing inputs, failures and limits.
-- Review status and next owner/action.
-
-Do not mark a task complete merely because files were scaffolded or a plan was written.
+1. MT-12: C# Rhino 8 plugin with a dockable panel hosting the web app and baking via the bridge.
+2. Codex review of the whole repo (after 04:07), then fix findings.
+3. MT-10: printable decision sheet for the selected option; README demo script.
+4. Facade sun hours per elevation to ground the R1/R2/R6 strategies.

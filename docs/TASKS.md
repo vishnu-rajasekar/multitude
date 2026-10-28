@@ -1,19 +1,24 @@
-# Initial Multitude task ledger
+# Multitude task ledger
 
-All tasks below are **unstarted** at handoff. Owner labels are suggestions, not claims that an agent is active. Claim tasks explicitly in the destination repository.
+Status as of 28 Oct 2026, 02:05 GMT. Owner "Claude" means Claude Code in this repo. Codex is the
+reviewer for now (no live channel; reviews are run with the Codex CLI and recorded in
+`docs/reviews/`).
 
-| ID | Task | Suggested owner | Dependencies | Acceptance |
+| ID | Task | Owner | Status | Evidence / notes |
 |---|---|---|---|---|
-| MT-01 | Inspect workspace and establish minimal project foundation | Codex | None | Existing work/instructions preserved; environment and setup decisions recorded; canonical docs and ownership in place. |
-| MT-02 | Verify a bounded NYC parcel/context sample | Codex | MT-01 | Actual source metadata and access tested; three candidate sites identified; one usable sample with units/CRS/identifiers/dates and limitations. |
-| MT-03 | Review shared contracts and specify the architectural experiment | Claude | MT-02 findings, with preliminary review possible earlier | Concrete site/programme/design/study contract review; hard/soft/locked/unknown semantics; proposal for two reference massings and acceptance cases. |
-| MT-04 | Establish authoritative geometric metrics | One assigned implementer | MT-02, MT-03 | Known area/FAR/coverage examples, overlap handling and meaningful invalid/missing-data cases pass; frontend contract agrees. |
-| MT-05 | Author two reference options and the smallest grammar | One assigned implementer, reviewed by the other | MT-03 | Convincing layouts on the prepared site; explicit operations, parameters, preserved decisions and rule applicability. |
-| MT-06 | Prepare static UI composition | One assigned implementer | MT-03 | White background, monospaced text, map/model area, brief controls, comparison and short explanations using real sample content. |
-| MT-07 | Close M0 and re-estimate | Codex, with Claude review | MT-02–MT-06 | Dataset, contracts, references and next-slice scope agreed; findings and remaining risks recorded; no unsupported completeness claims. |
-| MT-08 | Build the first executable browser-to-backend slice | Unassigned | MT-07 | Load site, change parameter, generate/update option, show metrics, compare two options and save/reload reproducibly. |
-| MT-09 | Add bounded solar and passive/EWS study | Unassigned | MT-08 | Defined evaluator checked with controls; small source-linked strategy catalogue; actual affected findings update or become stale. |
-| MT-10 | Evaluate and prepare the portfolio demonstration | Unassigned | MT-09 | Baseline comparison, failure/sensitivity evidence, user task feedback and an illustrated export/case study. |
+| MT-01 | Workspace and foundation | Claude | done | Own git repo, layout, uv + pnpm, check script, pre-commit hook |
+| MT-02 | NYC parcel/context sample | Claude | done | `docs/DATA_REGISTER.md`; 3 candidates; raw files with checksums |
+| MT-03 | Shared contracts and experiment spec | Claude | done, needs review | `contracts.py`; Codex review pending |
+| MT-04 | Authoritative geometric metrics | Claude | done, needs review | control-case tests, eval E1 |
+| MT-05 | Reference options and smallest grammar | Claude | done, needs review | court + bars families, 8 operations, locks; evals E4, E5 |
+| MT-06 | Static UI composition | Claude | done | superseded by the working app |
+| MT-07 | Close M0 and re-estimate | Claude | done | see `docs/STATUS.md` |
+| MT-08 | Browser-to-backend slice | Claude | done | load site, change parameter, generate, metrics, compare, autosave/reload |
+| MT-09 | Solar and passive/EWS study | Claude | in progress | solar done and checked; facade sun pending |
+| MT-10 | Portfolio demo and decision sheet | Claude | not started | |
+| MT-11 | Rhino Python client | Claude | done | verified in live Rhino 8 |
+| MT-12 | Rhino dockable panel (C#, hosts the web app) | Claude | next | user requirement 28 Oct |
+| MT-13 | Codex review of the repo | Codex (run by Claude) | scheduled 04:07 | findings to `docs/reviews/` |
 
 ## Task record template
 
