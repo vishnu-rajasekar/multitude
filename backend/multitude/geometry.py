@@ -106,7 +106,8 @@ def mitre_inset(poly: Polygon, d: float) -> list[tuple[float, float]] | None:
         t = ((q[0] - p[0]) * s[1] - (q[1] - p[1]) * s[0]) / cross
         inner.append((p[0] + t * r[0], p[1] + t * r[1]))
     ip = Polygon(inner)
-    if not ip.is_valid or ip.area <= TOL or orient(ip, 1.0).exterior.coords[:] != ip.exterior.coords[:]:
+    flipped = orient(ip, 1.0).exterior.coords[:] != ip.exterior.coords[:]
+    if not ip.is_valid or ip.area <= TOL or flipped:
         return None
     if not poly.contains(ip):
         return None

@@ -143,7 +143,8 @@ def process() -> dict:
             "owner_name": p.get("OwnerName"),
             "owner_type": p.get("OwnerType"),
             "num_floors": _num(p.get("NumFloors")),
-            "pluto_lot_area_m2": None if _num(p.get("LotArea")) is None else _num(p["LotArea"]) * FT * FT,
+            "pluto_lot_area_m2": None if _num(p.get("LotArea")) is None
+            else _num(p["LotArea"]) * FT * FT,
             "pluto_resid_far": _num(p.get("ResidFAR")),
             "pluto_version": p.get("Version"),
             "geometry_area_m2": g.area,
