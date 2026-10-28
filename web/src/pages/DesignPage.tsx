@@ -20,7 +20,9 @@ export function DesignPage({ s }: { s: Study }) {
     site: s.local.site, context: s.local.context,
     envelope: (s.zoning?.analysis.envelope ?? []).map((t) => ({ footprint: t.footprint as [number, number][][], base_m: t.base_m, top_m: t.top_m })),
   } : null), [s.local, s.zoning])
-  const masses = useMemo(() => s.view?.option.masses ?? [], [s.view])
+  // One lock state: a mass locked in the panel is locked in the viewport too, so verbs and hand
+  // edits cannot move it (review round 4).
+  const masses = useMemo(() => (s.view?.option.masses ?? []).map((m) => (s.locks.includes(m.id) ? { ...m, locked: true } : m)), [s.view, s.locks])
   const { manualEdit, setSelectedMass } = s
   const onCommit = useCallback((ms: Mass[], note: string) => manualEdit(ms, note), [manualEdit])
   const onSelect = useCallback((ids: string[]) => { setSel(ids); setSelectedMass(ids[0] ?? null) }, [setSelectedMass])

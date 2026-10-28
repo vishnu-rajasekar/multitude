@@ -67,3 +67,21 @@ def test_saving_untouched_locked_masses_keeps_the_lock_check_passing(pid):
     opt, _ = service.manual_option(pid, masses, gen.id, "lock all")
     checks = {c.key: c.assessment for c in service.get(pid).runs[opt.id]["metrics"].checks}
     assert checks["locks"] == "pass"
+
+
+def test_verbs_refuse_masses_locked_in_the_panel(pid):
+    """Regression (review round 4): panel locks were a separate list the verbs never saw."""
+    from multitude.verbs import VerbError
+
+    opt, _ = service.manual_option(pid, [_box("m1", 4)])
+    with pytest.raises(VerbError):
+        service.apply_verb(pid, opt.id, "notch", ["m1"], {}, locks=["m1"])
+
+
+def test_saving_the_same_shape_twice_gives_the_same_option(pid):
+    """Regression: ring start points moved on every save, so undo and redo produced new
+    option ids for unchanged geometry."""
+    opt, _ = service.manual_option(pid, [_box("m1", 4)])
+    again, _ = service.manual_option(pid, opt.masses)
+    third, _ = service.manual_option(pid, again.masses)
+    assert opt.id == again.id == third.id

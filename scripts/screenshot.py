@@ -118,7 +118,8 @@ with sync_playwright() as p:
     page.locator("summary", has_text="Operations").click()
     cmd.fill("Undo")
     cmd.press("Enter")
-    page.wait_for_timeout(2500)
+    back = f"() => document.querySelector('.panel').innerText.includes('{before_verb}')"
+    page.wait_for_function(back, timeout=30000)  # Undo steps back over a server verb
     page.locator("summary", has_text="Masses and locks").click()
     page.locator(".lock").first.click()
     page.get_by_role("button", name="parallel bars", exact=True).click()
@@ -145,6 +146,19 @@ with sync_playwright() as p:
     locked = page.locator(".lock.on").count()
     print("explore pick locked masses:", locked)
     assert locked == 0, "an explore pick inherited locks from development mode"
+
+    # Previewing another lot on the Site page must not change the open study's site.
+    page.locator(".top nav button", has_text="Site").click()
+    page.wait_for_selector(".lot-list button", timeout=10000)
+    page.locator("input.search").fill("")
+    page.locator(".lot-list button").nth(3).click()
+    page.wait_for_selector(".lot-card", timeout=30000)
+    page.locator(".top nav button", has_text="Rules").click()
+    page.wait_for_selector("table.limits", timeout=10000)
+    lead = page.locator(".panel .lead").first.inner_text()
+    assert "1090 ASHFORD" in lead, "previewing a lot changed the open study"
+    page.locator(".top nav button", has_text="Design").click()
+    page.wait_for_selector(".verdict", timeout=30000)
 
     # 5 Evaluate: three tabs.
     page.get_by_role("button", name="Evaluate →").click()

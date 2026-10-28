@@ -141,8 +141,8 @@ export const api = {
   prepare: (bbl: string) => call<PreparedSite>('POST', `/sites/${bbl}/prepare`),
   climate: () => call<ClimateSummary>('GET', '/climate'),
   verbs: () => call<VerbSpec[]>('GET', '/verbs'),
-  applyVerb: (pid: string, oid: string, verb: string, targets: string[], params: Record<string, number | string>) =>
-    call<OptionView>('POST', `/projects/${pid}/options/${oid}/verb`, { verb, targets, params }),
+  applyVerb: (pid: string, oid: string, verb: string, targets: string[], params: Record<string, number | string>, locks: string[]) =>
+    call<OptionView>('POST', `/projects/${pid}/options/${oid}/verb`, { verb, targets, params, locks }),
   local: (bbl: string) => call<LocalSite>('GET', `/sites/${bbl}/local`),
   manual: (pid: string, masses: Mass[], parent_id: string | null, note: string) =>
     call<OptionView>('POST', `/projects/${pid}/options/manual`, { masses, parent_id, note }),

@@ -44,6 +44,9 @@ export function useStudy() {
   const [page, setPageState] = useState<Page>(readUrl().page)
   const [city, setCity] = useState<Fc | null>(null)
   const [saved, setSaved] = useState<{ id: string; name: string; site_bbl: string; options: number }[]>([])
+  // The lot being looked at on the Site page. Kept apart from the study's own site, so previewing
+  // another lot never mixes two sites in one study (review round 4).
+  const [previewSite, setPreviewSite] = useState<PreparedSite | null>(null)
   const [site, setSite] = useState<PreparedSite | null>(null)
   const [zoning, setZoning] = useState<ZoningView | null>(null)
   const [local, setLocal] = useState<LocalSite | null>(null)
@@ -72,6 +75,8 @@ export function useStudy() {
   const choice = useRef(0)
   const pidRef = useRef<string | null>(null)
   useEffect(() => { pidRef.current = pid }, [pid])
+  const viewRef = useRef<OptionView | null>(null)
+  useEffect(() => { viewRef.current = view }, [view])
 
   const go = useCallback((p: Page) => { setPageState(p); writeUrl(p, pidRef.current) }, [])
 
@@ -90,13 +95,13 @@ export function useStudy() {
     const ticket = ++latest.current
     const s = await api.prepare(bbl)
     if (ticket !== latest.current) return
-    setSite(s); setZoning(s.zoning)
+    setPreviewSite(s)
   }), [run])
 
   const startStudy = useCallback((bbl: string) => run('starting study', async () => {
     const ticket = ++latest.current
     live.current = null; setPid(null); resetStudy()
-    const s = site?.site.bbl === bbl ? site : await api.prepare(bbl)
+    const s = previewSite?.site.bbl === bbl ? previewSite : await api.prepare(bbl)
     const p = await api.createProject(`Study · ${s.site.address ?? bbl}`, bbl)
     if (ticket !== latest.current) return
     const loc = await api.local(bbl)
@@ -104,7 +109,7 @@ export function useStudy() {
     live.current = p.id; setPid(p.id); setSite(s); setZoning(s.zoning); setLocal(loc)
     setBrief(p.brief); setSavedBrief(JSON.stringify(p.brief)); setEpoch((n) => n + 1)
     setPageState('rules'); writeUrl('rules', p.id)
-  }), [run, site])
+  }), [run, previewSite])
 
   const openProject = useCallback((id: string, toPage?: Page) => run('opening study', async () => {
     const ticket = ++latest.current
@@ -147,13 +152,19 @@ export function useStudy() {
   const applyBrief = (next: Brief = brief!) => pid && run('updating brief', async () => {
     const info = await api.updateBrief(pid, next)
     const pv = await api.project(pid)
-    const v = view ? await api.option(pid, view.option.id) : null
+    // Refresh whatever option is shown when the response arrives, and install it only if no
+    // newer choice or edit happened meanwhile (review round 4: an old brief response replaced
+    // a newer hand edit).
+    const ticket = choice.current
+    const shown = viewRef.current
+    const v = shown ? await api.option(pid, shown.option.id) : null
     const cs = await Promise.all(compare.map((c) => api.option(pid, c.option.id)))
     const z = site ? await api.zoning(site.site.bbl, pv.project.brief.housing_track) : null
     if (!current(pid)) return
-    setBrief(pv.project.brief); setSavedBrief(JSON.stringify(pv.project.brief))
-    setBriefRefresh(info); setView(v); setCompare(cs)
+    setBrief(pv.project.brief); setSavedBrief(JSON.stringify(pv.project.brief)); setBriefRefresh(info)
     if (z) setZoning(z)
+    if (ticket !== choice.current) return
+    setView(v); setCompare(cs)
   })
 
   const setTrack = (t: Track) => brief && applyBrief({ ...brief, housing_track: t })
@@ -190,7 +201,7 @@ export function useStudy() {
   /** Apply a spatial verb to masses of the shown option; the result is a new option. */
   const applyVerb = (verb: string, targets: string[], params: Record<string, number | string>) => pid && view && run(verb, async () => {
     const ticket = ++choice.current
-    const v = await api.applyVerb(pid, view.option.id, verb, targets, params)
+    const v = await api.applyVerb(pid, view.option.id, verb, targets, params, locks)
     if (!current(pid) || ticket !== choice.current) return
     setView(v); setLocks(v.option.locks); setRepair(null); setMode('develop')
   })
@@ -218,7 +229,7 @@ export function useStudy() {
   const refreshSaved = () => api.projects().then(setSaved, () => undefined)
 
   return {
-    page, go, city, saved, refreshSaved, site, zoning, pid, brief, setBrief, savedBrief, params, setParams,
+    page, go, city, saved, refreshSaved, previewSite, site, zoning, pid, brief, setBrief, savedBrief, params, setParams,
     mode, setMode, view, locks, selectedMass, setSelectedMass, explore, compare, repair, briefRefresh,
     busy, error, setError, preview, startStudy, openProject, generate, applyBrief, setTrack, toggleLock,
     saveCompare, pin, openOption, manualEdit, applyVerb, verbs, climate, local, epoch, runExplore, runRepair, rhino, sheet, rhinoHost,
