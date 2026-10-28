@@ -85,6 +85,36 @@ def appraisal(brief: Brief | None = None):
     return [a.model_dump() for a in service.appraise_sites(brief)]
 
 
+@app.get("/api/city/candidates")
+def city_candidates():
+    """Vacant R6 and R7 lots across NYC (PLUTO), for the site map."""
+    from .data.city import candidates as city
+
+    fc = city()
+    for f in fc["features"]:
+        f["properties"]["bbl"] = str(f["properties"]["BBL"])
+        f["properties"]["supported"] = True
+    return fc
+
+
+@app.post("/api/sites/{bbl}/prepare")
+def prepare_site(bbl: str):
+    """Make a lot ready for a study: fetch its surroundings the first time, then summarise."""
+    from .data.city import fetch_pack
+    from .sites import summary
+
+    try:
+        try:
+            s = summary(bbl)
+        except KeyError:
+            fetch_pack(bbl)
+            s = summary(bbl)
+    except KeyError:
+        raise HTTPException(404, f"Unknown lot {bbl}") from None
+    return {"site": s.model_dump(), "context": service.context_geojson(bbl),
+            "zoning": service.zoning_view(bbl, "standard")}
+
+
 @app.get("/api/sites/{bbl}/zoning")
 def site_zoning(bbl: str, track: str = "standard"):
     if track not in ("standard", "qualifying_affordable"):

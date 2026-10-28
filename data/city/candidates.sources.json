@@ -1,0 +1,10 @@
+{
+  "file": "data/city/candidates.geojson",
+  "url": "https://services5.arcgis.com/GfwWNkhOj9bNBqoJ/arcgis/rest/services/MAPPLUTO/FeatureServer/0/query",
+  "params": {
+    "where": "LandUse='11' AND ZoneDist1 IN ('R6','R6-1','R6-2','R6A','R6B','R6D','R7-1','R7-2','R7-3','R7A','R7B','R7D','R7X') AND LotArea>=5000"
+  },
+  "retrieved_utc": "2026-10-28T22:03:49+00:00",
+  "sha256": "655967a3a9ec652dd28641ecd22191508d5e7dd53e892e65e1db905c4a8b00f8",
+  "feature_count": 585
+}
