@@ -14,6 +14,7 @@ from pydantic import BaseModel
 
 from . import service
 from .contracts import SCHEMA_VERSION, Brief, DesignParams
+from .sheet import sheet_payload
 from .sites import candidates, study_area
 
 app = FastAPI(title="Multitude API", version="0.1.0")
@@ -152,6 +153,14 @@ def repair(pid: str, oid: str, body: Repair):
     if oid not in p.options:
         raise HTTPException(404, f"No option {oid}")
     return service.repair(pid, oid, body.locks, body.max_evals)
+
+
+@app.get("/api/projects/{pid}/options/{oid}/sheet")
+def sheet(pid: str, oid: str):
+    p = _project(pid)
+    if oid not in p.options:
+        raise HTTPException(404, f"No option {oid}")
+    return sheet_payload(pid, oid)
 
 
 @app.get("/api/projects/{pid}/options/{oid}/rhino")

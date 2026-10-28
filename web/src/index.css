@@ -136,3 +136,5 @@ button.link { border: 0; padding: 0; text-decoration: underline; }
 
 .repair { margin-top: 8px; }
 .repair .pick .label { white-space: normal; }
+
+header select.saved { border: 1px solid var(--line); background: #fff; max-width: 320px; }
