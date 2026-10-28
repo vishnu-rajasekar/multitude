@@ -133,3 +133,6 @@ button.link { border: 0; padding: 0; text-decoration: underline; }
   grid-template-areas: 'head' 'main' 'left' 'right' 'foot'; height: auto;
 }
 .app.in-rhino footer { height: 190px; }
+
+.repair { margin-top: 8px; }
+.repair .pick .label { white-space: normal; }

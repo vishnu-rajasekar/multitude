@@ -1,4 +1,4 @@
-import type { ExploreResult, OptionView } from './api'
+import type { ExploreResult, OptionView, RepairResult } from './api'
 import type { Brief, Declared, DesignParams, Finding, RefreshInfo, SiteAppraisal, SiteSummary } from './contract/types'
 import { fmt, metric } from './format'
 import { SUN_SCALE } from './MapView'
@@ -157,9 +157,10 @@ export function DesignPanel({ params, onParams, mode, onMode, current, locks, on
 
 const HEAD = ['far', 'gfa', 'units_est', 'coverage', 'open_ground', 'max_height']
 
-export function OptionPanel({ view, solarDay, onSolarDay, onPin, pinned, onRhino, rhinoHost }: {
+export function OptionPanel({ view, solarDay, onSolarDay, onPin, pinned, onRhino, rhinoHost, repair, onRepair, onPickRepair, busy }: {
   view: OptionView | null; solarDay: string; onSolarDay: (d: string) => void
   onPin: () => void; pinned: boolean; onRhino: () => void; rhinoHost: boolean
+  repair: RepairResult | null; onRepair: () => void; onPickRepair: (p: DesignParams) => void; busy: boolean
 }) {
   if (!view) return <Section title="Option"><p className="note">Generate an option to see its metrics and studies.</p></Section>
   const { option, runs, freshness } = view
@@ -198,6 +199,23 @@ export function OptionPanel({ view, solarDay, onSolarDay, onPin, pinned, onRhino
 
       <Section title="Checks" aside={`${allChecks.filter((c) => c.assessment === 'fail').length} fail · ${allChecks.filter((c) => c.assessment === 'unassessed').length} unassessed`}>
         {allChecks.map((c) => <CheckRow key={c.key} c={c} />)}
+        {m?.checks.some((c) => c.assessment === 'fail') ? (
+          <div className="repair">
+            <button type="button" className="primary" disabled={busy} onClick={onRepair}>Repair: nearest passing variant, keep locks</button>
+            {repair ? (
+              <>
+                <p className="note">{repair.statement} {repair.method}{repair.runtime_ms ? `, ${repair.evaluated} variants in ${(repair.runtime_ms / 1000).toFixed(1)} s` : ''}. {repair.neighbourhood}</p>
+                {repair.results.map((r) => (
+                  <button type="button" key={r.option_id} className="row pick" onClick={() => onPickRepair(r.params)}>
+                    <span className="label">{r.changes.join(' · ') || 'no change'}</span>
+                    <span className="val">Δ {Math.round(r.disruption * 100)}% · FAR {r.far.toFixed(2)}</span>
+                  </button>
+                ))}
+                {repair.disruption ? <p className="note">Δ = {repair.disruption}. Uses {repair.checks_used}</p> : null}
+              </>
+            ) : null}
+          </div>
+        ) : null}
       </Section>
 
       <Section title="Sun on open ground" aside={

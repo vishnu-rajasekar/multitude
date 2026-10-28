@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { api, type ExploreResult, type OptionView, type StudyArea } from './api'
+import { api, type ExploreResult, type OptionView, type RepairResult, type StudyArea } from './api'
 import { rhinoHost, sendToHost } from './bridge'
 import type { Brief, DesignParams, RefreshInfo, SiteAppraisal } from './contract/types'
 import { MapView } from './MapView'
@@ -25,6 +25,7 @@ export default function App() {
   const [solarDay, setSolarDay] = useState('mar21')
   const [explore, setExplore] = useState<ExploreResult | null>(null)
   const [compare, setCompare] = useState<OptionView[]>([])
+  const [repair, setRepair] = useState<RepairResult | null>(null)
   const [briefRefresh, setBriefRefresh] = useState<RefreshInfo[] | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -48,14 +49,14 @@ export default function App() {
     run('project', async () => {
       const p = await api.createProject(`Study · ${site?.address ?? siteBbl}`, siteBbl)
       setPid(p.id); setBrief(p.brief!); setSavedBrief(JSON.stringify(p.brief))
-      setView(null); setCompare([]); setLocks([]); setExplore(null); setMode('explore'); setBriefRefresh(null)
+      setView(null); setCompare([]); setLocks([]); setExplore(null); setRepair(null); setMode('explore'); setBriefRefresh(null)
     })
   }, [siteBbl, area, run])
 
-  const generate = (p: DesignParams = params) => pid && run('generate', async () => {
-    const develop = mode === 'develop' && view
+  const generate = (p: DesignParams = params, forceDevelop = false) => pid && run('generate', async () => {
+    const develop = (forceDevelop || mode === 'develop') && view
     const v = await api.generate(pid, p, develop ? locks : [], develop ? view.option.id : null)
-    setView(v); setSelectedMass(null)
+    setView(v); setSelectedMass(null); setRepair(null)
     setLocks(v.option.masses.filter((m) => m.locked).map((m) => m.id))
     setCompare((cs) => cs.map((c) => (c.option.id === v.option.id ? v : c)))
   })
@@ -128,6 +129,9 @@ export default function App() {
       </main>
       <aside className="right">
         <OptionPanel view={view} solarDay={solarDay} onSolarDay={setSolarDay} onPin={pin}
+          repair={repair} busy={busy}
+          onRepair={() => pid && view && run('repair', async () => setRepair(await api.repair(pid, view.option.id, locks)))}
+          onPickRepair={(p) => { setParams(p); setMode('develop'); generate(p, true) }}
           pinned={!!view && compare.some((c) => c.option.id === view.option.id)} onRhino={rhino} rhinoHost={rhinoHost} />
       </aside>
       <footer>

@@ -13,7 +13,7 @@ from datetime import UTC, datetime
 from functools import lru_cache
 from pathlib import Path
 
-from shapely.geometry import Point
+from shapely.geometry import Point, Polygon
 
 from . import graph
 from .contracts import (
@@ -29,7 +29,7 @@ from .contracts import (
 from .data.nyc import ROOT
 from .geometry import from_geojson, to_polygon
 from .grammar import generate, option_id
-from .metrics import run_metrics
+from .metrics import level_unions, run_metrics
 from .sites import candidates, context_buildings, local_to_wgs84, site_polygon, study_area
 
 PROJECTS_DIR = ROOT / "data" / "projects"
@@ -320,3 +320,106 @@ def context_geojson() -> dict:
                                     "zone": lot["zone_dist1"], "land_use": lot["land_use"]}})
     return {"buildings": {"type": "FeatureCollection", "features": feats},
             "lots": {"type": "FeatureCollection", "features": lots}}
+
+
+_LABEL = {"floors": "storeys", "depth_m": "depth", "step_side": "roof step",
+          "step_floors": "step by", "passage_side": "passage", "connector": "link",
+          "bar_axis": "axis", "edge_offset_m": "offset"}
+
+
+def _show(v) -> str:
+    if v is None:
+        return "none"
+    if isinstance(v, float):
+        return f"{v:g}"
+    return str(v)
+
+
+def repair(pid: str, oid: str, locks: list[str] | None = None, max_evals: int = 800) -> dict:
+    """Find the least disruptive passing variant of an option, keeping its family and locks.
+
+    Searches a declared finite neighbourhood of the option's parameters (fewer or equal storeys,
+    depth within 2 m, roof step and passage choices). If every point is evaluated, "nothing
+    found" is a true statement about that neighbourhood. Disruption compares built volume level
+    by level: the sum over storeys of the area that differs (symmetric difference of the two
+    storey outlines), divided by the original GFA. Removing a whole storey of a 5-storey block
+    is about 0.2; moving nothing is 0.
+    """
+    p = get(pid)
+    base = p.options[oid]
+    if not base.generated:
+        return {"method": "none", "exhaustive": False, "size": 0, "evaluated": 0, "passing": 0,
+                "statement": "Nothing to repair: this option was not generated. See its trace.",
+                "results": []}
+    locks = list(base.locks if locks is None else locks)
+    site = site_polygon(p.site_bbl)
+    t0 = time.perf_counter()
+    bp = base.params
+    floors = range(max(1, bp.floors - 4), bp.floors + 1)
+    depths = sorted({max(6.0, bp.depth_m + d) for d in (-2.0, -1.0, 0.0, 1.0, 2.0)})
+    if base.family == "court":
+        sides = [None, "N", "E", "S", "W"]
+        extra = [{"step_side": s, "step_floors": k, "passage_side": ps}
+                 for s in (bp.step_side, None, "S", "N") for k in (1, 2, 3)
+                 for ps in dict.fromkeys([bp.passage_side, None, "S"]) if ps in sides]
+    else:
+        extra = [{"connector": c} for c in dict.fromkeys([bp.connector, False])]
+    space = [(f, d, e) for f in floors for d in depths for e in extra]
+    # Remove duplicates that produce identical parameter sets.
+    seen, grid = set(), []
+    for f, d, e in space:
+        prm = bp.model_copy(update={"floors": f, "depth_m": d, **e})
+        key = json.dumps(prm.model_dump(), sort_keys=True)
+        if key not in seen:
+            seen.add(key)
+            grid.append(prm)
+    base_levels = level_unions(base)
+    base_gfa = run_metrics(base, site, p.brief, "repair")
+    base_gfa = next(m.value for m in base_gfa.metrics if m.key == "gfa")
+    evaluated, rows, seen_geom = 0, [], set()
+    for prm in grid[:max_evals]:
+        evaluated += 1
+        opt = generate(p.site_bbl, site, p.brief, prm, locks, base if locks else None)
+        if not opt.generated or opt.geometry_hash in seen_geom:
+            continue
+        seen_geom.add(opt.geometry_hash)
+        m = run_metrics(opt, site, p.brief, "repair", base if locks else None)
+        fails = [c.key for c in m.checks if c.assessment == "fail"]
+        if fails:
+            continue
+        new_levels = level_unions(opt)
+        diff = 0.0
+        for k in range(max(len(base_levels), len(new_levels))):
+            a = base_levels[k] if k < len(base_levels) else Polygon()
+            b = new_levels[k] if k < len(new_levels) else Polygon()
+            diff += a.symmetric_difference(b).area
+        disruption = diff / base_gfa if base_gfa else None
+        gfa = next(x.value for x in m.metrics if x.key == "gfa")
+        changes = [f"{_LABEL.get(k, k)} {_show(getattr(bp, k))}→{_show(getattr(prm, k))}"
+                   for k in DesignParams.model_fields
+                   if getattr(prm, k) != getattr(bp, k)
+                   and not (k == "step_floors" and prm.step_side is None)]
+        rows.append({"params": prm.model_dump(), "option_id": opt.id,
+                     "disruption": disruption, "gfa": gfa,
+                     "gfa_change": (gfa - base_gfa) / base_gfa if base_gfa else None,
+                     "far": next(x.value for x in m.metrics if x.key == "far"),
+                     "changes": changes})
+    rows.sort(key=lambda r: (round(r["disruption"], 3), -r["gfa"]))
+    exhaustive = evaluated == len(grid)
+    return {
+        "method": "exhaustive search of a declared neighbourhood" if exhaustive
+        else f"first {evaluated} of {len(grid)} neighbourhood points",
+        "neighbourhood": f"storeys {floors.start}-{floors.stop - 1}, depth "
+                         f"{depths[0]}-{depths[-1]} m, {len(extra)} roof/passage/link variants; "
+                         f"family '{base.family}' and {len(locks)} lock(s) kept",
+        "size": len(grid), "evaluated": evaluated, "exhaustive": exhaustive,
+        "passing": len(rows), "runtime_ms": (time.perf_counter() - t0) * 1000,
+        "disruption": "built volume that differs, level by level, as a share of original GFA",
+        "checks_used": "metrics checks (FAR cap, height, depth, inside lot, overlap, spacing, "
+                       "locks). The sun study is not rerun for each candidate.",
+        "statement": ("No passing variant exists in this neighbourhood." if exhaustive
+                      else "No passing variant found within the evaluation budget; "
+                           "this does not mean none exists.") if not rows else
+                     f"{len(rows)} passing variants; the least disruptive are listed.",
+        "results": rows[:6],
+    }

@@ -43,6 +43,30 @@ export interface ExploreRow {
   signature: string
 }
 
+export interface RepairRow {
+  params: DesignParams
+  option_id: string
+  disruption: number
+  gfa: number
+  gfa_change: number | null
+  far: number
+  changes: string[]
+}
+
+export interface RepairResult {
+  method: string
+  neighbourhood?: string
+  size: number
+  evaluated: number
+  exhaustive: boolean
+  passing: number
+  runtime_ms?: number
+  disruption?: string
+  checks_used?: string
+  statement: string
+  results: RepairRow[]
+}
+
 export interface ExploreResult {
   method: string
   seed: number
@@ -78,5 +102,7 @@ export const api = {
   compare: (pid: string, ids: string[]) => call<string[]>('PUT', `/projects/${pid}/compare`, { option_ids: ids }),
   explore: (pid: string, budget: number, seed: number) =>
     call<ExploreResult>('POST', `/projects/${pid}/explore`, { budget, seed }),
+  repair: (pid: string, oid: string, locks: string[]) =>
+    call<RepairResult>('POST', `/projects/${pid}/options/${oid}/repair`, { locks }),
   rhino: (pid: string, oid: string) => call<unknown>('GET', `/projects/${pid}/options/${oid}/rhino`),
 }
