@@ -43,7 +43,8 @@ aside.left { grid-area: left; border-right: 1px solid var(--line); }
 aside.right { grid-area: right; border-left: 1px solid var(--line); }
 main { grid-area: main; position: relative; }
 footer { grid-area: foot; border-top: 1px solid var(--line); overflow-x: auto; }
-.map { position: absolute; inset: 0; }
+/* More specific than MapLibre's .maplibregl-map { position: relative }, whatever the CSS load order. */
+main .map { position: absolute; inset: 0; }
 .map-label { position: absolute; left: 12px; bottom: 8px; color: var(--dim); background: #fffc; padding: 2px 6px; }
 
 .section { padding: 10px 14px 12px; border-bottom: 1px solid var(--hair); }

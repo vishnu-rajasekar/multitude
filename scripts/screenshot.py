@@ -22,6 +22,11 @@ with sync_playwright() as p:
     page.goto(url)
     page.wait_for_selector(".site", timeout=30000)
     page.wait_for_timeout(2500)
+    # The map must actually have size: a collapsed map passes every text check.
+    size = page.evaluate("() => { const m = document.querySelector('main .map');"
+                         " return m ? [m.clientWidth, m.clientHeight] : [0, 0] }")
+    assert size[0] > 300 and size[1] > 300, f"map is not visible: {size}"
+    print("map size:", size)
     page.screenshot(path=out / "01-start.png")
     page.get_by_role("button", name="Generate", exact=True).click()
     page.wait_for_selector(".finding", timeout=60000)

@@ -225,7 +225,7 @@ export function OptionPanel({ view, solarDay, onSolarDay, onPin, pinned, onRhino
         <div className="legend">
           {SUN_SCALE.map(([v, c]) => <span key={v}><i style={{ background: c }} />{v}h</span>)}
         </div>
-        <p className="note">Clear-sky direct sun, 2 m grid, 15 min steps, existing context within 150 m. Not daylight, radiation or comfort.</p>
+        <p className="note">Clear-sky direct sun, 2 m grid, 15 min steps, every building in the study area as context. Not daylight, radiation or comfort.</p>
       </Section>
 
       <Section title="Facade & envelope">
