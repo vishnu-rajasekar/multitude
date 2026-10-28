@@ -24,7 +24,7 @@ from shapely.geometry.polygon import orient
 from shapely.ops import unary_union
 
 from .contracts import Brief, Check, DesignOption, Metric, StudyRun
-from .geometry import facing_of, mass_depth, polygons, to_polygon
+from .geometry import facing_of, mass_depth, polygons, to_polygon, union_touching
 
 ADAPTER_VERSION = "metrics/0.3.0"
 
@@ -53,7 +53,7 @@ def height_bands(option: DesignOption) -> list[tuple[Polygon, float, float]]:
     for z0, z1 in zip(zs[:-1], zs[1:], strict=True):
         present = [p for p, b, t in ms if b <= z0 + 1e-9 and t >= z1 - 1e-9]
         if present and z1 - z0 > 1e-9:
-            out.append((unary_union(present), z0, z1))
+            out.append((union_touching(present), z0, z1))
     return out
 
 
@@ -133,7 +133,7 @@ def run_metrics(option: DesignOption, site: Polygon, brief: Brief, input_hash: s
                         checks=checks)
 
     polys = [to_polygon(m.footprint) for m in option.masses]
-    footprint = unary_union(polys)
+    footprint = union_touching(polys)
     total_gfa = gfa(option)
     far = total_gfa / site_area
     cover = footprint.area / site_area
@@ -210,11 +210,16 @@ def run_metrics(option: DesignOption, site: Polygon, brief: Brief, input_hash: s
         # Use the enclosed court if there is one. Only when a passage was opened, close a gap
         # of the passage width (no wider), so narrow courts are never filled in.
         court = [h for p in polygons(footprint) for h in p.interiors]
-        opened = any(t.op == "open_passage" and t.applied for t in option.trace)
-        if not court and opened:
-            r = option.params.passage_width_m / 2 + 0.25
-            closed = footprint.buffer(r, join_style="mitre").buffer(-r, join_style="mitre")
-            court = [h for p in polygons(closed) for h in p.interiors]
+        cut = next((t for t in option.trace if t.op == "open_passage" and t.applied), None)
+        if not court and cut:
+            # Fill only the passage itself: the gap between the two pieces of the cut wing
+            # (their convex hull minus the pieces). The rest of the footprint is untouched, so
+            # a court is never filled in, however wide the passage.
+            pieces = [to_polygon(m.footprint) for m in option.masses if m.id in cut.masses_out]
+            if len(pieces) == 2:
+                both = unary_union(pieces)
+                closed = footprint.union(both.convex_hull.difference(both))
+                court = [h for p in polygons(closed) for h in p.interiors]
         need = brief.min_court_width_m.value
         if court:
             cpoly = Polygon(max(court, key=lambda r: Polygon(r).area))

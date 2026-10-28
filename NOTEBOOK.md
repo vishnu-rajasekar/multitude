@@ -291,3 +291,20 @@ for the new one, so I updated it and wrote down why.
   guarded" was true; "every async result" was not.
 - Expectations in evals encode a model of the system. When the model changes on purpose, update
   the expectation *and* record the reason, or the eval history becomes unreadable.
+
+### 27. Round three, and a bug that a "fix" had been hiding
+**Result:** Codex confirmed the round-two fixes and found two narrow issues: very wide passages still
+broke the court measurement, and clicking two options quickly could save one and show the other.
+**The interesting part:** while fixing the first, a repair test suddenly found no passing designs.
+The cause was older: when new wings were fitted around a locked wing they were cut back with a 1 cm
+safety gap, and storage rounding could leave hairline gaps between touching wings. So the court
+was not "enclosed" any more. My round-one measurement (filling every gap up to 12 m) had been
+hiding it. When round two made the measurement precise, the hidden bug surfaced.
+**Fixes:** wings now meet locked wings exactly, and outlines treat walls closer than the declared
+1 cm tolerance as touching. A passage wider than the court wall is now refused with a reason.
+**Lessons:**
+- A blunt fix can hide a different bug. Making a measurement more exact is also a test of
+  everything that feeds it.
+- Some problems are better solved by a design rule than by cleverer measurement: "a passage
+  leaves at least 1 m of wall each side" is clearer for a designer and simpler for the code.
+- The stopping rule worked: three rounds, the last finding only narrow medium issues.

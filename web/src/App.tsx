@@ -47,6 +47,8 @@ export default function App() {
   const current = (p: string) => live.current === p
   // Project create/load requests are numbered; only the newest one may install its result.
   const latest = useRef(0)
+  // Same for choosing which option is shown: only the newest choice is saved and displayed.
+  const choice = useRef(0)
 
   const run = useCallback(async (label: string, fn: () => Promise<void>) => {
     setBusy(true); setError(null)
@@ -93,9 +95,10 @@ export default function App() {
   }, [run, newProject, openProject])
 
   const generate = (p: DesignParams = params, intent: Intent = mode) => pid && run('generate', async () => {
+    const ticket = ++choice.current  // generating also selects (server side), so it supersedes pending opens
     const develop = intent === 'develop' && view
     const v = await api.generate(pid, p, develop ? locks : [], develop ? view.option.id : null)
-    if (!current(pid)) return
+    if (!current(pid) || ticket !== choice.current) return
     setView(v); setSelectedMass(null); setRepair(null)
     setLocks(v.option.masses.filter((m) => m.locked).map((m) => m.id))
     setCompare((cs) => cs.map((c) => (c.option.id === v.option.id ? v : c)))
@@ -120,8 +123,11 @@ export default function App() {
   })
 
   const openOption = (id: string) => pid && run('open', async () => {
-    const [v] = await Promise.all([api.option(pid, id), api.select(pid, id)])
-    if (!current(pid)) return
+    const ticket = ++choice.current
+    const v = await api.option(pid, id)
+    if (!current(pid) || ticket !== choice.current) return  // a newer choice was made meanwhile
+    await api.select(pid, id)  // save only the choice that is actually shown
+    if (!current(pid) || ticket !== choice.current) return
     setView(v); setParams(v.option.params); setLocks(v.option.locks)
   })
 
