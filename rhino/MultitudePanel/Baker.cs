@@ -29,15 +29,16 @@ public static class Baker
         var scale = RhinoMath.UnitScale(UnitSystem.Meters, doc.ModelUnitSystem);
         var option = payload.GetProperty("option");
         var oid = option.GetProperty("id").GetString()!;
-        var site = Layer(doc, "Multitude::Site", Color.Black);
-        var ctx = Layer(doc, "Multitude::Context", Color.FromArgb(200, 200, 200));
-        var opt = Layer(doc, "Multitude::Option " + oid, Color.Black);
-        var locked = Layer(doc, $"Multitude::Option {oid}::Locked", Color.FromArgb(70, 70, 70));
-        foreach (var idx in new[] { site, opt, locked, ctx }) Clear(doc, idx);
-
+        // One undo record for the whole bake, including removing the previous bake.
         var undo = doc.BeginUndoRecord("Multitude bake " + oid);
         try
         {
+            var site = Layer(doc, "Multitude::Site", Color.Black);
+            var ctx = Layer(doc, "Multitude::Context", Color.FromArgb(200, 200, 200));
+            var opt = Layer(doc, "Multitude::Option " + oid, Color.Black);
+            var locked = Layer(doc, $"Multitude::Option {oid}::Locked", Color.FromArgb(70, 70, 70));
+            foreach (var idx in new[] { site, opt, locked, ctx }) Clear(doc, idx);
+
             var sa = new ObjectAttributes { LayerIndex = site, Name = "site " + option.GetProperty("site_bbl").GetString() };
             doc.Objects.AddCurve(Curve(payload.GetProperty("site")[0], scale), sa);
 
@@ -54,7 +55,7 @@ public static class Baker
                 a.SetUserString("multitude.mass", id);
                 a.SetUserString("multitude.floors", m.GetProperty("floors").GetInt32().ToString());
                 a.SetUserString("multitude.locked", isLocked.ToString());
-                doc.Objects.AddExtrusion(ext, a);
+                Add(doc, ext, a);
                 masses++;
             }
 
@@ -65,7 +66,7 @@ public static class Baker
                 if (h.ValueKind == JsonValueKind.Null) continue; // unknown height: not drawn, never as zero
                 var ext = Extrude(c.GetProperty("footprint"), 0, h.GetDouble(), scale);
                 if (ext is null) continue;
-                doc.Objects.AddExtrusion(ext, new ObjectAttributes { LayerIndex = ctx });
+                Add(doc, ext, new ObjectAttributes { LayerIndex = ctx });
                 context++;
             }
             doc.Views.Redraw();
@@ -102,13 +103,36 @@ public static class Baker
         return new PolylineCurve(pts);
     }
 
-    private static Extrusion? Extrude(JsonElement rings, double baseM, double heightM, double scale)
+    private static void Add(RhinoDoc doc, GeometryBase g, ObjectAttributes a)
     {
-        var crv = Curve(rings[0], scale);
-        if (crv.ClosedCurveOrientation(Vector3d.ZAxis) == CurveOrientation.Clockwise) crv.Reverse();
-        var ext = Extrusion.Create(crv, heightM * scale, true);
-        if (ext is null) return null;
-        if (baseM != 0) ext.Translate(0, 0, baseM * scale);
-        return ext;
+        if (g is Extrusion e) doc.Objects.AddExtrusion(e, a);
+        else if (g is Brep b) doc.Objects.AddBrep(b, a);
+    }
+
+    /// <summary>
+    /// Closed solid for a footprint (exterior plus any holes) from baseM up by heightM.
+    /// Without holes this is a light Extrusion; with holes (courtyards) a planar face with inner
+    /// loops is extruded into a closed Brep, so the hole is kept.
+    /// </summary>
+    private static GeometryBase? Extrude(JsonElement rings, double baseM, double heightM, double scale)
+    {
+        var outer = Curve(rings[0], scale);
+        if (outer.ClosedCurveOrientation(Vector3d.ZAxis) == CurveOrientation.Clockwise) outer.Reverse();
+        var lift = Transform.Translation(0, 0, baseM * scale);
+        if (rings.GetArrayLength() == 1)
+        {
+            var ext = Extrusion.Create(outer, heightM * scale, true);
+            if (ext is not null && baseM != 0) ext.Transform(lift);
+            return ext;
+        }
+        var loops = new List<Curve> { outer };
+        for (var i = 1; i < rings.GetArrayLength(); i++) loops.Add(Curve(rings[i], scale));
+        var faces = Brep.CreatePlanarBreps(loops, RhinoMath.ZeroTolerance + 0.001 * scale);
+        if (faces is null || faces.Length != 1) return null;
+        var path = new LineCurve(Point3d.Origin, new Point3d(0, 0, heightM * scale));
+        var solid = faces[0].Faces[0].CreateExtrusion(path, true);
+        if (solid is null) return null;
+        if (baseM != 0) solid.Transform(lift);
+        return solid;
     }
 }

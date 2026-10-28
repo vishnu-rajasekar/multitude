@@ -60,16 +60,32 @@ def _curve(ring, scale):
 
 
 def _extrusion(rings, base, height, scale):
+    """Closed solid for a footprint. Holes (courtyards) are kept as inner loops."""
     crv = _curve(rings[0], scale)
     if crv.ClosedCurveOrientation(Rhino.Geometry.Vector3d.ZAxis) == \
             Rhino.Geometry.CurveOrientation.Clockwise:
         crv.Reverse()
-    ext = Rhino.Geometry.Extrusion.Create(crv, height * scale, True)
-    if ext is None:
+    if len(rings) == 1:
+        geom = Rhino.Geometry.Extrusion.Create(crv, height * scale, True)
+    else:
+        loops = [crv] + [_curve(r, scale) for r in rings[1:]]
+        faces = Rhino.Geometry.Brep.CreatePlanarBreps(loops, 0.001 * scale)
+        if not faces or len(faces) != 1:
+            return None
+        path = Rhino.Geometry.LineCurve(Rhino.Geometry.Point3d(0, 0, 0),
+                                        Rhino.Geometry.Point3d(0, 0, height * scale))
+        geom = faces[0].Faces[0].CreateExtrusion(path, True)
+    if geom is None:
         return None
     if base:
-        ext.Translate(0, 0, base * scale)
-    return ext
+        geom.Translate(0, 0, base * scale)
+    return geom
+
+
+def _add(doc, geom, attrs):
+    if isinstance(geom, Rhino.Geometry.Extrusion):
+        return doc.Objects.AddExtrusion(geom, attrs)
+    return doc.Objects.AddBrep(geom, attrs)
 
 
 def bake(payload, doc):
@@ -79,6 +95,14 @@ def bake(payload, doc):
     black = System.Drawing.Color.Black
     grey = System.Drawing.Color.FromArgb(200, 200, 200)
     dark = System.Drawing.Color.FromArgb(70, 70, 70)
+    undo = doc.BeginUndoRecord("Multitude bake " + oid)  # covers clearing the old bake too
+    try:
+        return _bake(payload, doc, to_doc, oid, black, grey, dark)
+    finally:
+        doc.EndUndoRecord(undo)
+
+
+def _bake(payload, doc, to_doc, oid, black, grey, dark):
     l_site = _layer(doc, "Multitude::Site", black)
     l_ctx = _layer(doc, "Multitude::Context", grey)
     l_opt = _layer(doc, "Multitude::Option " + oid, black)
@@ -104,7 +128,7 @@ def bake(payload, doc):
         a.SetUserString("multitude.mass", m["id"])
         a.SetUserString("multitude.floors", str(m["floors"]))
         a.SetUserString("multitude.locked", str(m["locked"]))
-        doc.Objects.AddExtrusion(ext, a)
+        _add(doc, ext, a)
         n_mass += 1
 
     n_ctx = 0
@@ -117,7 +141,7 @@ def bake(payload, doc):
             if ext is not None:
                 a = Rhino.DocObjects.ObjectAttributes()
                 a.LayerIndex = l_ctx
-                doc.Objects.AddExtrusion(ext, a)
+                _add(doc, ext, a)
                 n_ctx += 1
     doc.Views.Redraw()
     note = "" if to_doc == 1.0 else " (scaled from metres by %g)" % to_doc
