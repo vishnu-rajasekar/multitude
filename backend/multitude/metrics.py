@@ -56,7 +56,7 @@ def facade_by_facing(option: DesignOption, ftf: float, site: Polygon) -> tuple[d
             p = orient(poly, 1.0)
             for ring in [p.exterior, *p.interiors]:
                 c = list(ring.coords)
-                for a, b in zip(c[:-1], c[1:]):
+                for a, b in zip(c[:-1], c[1:], strict=True):
                     L = math.dist(a, b)
                     if L < 1e-6:
                         continue
@@ -97,7 +97,8 @@ def run_metrics(option: DesignOption, site: Polygon, brief: Brief, input_hash: s
 
     M("gfa", "Gross floor area (geometric)", total_gfa, "m2", "geometric",
       "Every storey counts its full footprint. No zoning exclusions.")
-    M("far", "FAR (geometric)", far, "ratio", "geometric", "GFA / site area. Not a zoning calculation.")
+    M("far", "FAR (geometric)", far, "ratio", "geometric",
+      "GFA / site area. Not a zoning calculation.")
     M("coverage", "Ground coverage", cover, "ratio", "geometric")
     M("open_ground", "Open ground", open_ground, "m2", "geometric",
       "Geometric remainder. Not automatically usable or accessible.")

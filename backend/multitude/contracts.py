@@ -50,7 +50,8 @@ class Brief(BaseModel):
 
     use: Literal["residential"] = "residential"
     planning_far_cap: Declared = Declared(
-        value=2.43, unit="ratio", source="PLUTO 26v2 ResidFAR for R6 (not checked against current ZR)"
+        value=2.43, unit="ratio",
+        source="PLUTO 26v2 ResidFAR for R6 (not checked against current ZR)",
     )
     max_height_m: Declared = Declared(
         value=None, unit="m", source="Not set. Zoning height limits are not encoded in the pilot."

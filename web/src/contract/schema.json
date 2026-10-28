@@ -1,0 +1,1018 @@
+{
+ "$defs": {
+  "Brief": {
+   "description": "Programme and planning assumptions. Everything here is declared, not computed.",
+   "properties": {
+    "avg_unit_gia_m2": {
+     "$ref": "#/$defs/Declared",
+     "default": {
+      "source": "Designer assumption: mixed 1 to 3 bed average",
+      "unit": "m2",
+      "value": 70.0,
+      "verified": false
+     }
+    },
+    "floor_to_floor_m": {
+     "default": 3.0,
+     "type": "number"
+    },
+    "max_floorplate_depth_m": {
+     "$ref": "#/$defs/Declared",
+     "default": {
+      "source": "Rule of thumb: dual-aspect naturally ventilated housing, about 12 to 14 m",
+      "unit": "m",
+      "value": 14.0,
+      "verified": false
+     }
+    },
+    "max_height_m": {
+     "$ref": "#/$defs/Declared",
+     "default": {
+      "source": "Not set. Zoning height limits are not encoded in the pilot.",
+      "unit": "m",
+      "value": null,
+      "verified": false
+     }
+    },
+    "min_bar_spacing_ratio": {
+     "$ref": "#/$defs/Declared",
+     "default": {
+      "source": "Designer assumption for daylight between bars",
+      "unit": "gap / height",
+      "value": 1.0,
+      "verified": false
+     }
+    },
+    "min_court_width_m": {
+     "$ref": "#/$defs/Declared",
+     "default": {
+      "source": "Designer assumption for a usable shared court",
+      "unit": "m",
+      "value": 12.0,
+      "verified": false
+     }
+    },
+    "net_to_gross": {
+     "$ref": "#/$defs/Declared",
+     "default": {
+      "source": "Rule of thumb for residential with central cores",
+      "unit": "ratio",
+      "value": 0.8,
+      "verified": false
+     }
+    },
+    "planning_far_cap": {
+     "$ref": "#/$defs/Declared",
+     "default": {
+      "source": "PLUTO 26v2 ResidFAR for R6 (not checked against current ZR)",
+      "unit": "ratio",
+      "value": 2.43,
+      "verified": false
+     }
+    },
+    "use": {
+     "const": "residential",
+     "default": "residential",
+     "type": "string"
+    }
+   },
+   "title": "Brief",
+   "type": "object"
+  },
+  "Check": {
+   "properties": {
+    "assessment": {
+     "enum": [
+      "pass",
+      "fail",
+      "unassessed",
+      "not_applicable"
+     ],
+     "type": "string"
+    },
+    "basis": {
+     "type": "string"
+    },
+    "explanation": {
+     "type": "string"
+    },
+    "key": {
+     "type": "string"
+    },
+    "kind": {
+     "enum": [
+      "geometric",
+      "declared",
+      "rule_of_thumb",
+      "calculated",
+      "source"
+     ],
+     "type": "string"
+    },
+    "label": {
+     "type": "string"
+    },
+    "threshold": {
+     "anyOf": [
+      {
+       "type": "number"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "unit": {
+     "default": "",
+     "type": "string"
+    },
+    "value": {
+     "anyOf": [
+      {
+       "type": "number"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    }
+   },
+   "required": [
+    "key",
+    "label",
+    "assessment",
+    "kind",
+    "basis",
+    "explanation"
+   ],
+   "title": "Check",
+   "type": "object"
+  },
+  "Declared": {
+   "description": "A number the designer (or a default) declares, with where it came from.",
+   "properties": {
+    "source": {
+     "type": "string"
+    },
+    "unit": {
+     "type": "string"
+    },
+    "value": {
+     "anyOf": [
+      {
+       "type": "number"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "verified": {
+     "default": false,
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "value",
+    "unit",
+    "source"
+   ],
+   "title": "Declared",
+   "type": "object"
+  },
+  "DesignOption": {
+   "properties": {
+    "family": {
+     "enum": [
+      "court",
+      "bars"
+     ],
+     "type": "string"
+    },
+    "generated": {
+     "type": "boolean"
+    },
+    "geometry_hash": {
+     "type": "string"
+    },
+    "id": {
+     "type": "string"
+    },
+    "locks": {
+     "default": [],
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    },
+    "masses": {
+     "items": {
+      "$ref": "#/$defs/Mass"
+     },
+     "type": "array"
+    },
+    "method_version": {
+     "type": "string"
+    },
+    "params": {
+     "$ref": "#/$defs/DesignParams"
+    },
+    "parent_id": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "site_bbl": {
+     "type": "string"
+    },
+    "trace": {
+     "items": {
+      "$ref": "#/$defs/OperationRecord"
+     },
+     "type": "array"
+    }
+   },
+   "required": [
+    "id",
+    "site_bbl",
+    "family",
+    "params",
+    "method_version",
+    "masses",
+    "trace",
+    "geometry_hash",
+    "generated"
+   ],
+   "title": "DesignOption",
+   "type": "object"
+  },
+  "DesignParams": {
+   "properties": {
+    "bar_axis": {
+     "default": "east_west",
+     "enum": [
+      "east_west",
+      "north_south",
+      "site_long"
+     ],
+     "type": "string"
+    },
+    "connector": {
+     "default": false,
+     "type": "boolean"
+    },
+    "depth_m": {
+     "default": 12.0,
+     "exclusiveMinimum": 3,
+     "maximum": 30,
+     "type": "number"
+    },
+    "edge_offset_m": {
+     "default": 0.0,
+     "maximum": 15,
+     "minimum": 0,
+     "type": "number"
+    },
+    "family": {
+     "default": "court",
+     "enum": [
+      "court",
+      "bars"
+     ],
+     "type": "string"
+    },
+    "floors": {
+     "default": 6,
+     "maximum": 40,
+     "minimum": 1,
+     "type": "integer"
+    },
+    "passage_side": {
+     "anyOf": [
+      {
+       "enum": [
+        "N",
+        "E",
+        "S",
+        "W"
+       ],
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "passage_width_m": {
+     "default": 6.0,
+     "exclusiveMinimum": 1,
+     "maximum": 20,
+     "type": "number"
+    },
+    "step_floors": {
+     "default": 2,
+     "maximum": 20,
+     "minimum": 1,
+     "type": "integer"
+    },
+    "step_side": {
+     "anyOf": [
+      {
+       "enum": [
+        "N",
+        "E",
+        "S",
+        "W"
+       ],
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    }
+   },
+   "title": "DesignParams",
+   "type": "object"
+  },
+  "Finding": {
+   "description": "A passive design or external wall system strategy suggestion.\n\nExplanatory chain: conditions -> action -> mechanism -> required check.",
+   "properties": {
+    "action": {
+     "type": "string"
+    },
+    "applies": {
+     "enum": [
+      "pass",
+      "fail",
+      "unassessed",
+      "not_applicable"
+     ],
+     "type": "string"
+    },
+    "calculated": {
+     "type": "string"
+    },
+    "conditions": {
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    },
+    "mechanism": {
+     "type": "string"
+    },
+    "missing_inputs": {
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    },
+    "next_check": {
+     "type": "string"
+    },
+    "rule_id": {
+     "type": "string"
+    },
+    "rule_version": {
+     "type": "string"
+    },
+    "source": {
+     "type": "string"
+    },
+    "target": {
+     "type": "string"
+    },
+    "title": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "rule_id",
+    "rule_version",
+    "title",
+    "applies",
+    "target",
+    "conditions",
+    "missing_inputs",
+    "action",
+    "mechanism",
+    "calculated",
+    "next_check",
+    "source"
+   ],
+   "title": "Finding",
+   "type": "object"
+  },
+  "Mass": {
+   "description": "One extruded building volume with a stable identifier.",
+   "properties": {
+    "base_m": {
+     "default": 0.0,
+     "type": "number"
+    },
+    "created_by": {
+     "type": "string"
+    },
+    "floors": {
+     "type": "integer"
+    },
+    "footprint": {
+     "items": {
+      "items": {
+       "maxItems": 2,
+       "minItems": 2,
+       "prefixItems": [
+        {
+         "type": "number"
+        },
+        {
+         "type": "number"
+        }
+       ],
+       "type": "array"
+      },
+      "type": "array"
+     },
+     "type": "array"
+    },
+    "height_m": {
+     "type": "number"
+    },
+    "id": {
+     "type": "string"
+    },
+    "locked": {
+     "default": false,
+     "type": "boolean"
+    },
+    "role": {
+     "enum": [
+      "wing",
+      "bar",
+      "connector"
+     ],
+     "type": "string"
+    }
+   },
+   "required": [
+    "id",
+    "role",
+    "footprint",
+    "floors",
+    "height_m",
+    "created_by"
+   ],
+   "title": "Mass",
+   "type": "object"
+  },
+  "Metric": {
+   "properties": {
+    "key": {
+     "type": "string"
+    },
+    "kind": {
+     "enum": [
+      "geometric",
+      "declared",
+      "rule_of_thumb",
+      "calculated",
+      "source"
+     ],
+     "type": "string"
+    },
+    "label": {
+     "type": "string"
+    },
+    "note": {
+     "default": "",
+     "type": "string"
+    },
+    "unit": {
+     "type": "string"
+    },
+    "value": {
+     "anyOf": [
+      {
+       "type": "number"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    }
+   },
+   "required": [
+    "key",
+    "label",
+    "value",
+    "unit",
+    "kind"
+   ],
+   "title": "Metric",
+   "type": "object"
+  },
+  "OperationRecord": {
+   "properties": {
+    "applied": {
+     "type": "boolean"
+    },
+    "masses_out": {
+     "default": [],
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    },
+    "op": {
+     "type": "string"
+    },
+    "params": {
+     "additionalProperties": true,
+     "type": "object"
+    },
+    "reason": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "op",
+    "params",
+    "applied",
+    "reason"
+   ],
+   "title": "OperationRecord",
+   "type": "object"
+  },
+  "Project": {
+   "description": "A saved study: everything needed to reload and check it.",
+   "properties": {
+    "brief": {
+     "$ref": "#/$defs/Brief",
+     "default": {
+      "avg_unit_gia_m2": {
+       "source": "Designer assumption: mixed 1 to 3 bed average",
+       "unit": "m2",
+       "value": 70.0,
+       "verified": false
+      },
+      "floor_to_floor_m": 3.0,
+      "max_floorplate_depth_m": {
+       "source": "Rule of thumb: dual-aspect naturally ventilated housing, about 12 to 14 m",
+       "unit": "m",
+       "value": 14.0,
+       "verified": false
+      },
+      "max_height_m": {
+       "source": "Not set. Zoning height limits are not encoded in the pilot.",
+       "unit": "m",
+       "value": null,
+       "verified": false
+      },
+      "min_bar_spacing_ratio": {
+       "source": "Designer assumption for daylight between bars",
+       "unit": "gap / height",
+       "value": 1.0,
+       "verified": false
+      },
+      "min_court_width_m": {
+       "source": "Designer assumption for a usable shared court",
+       "unit": "m",
+       "value": 12.0,
+       "verified": false
+      },
+      "net_to_gross": {
+       "source": "Rule of thumb for residential with central cores",
+       "unit": "ratio",
+       "value": 0.8,
+       "verified": false
+      },
+      "planning_far_cap": {
+       "source": "PLUTO 26v2 ResidFAR for R6 (not checked against current ZR)",
+       "unit": "ratio",
+       "value": 2.43,
+       "verified": false
+      },
+      "use": "residential"
+     }
+    },
+    "compare": {
+     "default": [],
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    },
+    "created_utc": {
+     "type": "string"
+    },
+    "data_sources": {
+     "default": [],
+     "items": {
+      "additionalProperties": true,
+      "type": "object"
+     },
+     "type": "array"
+    },
+    "history": {
+     "default": [],
+     "items": {
+      "$ref": "#/$defs/StudyRun"
+     },
+     "type": "array"
+    },
+    "id": {
+     "type": "string"
+    },
+    "log": {
+     "default": [],
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    },
+    "name": {
+     "type": "string"
+    },
+    "options": {
+     "additionalProperties": {
+      "$ref": "#/$defs/DesignOption"
+     },
+     "default": {},
+     "type": "object"
+    },
+    "run_hashes": {
+     "additionalProperties": {
+      "additionalProperties": {
+       "additionalProperties": {
+        "type": "string"
+       },
+       "type": "object"
+      },
+      "type": "object"
+     },
+     "default": {},
+     "type": "object"
+    },
+    "runs": {
+     "additionalProperties": {
+      "additionalProperties": {
+       "$ref": "#/$defs/StudyRun"
+      },
+      "type": "object"
+     },
+     "default": {},
+     "type": "object"
+    },
+    "schema_version": {
+     "default": "multitude.contracts/0.1",
+     "type": "string"
+    },
+    "selected": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "site_bbl": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "id",
+    "name",
+    "created_utc",
+    "site_bbl"
+   ],
+   "title": "Project",
+   "type": "object"
+  },
+  "RefreshInfo": {
+   "properties": {
+    "option_id": {
+     "type": "string"
+    },
+    "rerun": {
+     "additionalProperties": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array"
+     },
+     "type": "object"
+    },
+    "reused": {
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    }
+   },
+   "required": [
+    "option_id",
+    "rerun",
+    "reused"
+   ],
+   "title": "RefreshInfo",
+   "type": "object"
+  },
+  "SiteAppraisal": {
+   "description": "Site comparison row. Capacity is permitted under declared inputs, not achieved design.",
+   "properties": {
+    "bbl": {
+     "type": "string"
+    },
+    "checks": {
+     "items": {
+      "$ref": "#/$defs/Check"
+     },
+     "type": "array"
+    },
+    "metrics": {
+     "items": {
+      "$ref": "#/$defs/Metric"
+     },
+     "type": "array"
+    },
+    "unknowns": {
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    }
+   },
+   "required": [
+    "bbl",
+    "metrics",
+    "checks",
+    "unknowns"
+   ],
+   "title": "SiteAppraisal",
+   "type": "object"
+  },
+  "SiteSummary": {
+   "properties": {
+    "address": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "bbl": {
+     "type": "string"
+    },
+    "footprint": {
+     "items": {
+      "items": {
+       "maxItems": 2,
+       "minItems": 2,
+       "prefixItems": [
+        {
+         "type": "number"
+        },
+        {
+         "type": "number"
+        }
+       ],
+       "type": "array"
+      },
+      "type": "array"
+     },
+     "type": "array"
+    },
+    "land_use": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "owner_name": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "pluto_lot_area_m2": {
+     "anyOf": [
+      {
+       "type": "number"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "pluto_resid_far": {
+     "anyOf": [
+      {
+       "type": "number"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "pluto_version": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "shape_note": {
+     "type": "string"
+    },
+    "site_area_m2": {
+     "type": "number"
+    },
+    "zone_dist1": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    }
+   },
+   "required": [
+    "bbl",
+    "address",
+    "zone_dist1",
+    "owner_name",
+    "land_use",
+    "site_area_m2",
+    "pluto_lot_area_m2",
+    "pluto_resid_far",
+    "pluto_version",
+    "footprint",
+    "shape_note"
+   ],
+   "title": "SiteSummary",
+   "type": "object"
+  },
+  "StudyRun": {
+   "properties": {
+    "adapter_version": {
+     "type": "string"
+    },
+    "assumptions": {
+     "default": [],
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    },
+    "checks": {
+     "default": [],
+     "items": {
+      "$ref": "#/$defs/Check"
+     },
+     "type": "array"
+    },
+    "data": {
+     "additionalProperties": true,
+     "default": {},
+     "type": "object"
+    },
+    "error": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "exec_state": {
+     "enum": [
+      "ok",
+      "error"
+     ],
+     "type": "string"
+    },
+    "findings": {
+     "default": [],
+     "items": {
+      "$ref": "#/$defs/Finding"
+     },
+     "type": "array"
+    },
+    "freshness": {
+     "default": "current",
+     "enum": [
+      "current",
+      "stale"
+     ],
+     "type": "string"
+    },
+    "input_hash": {
+     "type": "string"
+    },
+    "metrics": {
+     "default": [],
+     "items": {
+      "$ref": "#/$defs/Metric"
+     },
+     "type": "array"
+    },
+    "option_id": {
+     "type": "string"
+    },
+    "runtime_ms": {
+     "type": "number"
+    },
+    "study": {
+     "enum": [
+      "metrics",
+      "solar",
+      "strategies"
+     ],
+     "type": "string"
+    }
+   },
+   "required": [
+    "study",
+    "adapter_version",
+    "option_id",
+    "input_hash",
+    "exec_state",
+    "runtime_ms"
+   ],
+   "title": "StudyRun",
+   "type": "object"
+  }
+ },
+ "description": "Generated from backend/multitude/contracts.py (multitude.contracts/0.1)",
+ "properties": {
+  "appraisal": {
+   "$ref": "#/$defs/SiteAppraisal"
+  },
+  "brief": {
+   "$ref": "#/$defs/Brief"
+  },
+  "option": {
+   "$ref": "#/$defs/DesignOption"
+  },
+  "params": {
+   "$ref": "#/$defs/DesignParams"
+  },
+  "project": {
+   "$ref": "#/$defs/Project"
+  },
+  "refresh": {
+   "$ref": "#/$defs/RefreshInfo"
+  },
+  "run": {
+   "$ref": "#/$defs/StudyRun"
+  },
+  "site": {
+   "$ref": "#/$defs/SiteSummary"
+  }
+ },
+ "required": [
+  "project",
+  "option",
+  "params",
+  "brief",
+  "run",
+  "site",
+  "appraisal",
+  "refresh"
+ ],
+ "title": "Contracts",
+ "type": "object"
+}
