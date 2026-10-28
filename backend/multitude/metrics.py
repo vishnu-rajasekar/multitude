@@ -26,7 +26,7 @@ from shapely.ops import unary_union
 from .contracts import Brief, Check, DesignOption, Metric, StudyRun, ZoningAnalysis
 from .geometry import facing_of, mass_depth, polygons, to_polygon, union_touching
 
-ADAPTER_VERSION = "metrics/0.5.0"
+ADAPTER_VERSION = "metrics/0.7.0"
 
 
 def level_unions(option: DesignOption) -> list[Polygon]:
@@ -133,8 +133,9 @@ def facade_by_facing(option: DesignOption, site: Polygon) -> tuple[dict, float]:
 
 
 def envelope_check(option: DesignOption, za: ZoningAnalysis) -> tuple[bool, list[str]]:
-    """Every elevation band of the option must lie inside the envelope plan at that height."""
-    from .zoning import envelope_at
+    """Every elevation band of the option must lie inside the envelope plan at that height, and
+    upper storeys must step back from the base wall below them (zoning.setback_issues)."""
+    from .zoning import envelope_at, setback_issues
 
     bad = []
     for plan, z0, z1 in height_bands(option):
@@ -144,6 +145,8 @@ def envelope_check(option: DesignOption, za: ZoningAnalysis) -> tuple[bool, list
             if outside > 0.5:
                 bad.append(f"{outside:.0f} m2 outside at {z:.1f} m")
                 break
+    solids = [(to_polygon(m.footprint), m.base_m, m.base_m + m.height_m) for m in option.masses]
+    bad += setback_issues(solids, za)
     return not bad, bad
 
 
@@ -175,7 +178,7 @@ def run_metrics(option: DesignOption, site: Polygon, brief: Brief, input_hash: s
     far = total_gfa / site_area
     cover = footprint.area / site_area
     open_ground = site.difference(footprint).area
-    top_h = max(m.height_m for m in option.masses)
+    top_h = max(m.base_m + m.height_m for m in option.masses)  # top above ground, not storey sum
 
     M("gfa", "Gross floor area (geometric)", total_gfa, "m2", "geometric",
       "Every storey counts its full footprint. No zoning exclusions.")
@@ -198,7 +201,14 @@ def run_metrics(option: DesignOption, site: Polygon, brief: Brief, input_hash: s
           "Includes court walls. Openings not deducted.")
     M("facade_lot_line", "Facade on the lot line", lot_line, "m2", "geometric",
       "May be a party wall or need fire-rated construction. Not assessed.")
-    roof = sum(to_polygon(m.footprint).area for m in option.masses)
+    # Exposed roof: each mass's top, minus any part with another mass standing on it.
+    roof = 0.0
+    for m in option.masses:
+        top = m.base_m + m.height_m
+        above = [to_polygon(o.footprint) for o in option.masses
+                 if o is not m and abs(o.base_m - top) < 0.05]
+        p = to_polygon(m.footprint)
+        roof += (p.difference(unary_union(above)) if above else p).area
     M("roof_area", "Roof area", roof, "m2", "geometric")
 
     # Checks ---------------------------------------------------------------
@@ -316,12 +326,17 @@ def run_metrics(option: DesignOption, site: Polygon, brief: Brief, input_hash: s
 
     if zoning is not None and zoning.supported:
         ok, bad = envelope_check(option, zoning)
+        # A pass against an incomplete analysis (some rule not applied) is not conclusive.
+        verdict = "fail" if not ok else ("pass" if zoning.complete else "unassessed")
         checks.append(Check(
-            key="envelope", label="Inside the zoning envelope", assessment="pass" if ok else "fail",
+            key="envelope", label="Inside the zoning envelope", assessment=verdict,
             kind="declared", basis=f"ZR 23-342, 23-432, 23-433 ({zoning.as_of}); not checked by a "
                                    "zoning professional",
-            explanation="Every part of every storey is inside the envelope (yards, base height, "
-                        "setback, maximum height)." if ok else "; ".join(bad[:3])))
+            explanation=("; ".join(bad[:3]) if not ok else
+                         "Every part of every storey is inside the envelope (yards, base height, "
+                         "setback from the base wall, maximum height)." if zoning.complete else
+                         "Inside the envelope as far as it is known, but some rules could not be "
+                         "applied on this lot: " + " ".join(zoning.notes[:2]))))
         cov_limit = next((x.value for x in zoning.limits if x.key == "coverage"), None)
         cov = next((x.value for x in metrics if x.key == "coverage"), None)
         if cov_limit is not None and cov is not None:

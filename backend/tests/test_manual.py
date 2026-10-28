@@ -55,3 +55,15 @@ def test_repair_explains_it_does_not_apply_to_hand_edits(pid):
     opt, _ = service.manual_option(pid, [_box("m1", 9)])
     r = service.repair(pid, opt.id)
     assert r["results"] == [] and "by hand" in r["statement"]
+
+
+def test_saving_untouched_locked_masses_keeps_the_lock_check_passing(pid):
+    """Regression (review round 4): manual saving re-ringed locked footprints, so the lock check
+    failed although nothing had moved."""
+    from multitude.contracts import DesignParams
+
+    gen, _ = service.generate_option(pid, DesignParams(family="bars", floors=4, depth_m=10))
+    masses = [m.model_copy(update={"locked": True}) for m in gen.masses]
+    opt, _ = service.manual_option(pid, masses, gen.id, "lock all")
+    checks = {c.key: c.assessment for c in service.get(pid).runs[opt.id]["metrics"].checks}
+    assert checks["locks"] == "pass"

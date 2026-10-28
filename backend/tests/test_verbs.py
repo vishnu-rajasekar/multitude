@@ -127,7 +127,7 @@ def test_extrude_shift_rotate_array_merge_keep_volume_sensible():
     # Rotated corners are snapped to the 0.1 mm grid, so the area moves by a few parts per million.
     assert area(run("rotate", {"angle": 30})) == pytest.approx(5 * 800, rel=1e-5)
     assert area(run("array", {"count": 3, "direction": "E", "gap": 10})) == pytest.approx(15 * 800)
-    two = [block("a", box(0, 0, 20, 20)), block("b", box(20, 0, 40, 20), floors=3)]
+    two = [block("a", box(0, 0, 20, 20)), block("b", box(20, 0, 40, 20))]
     merged = run("merge", {}, two, targets=("a", "b"))
     assert len(merged) == 1 and merged[0].floors == 5
 
@@ -165,3 +165,36 @@ def test_stacked_masses_are_not_an_overlap():
     assert overlap_area(o) == pytest.approx(0.0)
     o.masses.append(block("dup", box(30, 0, 40, 20), floors=1))
     assert overlap_area(o) == pytest.approx(200.0)
+
+
+def test_height_and_roof_count_stacked_masses_correctly():
+    """Regression (review round 4): tallest mass ignored its base, and roof area counted the top
+    of a mass that another mass stands on."""
+    from multitude.contracts import Brief
+    from multitude.metrics import run_metrics
+
+    lower = block("a", box(0, 0, 10, 10), floors=2)
+    upper = block("b", box(0, 0, 10, 10), floors=3, base=6.0)
+    o = DesignOption(id="o", site_bbl="x", family="manual", params={"family": "manual"},
+                     masses=[lower, upper], trace=[], generated=True, geometry_hash="h",
+                     method_version="t")
+    run = run_metrics(o, box(-5, -5, 15, 15), Brief(), "k")
+    m = {x.key: x.value for x in run.metrics}
+    assert m["max_height"] == pytest.approx(15.0)
+    assert m["roof_area"] == pytest.approx(100.0)
+
+
+def test_review_round_4_verb_fixes():
+    from shapely import affinity
+
+    # Merge refuses masses at different heights instead of deleting volume.
+    low = block("a", box(0, 0, 10, 10), floors=2)
+    high = block("b", box(0, 0, 10, 10), floors=3, base=6.0)
+    with pytest.raises(verbs.VerbError):
+        verbs.apply("merge", [low, high], ["a", "b"], {}, FTF)
+    # Extrude attaches to a real wall on a rotated block.
+    rotated = block("m", affinity.rotate(box(0, 0, 40, 20), 30, origin="centroid"))
+    out = run("extrude", {"side": "S", "depth": 8, "width": 0.5}, [rotated])
+    added = [m for m in out if m.id != "m"]
+    assert len(added) == 1
+    assert to_polygon(added[0].footprint).area == pytest.approx(20 * 8, rel=1e-3)

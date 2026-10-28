@@ -89,12 +89,16 @@ def appraisal(brief: Brief | None = None):
 def city_candidates():
     """Vacant R6 and R7 lots across NYC (PLUTO), for the site map."""
     from .data.city import candidates as city
+    from .sites import is_multipart
 
     fc = city()
+    out = []
     for f in fc["features"]:
+        if is_multipart(f["geometry"]):
+            continue  # several separate pieces: not supported, so not offered
         f["properties"]["bbl"] = str(f["properties"]["BBL"])
-        f["properties"]["supported"] = True
-    return fc
+        out.append(f)
+    return {"type": "FeatureCollection", "features": out}
 
 
 @app.post("/api/sites/{bbl}/prepare")
@@ -111,6 +115,8 @@ def prepare_site(bbl: str):
             s = summary(bbl)
     except KeyError:
         raise HTTPException(404, f"Unknown lot {bbl}") from None
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from None
     return {"site": s.model_dump(), "context": service.context_geojson(bbl),
             "zoning": service.zoning_view(bbl, "standard")}
 

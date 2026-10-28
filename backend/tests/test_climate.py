@@ -21,3 +21,9 @@ def test_weather_used_is_what_the_rules_read():
     w = strategies.weather_used()
     assert set(w) >= {"ventilation_hours", "summer_daily_range_k", "summer_cool_night_share",
                       "heating_degree_days_18", "wind_summer", "source_sha256"}
+
+
+def test_night_window_is_eight_hours_a_night():
+    rows = climate._rows()
+    nights = [r for r in rows if r["month"] in (6, 7, 8) and (r["hour"] >= 23 or r["hour"] <= 6)]
+    assert len(nights) == 92 * 8

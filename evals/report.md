@@ -1,6 +1,6 @@
 # Eval report
 
-Commit `b547a11` · 2026-10-28T22:41:17+00:00 · 7 s
+Commit `d64f81a` · 2026-10-28T23:07:26+00:00 · 8 s
 
 | ID | Eval | Measure | Value | Threshold | Result |
 |---|---|---|---|---|---|
@@ -22,6 +22,6 @@ Commit `b547a11` · 2026-10-28T22:41:17+00:00 · 7 s
 - **E4** 240 samples, 171 generated (71%), depth screen pass 81%, passages that open the court 37/37, median 1.4 ms per generation
 - **E5** 61 parent/child pairs, random parameters, 1 to 2 locks, random floor height
 - **E6** 3044460100 court: 4/4 depths; 3044460100 bars: 4/4 depths; 3044480001 court: 3/4 depths; 3044480001 bars: 4/4 depths; 3044520130 court: 0/4 depths; 3044520130 bars: 4/4 depths. Rules were authored with all three lots in view, so this is not a transfer test.
-- **E7** 3044460100: acceptable [3, 10, 6], distinct shortlist [2, 6, 6]; 3044480001: acceptable [4, 13, 8], distinct shortlist [3, 6, 6]; 3044520130: acceptable [3, 8, 6], distinct shortlist [3, 6, 5]
+- **E7** 3044460100: acceptable [2, 7, 6], distinct shortlist [2, 4, 6]; 3044480001: acceptable [3, 10, 7], distinct shortlist [3, 5, 6]; 3044520130: acceptable [2, 6, 5], distinct shortlist [2, 5, 5]
 - **E8** avg home size: reran ['metrics'], geometry current (expected ['metrics'], geometry current); FAR cap: reran ['metrics'], geometry current (expected ['metrics'], geometry current); max depth 9 m: reran ['metrics', 'strategies'], geometry current (expected ['metrics', 'strategies'], geometry current); no change: reran nothing, geometry current (expected nothing, geometry current); structural system CLT: reran ['structure'], geometry current (expected ['structure'], geometry current); floor to floor 3.2 m: reran ['metrics', 'structure'], geometry stale (expected ['metrics', 'structure'], geometry stale)
 - **E9** x0.8: 49%, x1.0: 45%, x1.2: 43%

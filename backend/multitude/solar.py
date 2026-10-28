@@ -31,7 +31,7 @@ from shapely.ops import unary_union
 from .contracts import Check, DesignOption, Metric, StudyRun
 from .geometry import to_polygon
 
-ADAPTER_VERSION = "solar/0.4.0"
+ADAPTER_VERSION = "solar/0.5.0"
 TZ = ZoneInfo("America/New_York")
 STEP_MIN = 15
 GRID_M = 2.0
@@ -139,10 +139,14 @@ def sun_hours_masked(points: np.ndarray, normals: np.ndarray,
     return sun_hours(points, blockers, steps, normals)
 
 
-def sun_hours(points: np.ndarray, blockers: list[tuple[Polygon, float]],
+def sun_hours(points: np.ndarray, blockers: list[tuple],
               steps: list[tuple[datetime, float, float]],
               normals: np.ndarray | None = None) -> np.ndarray:
     """Direct sun hours per point. A point is lit when no blocker's shadow contains it.
+
+    A blocker is (footprint, top) for a prism standing on the ground, or (footprint, top, base)
+    for one raised off it. A raised prism's shadow is its footprint swept from the offset of its
+    base to the offset of its top, so the ground under and beside it can be lit.
 
     Convex footprints (most buildings) are handled in one vectorised call per time step: their
     exact shadow is the convex hull of the footprint and its copy moved along the shadow vector.
@@ -154,8 +158,9 @@ def sun_hours(points: np.ndarray, blockers: list[tuple[Polygon, float]],
         return hours
     pts = shapely.points(points)
     region = shapely.envelope(shapely.multipoints(points))
-    polys = [p for p, _ in blockers]
-    heights = np.array([h for _, h in blockers], dtype=float)
+    polys = [b[0] for b in blockers]
+    heights = np.array([b[1] for b in blockers], dtype=float)
+    bases = np.array([b[2] if len(b) > 2 else 0.0 for b in blockers], dtype=float)
     dist = shapely.distance(region, polys) if polys else np.zeros(0)
     convex = np.array([p.convex_hull.area - p.area < 1e-6 * max(p.area, 1.0) for p in polys],
                       dtype=bool)
@@ -165,6 +170,7 @@ def sun_hours(points: np.ndarray, blockers: list[tuple[Polygon, float]],
     for _, az, alt in steps:
         cot = 1.0 / math.tan(math.radians(alt))
         reach = heights * cot
+        start = bases * cot
         hit_idx = np.nonzero(dist <= reach + 1e-6)[0]
         shades = []
         cv = [i for i in hit_idx if convex[i]]
@@ -173,8 +179,8 @@ def sun_hours(points: np.ndarray, blockers: list[tuple[Polygon, float]],
             coords, index = [], []
             for k, i in enumerate(cv):
                 c = rings[i]
-                off = np.array([sx, sy]) * reach[i]
-                coords += [c, c + off]
+                off0, off = np.array([sx, sy]) * start[i], np.array([sx, sy]) * reach[i]
+                coords += [c + off0, c + off]
                 index += [k] * (2 * len(c))
             hulls = shapely.convex_hull(shapely.multipoints(np.vstack(coords), indices=index))
             shades += list(hulls)
@@ -186,11 +192,12 @@ def sun_hours(points: np.ndarray, blockers: list[tuple[Polygon, float]],
             sx, sy = -math.sin(math.radians(az)), -math.cos(math.radians(az))
             quads = []
             for i in nc:
-                off = np.array([sx, sy]) * reach[i]
+                off0, off = np.array([sx, sy]) * start[i], np.array([sx, sy]) * reach[i]
                 for c in all_rings[i]:
-                    a0, b0 = c, np.roll(c, -1, axis=0)
-                    quads.append(np.stack([a0, b0, b0 + off, a0 + off, a0], axis=1))
-                shades.append(polys[i])
+                    a0, b0 = c + off0, np.roll(c, -1, axis=0) + off0
+                    d = off - off0
+                    quads.append(np.stack([a0, b0, b0 + d, a0 + d, a0], axis=1))
+                shades.append(affinity.translate(polys[i], off0[0], off0[1]))
             shades += list(shapely.polygons(np.concatenate(quads)))
         lit = np.ones(len(points), dtype=bool)
         if normals is not None:  # wall points: the sun must be in front of the wall
@@ -212,8 +219,9 @@ def run_solar(option: DesignOption, site: Polygon, context: list[tuple[Polygon, 
     ctx = list(context)
     unknown_h = sum(1 for _, h in ctx if h is None)
     ctx_known = [(p, h) for p, h in ctx if h is not None]
-    own = [(to_polygon(m.footprint), m.height_m) for m in option.masses]
-    footprint = unary_union([p for p, _ in own]) if own else Polygon()
+    # Masses as solids with a bottom and a top: a lifted block shades the ground differently.
+    own = [(to_polygon(m.footprint), m.base_m + m.height_m, m.base_m) for m in option.masses]
+    footprint = unary_union([o[0] for o in own]) if own else Polygon()
     open_ground = site.difference(footprint)
     pts = grid_points(open_ground) if not open_ground.is_empty else np.zeros((0, 2))
     base_pts = grid_points(site)

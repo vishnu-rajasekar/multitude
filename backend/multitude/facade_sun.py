@@ -67,8 +67,10 @@ def facade_sun(option: DesignOption, context: list[tuple[Polygon, float | None]]
                lon: float, days: dict[str, date]) -> dict:
     """Mean direct sun hours per facing for each day, area-weighted over the wall samples."""
     pts = facade_points(option)
-    masses = [(to_polygon(m.footprint), m.base_m + m.height_m) for m in option.masses]
-    known = [(p, h) for p, h in context if h is not None]
+    # Solids as (plan, top, bottom). Seen from height z, each is a prism from max(0, bottom - z)
+    # to top - z; anything wholly below z cannot shade the point.
+    masses = [(to_polygon(m.footprint), m.base_m + m.height_m, m.base_m) for m in option.masses]
+    known = [(p, h, 0.0) for p, h in context if h is not None]
     result: dict = {"spacing_m": SPACING_M, "points": len(pts), "days": {}}
     if not pts:
         return result
@@ -79,7 +81,7 @@ def facade_sun(option: DesignOption, context: list[tuple[Polygon, float | None]]
         steps = day_steps(day, lat, lon)
         hours = np.zeros(len(pts))
         for z, idx in by_z.items():
-            blockers = [(p, h - z) for p, h in known + masses if h > z]
+            blockers = [(p, t - z, max(0.0, b - z)) for p, t, b in known + masses if t > z]
             xy = np.array([[pts[i]["x"], pts[i]["y"]] for i in idx])
             normals = np.array([[pts[i]["nx"], pts[i]["ny"]] for i in idx])
             hours[idx] = sun_hours_masked(xy, normals, blockers, steps)
