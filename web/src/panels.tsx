@@ -176,7 +176,11 @@ export function OptionPanel({ view, solarDay, onSolarDay, onPin, pinned, onRhino
             {rhinoHost ? 'Bake to Rhino' : 'Rhino payload'}
           </button>
         </div>
+        {freshness.geometry === 'stale' ? (
+          <p className="warn">Geometry is stale: the brief changed a value the grammar uses (floor height, court width or bar spacing). Regenerate this option.</p>
+        ) : null}
         <div className="studies">
+          <span>geometry <Chip state={freshness.geometry ?? 'missing'} /></span>
           {(['metrics', 'solar', 'strategies'] as const).map((k) => (
             <span key={k}>{k} <Chip state={freshness[k] ?? 'missing'} />{runs[k]?.exec_state === 'error' ? <Chip state="error" /> : null}
               <small className="dim"> {runs[k] ? `${runs[k]!.runtime_ms.toFixed(0)} ms` : ''}</small></span>
