@@ -28,7 +28,7 @@ from .contracts import (
 )
 from .data.nyc import ROOT
 from .geometry import from_geojson, to_polygon
-from .grammar import generate
+from .grammar import generate, option_id
 from .metrics import run_metrics
 from .sites import candidates, context_buildings, local_to_wgs84, site_polygon, study_area
 
@@ -144,7 +144,11 @@ def freshness(pid: str) -> dict[str, dict[str, str]]:
     out = {}
     for oid, opt in p.options.items():
         parent = p.options.get(opt.parent_id) if opt.parent_id else None
-        out[oid] = graph.check_freshness(opt, study_ctx(p, parent), p.runs.get(oid, {}))
+        f = graph.check_freshness(opt, study_ctx(p, parent), p.runs.get(oid, {}))
+        # The grammar reads some brief fields (floor height, court width, bar spacing). If they
+        # changed since generation, the geometry itself is stale and must be regenerated.
+        same = option_id(p.site_bbl, opt.params, p.brief, opt.locks, parent) == opt.id
+        out[oid] = {"geometry": "current" if same else "stale", **f}
     return out
 
 

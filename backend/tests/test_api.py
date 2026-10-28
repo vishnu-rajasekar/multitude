@@ -38,8 +38,8 @@ def test_workflow_and_staleness(tmp_path, monkeypatch):
     # Reload from disk in a fresh process state: same results and all still current.
     service._PROJECTS.clear()
     p = c.get(f"/api/projects/{pid}").json()
-    assert p["freshness"][oid] == {"metrics": "current", "solar": "current",
-                                   "strategies": "current"}
+    assert p["freshness"][oid] == {"geometry": "current", "metrics": "current",
+                                   "solar": "current", "strategies": "current"}
     assert len(p["history"]) >= 1 and all(r["freshness"] == "stale" for r in p["history"])
 
     r = c.get(f"/api/projects/{pid}/options/{oid}/rhino").json()
