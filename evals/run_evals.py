@@ -1,0 +1,394 @@
+"""Multitude evals: measured quality, tracked over time.
+
+Tests say "correct or not". Evals measure "how good, and is it getting better". Each eval
+reports numbers plus a pass/fail against a declared threshold. Results are written to
+evals/report.md and appended to evals/history.jsonl with the git commit, so changes over
+time are visible.
+
+  uv run python evals/run_evals.py
+"""
+
+from __future__ import annotations
+
+import json
+import random
+import statistics
+import subprocess
+import time
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import pandas as pd
+import pvlib
+from shapely.geometry import box
+from shapely.ops import unary_union
+
+from multitude import service
+from multitude.contracts import Brief, DesignParams
+from multitude.geometry import to_polygon
+from multitude.grammar import generate
+from multitude.metrics import run_metrics
+from multitude.sites import candidates, context_buildings, site_polygon
+from multitude.solar import TZ, run_solar, shadow, sun_position
+
+HERE = Path(__file__).resolve().parent
+SITES = [c.bbl for c in candidates()]
+LAT, LON = 40.6563, -73.8748
+results: list[dict] = []
+
+
+def record(eid, name, measure, value, threshold, ok, detail=""):
+    results.append(
+        {
+            "id": eid,
+            "name": name,
+            "measure": measure,
+            "value": value,
+            "threshold": threshold,
+            "pass": bool(ok),
+            "detail": detail,
+        }
+    )
+    print(f"{'PASS' if ok else 'FAIL'}  {eid} {name}: {measure} = {value} (threshold {threshold})")
+
+
+def random_params(rng: random.Random) -> DesignParams:
+    fam = rng.choice(["court", "bars"])
+    return DesignParams(
+        family=fam,
+        floors=rng.randint(2, 10),
+        depth_m=rng.choice([8.0, 9.0, 10.0, 12.0, 14.0, 16.0]),
+        edge_offset_m=rng.choice([0.0, 0.0, 1.5, 3.0]),
+        passage_side=rng.choice([None, "N", "E", "S", "W"]),
+        passage_width_m=rng.choice([4.0, 6.0, 8.0]),
+        step_side=rng.choice([None, "N", "S"]),
+        step_floors=rng.randint(1, 3),
+        bar_axis=rng.choice(["east_west", "north_south", "site_long"]),
+        connector=rng.random() < 0.4,
+    )
+
+
+# ---------------------------------------------------------------- E1 metric controls
+def e1():
+    cases = 0
+    worst = 0.0
+    from multitude.contracts import DesignOption, Mass
+    from multitude.geometry import to_rings
+
+    for w, d, f in [(10, 10, 3), (5, 20, 7), (12.5, 3.3, 1), (30, 30, 12)]:
+        site = box(0, 0, 40, 40)
+        opt = DesignOption(
+            id="e",
+            site_bbl="e",
+            family="bars",
+            params=DesignParams(family="bars"),
+            method_version="e",
+            trace=[],
+            geometry_hash="e",
+            generated=True,
+            masses=[
+                Mass(
+                    id="m",
+                    role="bar",
+                    footprint=to_rings(box(0, 0, w, d)),
+                    floors=f,
+                    height_m=3 * f,
+                    created_by="e",
+                )
+            ],
+        )
+        m = {x.key: x.value for x in run_metrics(opt, site, Brief(), "e").metrics}
+        expected = w * d * f
+        worst = max(worst, abs(m["gfa"] - expected) / expected)
+        cases += 1
+    record(
+        "E1",
+        "GFA on hand-computed boxes",
+        "max relative error",
+        f"{worst:.2e}",
+        "< 1e-6",
+        worst < 1e-6,
+        f"{cases} cases",
+    )
+
+
+# ---------------------------------------------------------------- E2/E3 solar
+def e2():
+    times = [
+        datetime(2026, 1, 1, 5, 0, tzinfo=TZ) + timedelta(days=d, hours=h)
+        for d in range(0, 365, 3)
+        for h in range(0, 16)
+    ]
+    ref = pvlib.solarposition.get_solarposition(
+        pd.DatetimeIndex(times), LAT, LON, method="nrel_numpy"
+    )
+    ea, ez = [], []
+    for t, (_, r) in zip(times, ref.iterrows(), strict=True):
+        if r["elevation"] <= 1:
+            continue
+        az, alt = sun_position(t, LAT, LON)
+        ea.append(abs(alt - r["elevation"]))
+        ez.append(abs((az - r["azimuth"] + 180) % 360 - 180))
+    record(
+        "E2",
+        "Sun position vs pvlib NREL SPA",
+        "max |altitude error| deg",
+        round(max(ea), 4),
+        "< 0.05",
+        max(ea) < 0.05,
+        f"{len(ea)} daylight samples; mean alt err {statistics.mean(ea):.4f}, "
+        f"max az err {max(ez):.4f} deg",
+    )
+
+
+def e3():
+    import math
+
+    col = box(-0.05, -0.05, 0.05, 0.05)
+    worst = 0.0
+    for alt in range(5, 86, 5):
+        s = shadow(col, 20.0, 180.0, alt)
+        exp = 20.0 / math.tan(math.radians(alt))
+        worst = max(worst, abs((s.bounds[3] - 0.05) - exp) / exp)
+    record(
+        "E3",
+        "Shadow length vs trigonometry",
+        "max relative error",
+        f"{worst:.2e}",
+        "< 1e-9",
+        worst < 1e-9,
+        "17 sun altitudes, 20 m column",
+    )
+
+
+# ---------------------------------------------------------------- E4 grammar robustness
+def e4(n=240):
+    rng = random.Random(42)
+    gen = inside = overlap_ok = depth_ok = 0
+    times = []
+    for _ in range(n):
+        bbl = rng.choice(SITES)
+        site = site_polygon(bbl)
+        p = random_params(rng)
+        t = time.perf_counter()
+        o = generate(bbl, site, Brief(), p)
+        times.append((time.perf_counter() - t) * 1000)
+        if not o.generated:
+            continue
+        gen += 1
+        polys = [to_polygon(m.footprint) for m in o.masses]
+        u = unary_union(polys)
+        inside += u.difference(site).area < 0.01
+        overlap_ok += sum(q.area for q in polys) - u.area < 0.05
+        c = {x.key: x.assessment for x in run_metrics(o, site, Brief(), "e").checks}
+        depth_ok += c.get("depth") == "pass"
+    hard = min(inside, overlap_ok) / gen if gen else 0
+    record(
+        "E4",
+        "Hard geometric rules on random parameters",
+        "share of generated options inside lot and non-overlapping",
+        round(hard, 4),
+        "= 1.0",
+        hard == 1.0,
+        f"{n} samples, {gen} generated ({gen / n:.0%}), "
+        f"depth screen pass {depth_ok / max(gen, 1):.0%}, "
+        f"median {statistics.median(times):.1f} ms per generation",
+    )
+
+
+# ---------------------------------------------------------------- E5 locks
+def e5(n=120):
+    rng = random.Random(7)
+    tried = kept = 0
+    for _ in range(n):
+        bbl = rng.choice(SITES)
+        site = site_polygon(bbl)
+        parent = generate(bbl, site, Brief(), random_params(rng))
+        if not parent.generated:
+            continue
+        locks = rng.sample(
+            [m.id for m in parent.masses], k=min(len(parent.masses), rng.randint(1, 2))
+        )
+        child = generate(bbl, site, Brief(), random_params(rng), locks, parent)
+        if not child.generated:
+            continue
+        tried += 1
+        ok = all(
+            any(
+                c.id == m.id and c.footprint == m.footprint and c.floors == m.floors
+                for c in child.masses
+            )
+            for m in parent.masses
+            if m.id in locks
+        )
+        polys = [to_polygon(m.footprint) for m in child.masses]
+        ok = ok and sum(q.area for q in polys) - unary_union(polys).area < 0.05
+        kept += ok
+    rate = kept / tried if tried else 0
+    record(
+        "E5",
+        "Locks survive regeneration",
+        "share of child options with every lock identical and no overlap",
+        round(rate, 4),
+        "= 1.0",
+        rate == 1.0,
+        f"{tried} parent/child pairs with random parameters and 1 to 2 locks",
+    )
+
+
+# ---------------------------------------------------------------- E6 transfer across sites
+def e6():
+    rows = []
+    for bbl in SITES:
+        site = site_polygon(bbl)
+        for fam in ("court", "bars"):
+            ok = sum(
+                generate(
+                    bbl, site, Brief(), DesignParams(family=fam, depth_m=d, floors=5)
+                ).generated
+                for d in (8.0, 10.0, 12.0, 14.0)
+            )
+            rows.append(f"{bbl} {fam}: {ok}/4 depths")
+    record(
+        "E6",
+        "Same rules on three lot shapes",
+        "generation coverage (informational)",
+        "see detail",
+        "report only",
+        True,
+        "; ".join(rows)
+        + ". Rules were authored with all three lots in view, so this is not a transfer test.",
+    )
+
+
+# ---------------------------------------------------------------- E7 explore baseline
+def e7():
+    out = []
+    for bbl in SITES:
+        p = service.create_project("eval", bbl)
+        accs, divs = [], []
+        for seed in (1, 2, 3):
+            r = service.explore(p.id, budget=40, seed=seed)
+            accs.append(r["counts"]["acceptable"])
+            divs.append(len(r["shortlist"]))
+        out.append(f"{bbl}: acceptable {accs}, distinct shortlist {divs}")
+    record(
+        "E7",
+        "Random-search baseline (budget 40, seeds 1-3)",
+        "acceptable options per run",
+        "see detail",
+        "report only",
+        True,
+        "; ".join(out),
+    )
+
+
+# ---------------------------------------------------------------- E8 staleness precision
+def e8():
+    bbl = SITES[1]
+    p = service.create_project("eval", bbl)
+    opt, _ = service.generate_option(p.id, DesignParams(family="court", floors=4, depth_m=10))
+    cases = [
+        ("avg home size", lambda b: b.avg_unit_gia_m2.__setattr__("value", 90.0), {"metrics"}),
+        ("FAR cap", lambda b: b.planning_far_cap.__setattr__("value", 3.0), {"metrics"}),
+        (
+            "max depth 9 m",
+            lambda b: b.max_floorplate_depth_m.__setattr__("value", 9.0),
+            {"metrics", "strategies"},
+        ),
+        ("no change", lambda b: None, set()),
+        # Facade areas (read by strategies) are length x floor height, so strategies rerun too.
+        (
+            "floor to floor 3.2 m",
+            lambda b: b.__setattr__("floor_to_floor_m", 3.2),
+            {"metrics", "strategies"},
+        ),
+    ]
+    correct = 0
+    detail = []
+    for name, change, expected in cases:
+        b = service.get(p.id).brief.model_copy(deep=True)
+        change(b)
+        info = service.update_brief(p.id, b)
+        got = set(next(i for i in info if i.option_id == opt.id).rerun)
+        geo = service.freshness(p.id)[opt.id]["geometry"]
+        want_geo = "stale" if name.startswith("floor to floor") else "current"
+        ok = got == expected and geo == want_geo
+        correct += ok
+        detail.append(
+            f"{name}: reran {sorted(got) or 'nothing'}, geometry {geo} "
+            f"(expected {sorted(expected) or 'nothing'}, geometry {want_geo})"
+        )
+    record(
+        "E8",
+        "Study graph reruns exactly what changed",
+        "cases with exact rerun set",
+        f"{correct}/{len(cases)}",
+        f"= {len(cases)}/{len(cases)}",
+        correct == len(cases),
+        "; ".join(detail),
+    )
+
+
+# ---------------------------------------------------------------- E9 context sensitivity
+def e9():
+    bbl = SITES[1]
+    site = site_polygon(bbl)
+    ctx = context_buildings(bbl)
+    opt = generate(bbl, site, Brief(), DesignParams(family="bars", floors=4))
+    vals = {}
+    for f in (0.8, 1.0, 1.2):
+        scaled = [(p, None if h is None else h * f) for p, h in ctx]
+        r = run_solar(opt, site, scaled, LAT, LON, "e", ("mar21",))
+        vals[f] = next(m.value for m in r.metrics if m.key == "sun2h_mar21")
+    verdicts = {f: v >= 0.5 for f, v in vals.items()}
+    stable = len(set(verdicts.values())) == 1
+    record(
+        "E9",
+        "Sun verdict under +/-20% context heights",
+        "amenity verdict unchanged",
+        stable,
+        "report (flag if it flips)",
+        True,
+        ", ".join(f"x{f}: {v:.0%}" for f, v in vals.items())
+        + ("" if stable else ". Verdict flips: treat the amenity check as uncertain here."),
+    )
+
+
+def main():
+    service.PROJECTS_DIR = HERE / ".eval_projects"  # keep eval projects out of data/
+    t0 = time.perf_counter()
+    for fn in (e1, e2, e3, e4, e5, e6, e7, e8, e9):
+        try:
+            fn()
+        except Exception as e:  # an eval that crashes is a failure, not a skip
+            record(fn.__name__.upper(), "crashed", "exception", repr(e), "-", False)
+    sha = subprocess.run(
+        ["git", "rev-parse", "--short", "HEAD"], capture_output=True, text=True, cwd=HERE
+    ).stdout.strip()
+    stamp = datetime.now(UTC).isoformat(timespec="seconds")
+    with open(HERE / "history.jsonl", "a") as fh:
+        fh.write(json.dumps({"commit": sha, "utc": stamp, "results": results}) + "\n")
+    lines = [
+        f"# Eval report\n\nCommit `{sha}` · {stamp} · {time.perf_counter() - t0:.0f} s\n",
+        "| ID | Eval | Measure | Value | Threshold | Result |",
+        "|---|---|---|---|---|---|",
+    ]
+    for r in results:
+        lines.append(
+            f"| {r['id']} | {r['name']} | {r['measure']} | {r['value']} | "
+            f"{r['threshold']} | {'pass' if r['pass'] else '**FAIL**'} |"
+        )
+    lines.append("\n## Details\n")
+    lines += [f"- **{r['id']}** {r['detail']}" for r in results if r["detail"]]
+    (HERE / "report.md").write_text("\n".join(lines) + "\n")
+    failed = [r["id"] for r in results if not r["pass"]]
+    print(
+        f"\n{len(results) - len(failed)}/{len(results)} evals pass"
+        + (f"; FAILED: {failed}" if failed else "")
+    )
+    raise SystemExit(1 if failed else 0)
+
+
+if __name__ == "__main__":
+    main()

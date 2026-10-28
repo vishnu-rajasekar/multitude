@@ -9,3 +9,4 @@ data/raw/
 *.sqlite
 .env
 data/projects/
+evals/.eval_projects/
