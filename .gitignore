@@ -10,3 +10,5 @@ data/raw/
 .env
 data/projects/
 evals/.eval_projects/
+rhino/MultitudePanel/bin/
+rhino/MultitudePanel/obj/

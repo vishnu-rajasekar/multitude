@@ -175,3 +175,30 @@ the Rhino connection in this Claude session and checked the result two ways: a v
 **Gotcha:** Rhino's script runner did not return `print` output, so "no output" did not mean
 "nothing happened". I checked the document state instead of trusting silence.
 **Lesson:** When a tool gives you no feedback, go and measure the world it changed.
+
+### 18. Evals, and an eval that caught *me*
+**Action:** Wrote `evals/run_evals.py`: nine evals with thresholds, a report (`evals/report.md`) and
+a history file that records the git commit each time. Examples: sun position vs pvlib (max error
+0.013 degrees over a year), locks preserved in 58 of 58 random parent/child pairs, hard geometry
+rules held in all 171 generated random options, the study graph reruns exactly the right studies in
+5 of 5 cases, and whether the sun verdict flips if context heights are 20% off.
+**What happened:** E8 failed at first. I had said changing floor height should rerun only metrics.
+The graph also reran strategies, and it was right: facade areas are length times floor height, and
+the strategy rules read facade areas. My expectation was wrong, not the code.
+**Lesson:** When an eval fails, decide which side is wrong before "fixing" anything. Changing code
+to match a wrong expectation is how bugs get written on purpose.
+**Also found:** some brief fields feed the grammar itself. Changing them now marks the option's
+*geometry* stale, with a warning in the UI to regenerate.
+
+### 19. The Rhino dockable panel (C#)
+**Action:** Built a Rhino 8 plugin (`rhino/MultitudePanel`): a dockable panel hosting the same React
+app, plus a C# baker. The app asks Rhino to act by navigating to `multitude://bake?...`; the panel
+cancels that navigation and bakes. Checked the Rhino version first (8.15 on .NET 7) and built against
+its own DLLs, not a newer package that happened to be cached.
+**Verified live:** loaded the plugin into a running Rhino, opened the panel, confirmed through code
+that it connected and the app loaded, then clicked Generate and Bake *inside the panel* by running
+JavaScript in its web view. Result: 6 closed extrusions plus 31 context buildings on new layers.
+Rhino's window was hidden, so a screenshot showed only the desktop; I deleted it and checked state
+through code instead.
+**Lesson:** One UI written once (React) and one geometry source (the API) means the Rhino version
+is about 250 lines of C#, not a second application.

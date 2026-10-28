@@ -17,7 +17,7 @@ reviewer for now (no live channel; reviews are run with the Codex CLI and record
 | MT-09 | Solar and passive/EWS study | Claude | in progress | solar done and checked; facade sun pending |
 | MT-10 | Portfolio demo and decision sheet | Claude | not started | |
 | MT-11 | Rhino Python client | Claude | done | verified in live Rhino 8 |
-| MT-12 | Rhino dockable panel (C#, hosts the web app) | Claude | next | user requirement 28 Oct |
+| MT-12 | Rhino dockable panel (C#, hosts the web app) | Claude | done (macOS) | loaded in Rhino 8.15; generate + bake from inside the panel verified; Windows untested |
 | MT-13 | Codex review of the repo | Codex (run by Claude) | scheduled 04:07 | findings to `docs/reviews/` |
 
 ## Task record template
