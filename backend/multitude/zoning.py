@@ -92,6 +92,8 @@ NOT_ENCODED = [
     "Street wall location (23-431)",
     "Eligible and large site modifications (23-434) and towers (23-435)",
     "Rear yard equivalents on through lots (23-343) and shallow lot reductions",
+    "Rear yards on corner-lot portions beyond 100 ft of a street (23-344): they depend on whether "
+    "each neighbour's shared line is its rear or side lot line",
     "Permitted obstructions in yards and setbacks (23-311, 23-41)",
     "Special districts, commercial overlays and Mandatory Inclusionary Housing areas",
     "Dwelling unit factor (23-52) and recreation space (23-63)",
