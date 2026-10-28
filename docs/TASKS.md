@@ -30,8 +30,8 @@ reviewer for now (no live channel; reviews are run with the Codex CLI and record
 | MT-22 | Use-case pages and cleaner UI | Claude | done | `App.tsx`, `study.ts`, `pages/`; `check.sh --ui` walks every page |
 | MT-23 | Climate from a weather file | Claude | done | `climate.py`, NREL TMY3 JFK; R4, R5, R6 calculated |
 | MT-24 | Structure screen study | Claude | done | `structure.py`, `test_structure.py`; rules of thumb, labelled |
-| MT-25 | Codex review round 4 (zoning, verbs, viewport, climate, structure) | Codex (run by Claude) | next | |
-| MT-26 | Recipes as verb sequences, aimed at the brief's target floor area | Claude | proposed | |
+| MT-25 | Codex review rounds 4 and 5 | Codex (run by Claude) | round 4 done and fixed; round 5 waiting for the Codex usage limit to reset | `docs/reviews/` |
+| MT-26 | Recipe from the envelope, aimed at the brief's target floor area | Claude | done | `fill.py`, `test_fill.py`; fill buttons on Brief and Design |
 | MT-27 | Export .3dm and .glb from the browser | Claude | proposed | rhino3dm.js (MIT) |
 
 ## Task record template

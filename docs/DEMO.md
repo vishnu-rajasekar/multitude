@@ -1,4 +1,4 @@
-# Multitude demo script (about 4 minutes)
+# Multitude demo script (about 5 minutes)
 
 For a live demo or a screen recording. Start the app first:
 
@@ -6,76 +6,82 @@ For a live demo or a screen recording. Start the app first:
 uv run uvicorn multitude.api:app --port 8000   # then open http://127.0.0.1:8000
 ```
 
+Numbers below were checked on 29 Oct 2026 (about 00:00 GMT) against the code at that time.
+Screenshots of each step are in `docs/screens/` (made by `scripts/check.sh --ui`).
+
 ## The point in one sentence
 
-Multitude takes a real NYC lot and a residential brief to authored massing options, and every number
-says what kind of number it is, what it rests on, and when it stops being true.
+From any vacant R6 or R7 lot in New York to building options you can defend: rules read from the
+law, numbers that say what kind of number they are, and nothing silently out of date.
 
-## 1. Site (30 s)
+## 0. The map of the work (20 s) — `/workflow.html`
 
-- Three vacant, city-owned R6 lots in East New York, from MapPLUTO 26v2 and NYC building footprints.
-- Point at the site cards: area from the lot polygon, PLUTO's own figure beside it, and the note
-  "Vacant in PLUTO does not mean available".
-- 450 Egan Street shows "court ✕ fail": a 10 m perimeter court does not fit a 28 m deep lot. The tool
-  says so instead of drawing something wrong.
+Six pages, left to right. Colour says who acts (you, a script, data and rules, a check); the dots
+say what works today. Two loops go back to Design: an edit reruns only the affected studies, and
+repair proposes the smallest change.
 
-## 2. Generate and read the evidence (60 s)
+## 1. Site (40 s) — `01-site.png`, `01b-site-picked.png`
 
-- On 1090 Ashford Street (the L-shaped lot), Generate a perimeter court, 5 storeys, 10 m deep.
-- Right panel: FAR 3.51 is a **fail** against the declared cap of 2.43 (screenshot `02-court.png`).
-  Hover the small tags: `geom` (geometry), `decl` (declared input), `rule` (rule of thumb), `calc`
-  (calculation). Height is **unassessed**, not passed: no height limit is declared.
-- Sun on open ground: clear-sky direct sun on a 2 m grid with the real neighbours, checked against
-  pvlib to 0.013 degrees. 21 March: 58% of open ground gets 2 h or more.
-- Strategies: conditions → action → mechanism → next check. Thermal mass and Trombe wall stay
-  **unassessed** because there is no weather file yet. Say that this is deliberate.
+- A dark map of 585 vacant R6 and R7 lots across the five boroughs (MapPLUTO), on OpenFreeMap.
+- Filter by borough, district, size, city ownership; search "1090 ASHFORD".
+- The lot card already shows the zoning maximum. "Vacant in PLUTO does not mean available."
+- Press **Study this lot**. (Any lot works: the first pick downloads its surroundings and records
+  where they came from.)
 
-## 3. Repair (40 s)
+## 2. Rules (60 s) — `02-rules.png`
 
-- Click "Repair: nearest passing variant, keep locks" (`02b-repair.png`).
-- It searched all 450 variants in a declared neighbourhood in about 4 s. Because the search is
-  complete, it could truthfully say "none exists" if that were the case.
-- Pick the top result: 4 storeys, 9 m deep, south wing stepped down one storey. FAR 2.42 passes,
-  and open ground with 2 h+ of direct sun rises from 58% to 78% (`02c-repaired.png`). The repair
-  improved direct sun on the court as a side effect (sun, not daylight), and the study shows it.
+- 1090 Ashford Street: R6, corner lot, two streets measured at about 15 to 20 m: narrow.
+- From the Zoning Resolution as amended in December 2024: FAR **2.20** standard; base height
+  45 ft, maximum 55 ft; setback 15 ft on narrow streets. Every value shows its section.
+- The point to make: PLUTO said FAR 2.43. That is the old pre-2024 figure. The tool now reads the law.
+- Toggle **With affordable housing (UAP)**: FAR 3.90, base 65 ft, maximum 85 ft.
+- Open **Not encoded yet**: what the rules engine does not do, listed rather than hidden. This lot
+  has land more than 100 ft from one street, whose rear-yard rule (23-344) is not encoded, so
+  envelope results here read "unassessed" when an option fits.
 
-## 4. Develop with a lock (40 s)
+## 3. Brief (30 s) — `03-brief.png`
 
-- Lock one wing (□ lock). Switch the family to parallel bars. "Regenerate, keep locks"
-  (`03-develop-locked.png`).
-- The locked wing stays exactly as it was (footprint, storeys, height); bars are fitted around it.
-  "Locked masses unchanged ✓ pass" is a real check, not a colour.
-- The note under the studies says why each study reran.
+- Drag the target to 5,000 m² (about 57 homes at 70 m², 80% net). Save.
+- Press **Fill the envelope to this target**.
 
-## 5. Change the brief (30 s)
+## 4. Design (90 s) — `04-fill.png`, `04a-viewport.png`, `04e-verb-notch.png`
 
-- Change "Avg home" from 70 to 85 m², Apply.
-- Only metrics reran. Solar and strategies were reused, and the app says why. That is the study
-  graph: each result is keyed on exactly the inputs it reads.
+- The fill recipe started from the envelope, thinned the wings to 8 m to open the court, used the
+  allowed 4 storeys and stopped at 4,999 m². All checks pass; the envelope is "unassessed" for the
+  reason above. Open **Operations** to read each step.
+- The viewport behaves like Rhino: four views, right-drag to orbit, wheel to zoom at the cursor,
+  window and crossing selection, a gumball, a command line.
+- Type `SelAll`, then `Notch NE 6 6 2`: a spatial verb from Operative Design cuts the corners of the
+  top two storeys. A new option, every study rerun. `Undo` brings back the exact previous option.
+- Type `Box`, click two corners in Top, move up in Perspective, click: a new mass, with storey
+  lines, checked against the envelope.
+- The repair story (new option, court, 5 storeys, 10 m deep, **Generate**): FAR 3.51 fails, and it
+  breaks the setback above the 45 ft base. **Find the smallest change that passes**: 450 variants in
+  about 4 s, 89 pass; the best drops a storey, opens a south passage and lowers the north wing:
+  FAR 2.19, and open ground with 2 h of sun on 21 March goes from 58% to 77%.
 
-## 6. Compare and record (30 s)
+## 5. Evaluate (60 s) — `05-evaluate-climate.png`, `05b-...facade.png`, `05c-...structure.png`
 
-- Add options to the compare tray (`04-compare.png`).
-- Decision sheet: a printable record with plan, evidence, unknowns, sources with checksums and the
-  alternatives considered (`06-decision-sheet.png`).
+- Climate from NREL's typical-year file for JFK: 2,627 heating degree days, a 7.8 K summer daily
+  range, but only 25% of summer night hours below 20 °C. So exposed thermal mass with night
+  flushing **fails** here, and the tool says why. It said "unassessed" before it read the file.
+- Facade: wall area and direct sun by facing, with the neighbours; overhang, fin, Trombe wall and
+  glazing rules, each with conditions, mechanism, what was calculated and what is missing.
+- Structure: switch concrete to **CLT**. Only the structure study reruns. Spans, structural depth,
+  clear height, cores; lift a block with the `lift` verb and the cantilever check fails.
 
-## 7. Rhino (30 s)
+## 6. Decide (30 s) — `06-decide.png`, `07-decision-sheet.png`
 
-- In Rhino 8, run `Multitude`: the same React app in a dockable panel. Generate, then "Bake to
-  Rhino": closed solids on named layers, each carrying its Multitude ID (`05-rhino-bake.jpg`).
-- One geometry source (the Python backend) for browser and Rhino, so they cannot disagree.
+- Options side by side with the same numbers and their failing checks.
+- **Decision sheet**: one printable page per option, with plan, numbers, checks, unknowns, sources
+  and the alternatives considered. **Bake into Rhino** inside the Rhino panel.
 
-## If asked "how do you know it works?"
+## If asked "how do you know it is right?"
 
-- 32 tests, including control cases worked out by hand and 11 regression tests from an independent
-  Codex review (15 findings, all reproduced and fixed: `docs/reviews/`).
-- 9 evals tracked over time (`evals/report.md`): sun position vs pvlib, shadow trigonometry, lock
-  survival, hard geometry rules on random parameters, exact staleness of the study graph, and
-  whether the sun verdict flips under ±20% neighbour heights.
-
-## Honest limits to state
-
-- Zoning is not encoded: the FAR cap is a declared PLUTO field. No height, setback or yard rules.
-- Sun is clear-sky geometry only; no daylight, energy or comfort.
-- Rules were written with all three lots in view, so this is not a transfer test.
-- No user testing yet.
+- 85 tests, many with answers worked out by hand; 9 evals (sun position within 0.013° of pvlib;
+  the study graph reruns exactly what changed in 6 of 6 cases); a browser check of all six pages.
+- Five rounds of review by a second model (the fifth pending): round 4 alone found 22 defects in
+  this work, most of them defaults that quietly allowed a bigger building. All were reproduced
+  and fixed; the response is in `docs/reviews/`.
+- Limits, said plainly: R6 and R7 only, not checked by a zoning professional; clear-sky sun and
+  rules of thumb, not energy or structural analysis; nobody but the author has used it yet.
