@@ -21,6 +21,12 @@ reviewer for now (no live channel; reviews are run with the Codex CLI and record
 | MT-13 | Codex review of the repo | Codex (run by Claude) | 3 rounds done, all findings fixed | `docs/reviews/` |
 | MT-14 | Design repair (minimal change keeping locks) | Claude | done | `service.repair`, `test_repair.py` |
 | MT-15 | Facade sun per elevation | Claude | done | `facade_sun.py`, `test_facade_sun.py`; used by strategies R1, R2, R6 |
+| MT-16 | Macro workflow chart (7 pages: Site, Rules, Brief, Massing, Studies, Compare, Object) | Claude | done, awaiting user review | `/workflow.html`; data in `web/src/workflow/data.ts` |
+| MT-17 | Site page: dark city map, filters, pick a lot | Claude | proposed | after user agrees the workflow |
+| MT-18 | Rules page: zoning envelope and maximum floor area from the Zoning Resolution (City of Yes) | Claude | proposed | every limit with its section; declared until checked against the text |
+| MT-19 | Brief page: target floor area up to the maximum | Claude | proposed | |
+| MT-20 | Massing with spatial verbs (Operative Design) | Claude | proposed | start with verbs that keep prisms; true 3D verbs need a solid kernel |
+| MT-21 | Browser 3D viewport (three.js) for hand-placed masses | Claude | proposed | replaces the wish for a Rhino viewport in the browser; see D11 |
 
 ## Task record template
 
