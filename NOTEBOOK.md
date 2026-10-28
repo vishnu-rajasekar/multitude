@@ -165,3 +165,13 @@ stop on it). Fixed the lint error, then added a git pre-commit hook that runs `s
 --fast` and blocks the commit if anything fails.
 **Lesson:** This is the heart of harness engineering. Do not rely on the model remembering to be
 careful. Make the careless path impossible.
+
+### 17. Rhino: first live bake
+**Action:** Wrote `rhino/multitude_rhino.py`, a Rhino 8 Python client. It asks the API for an option
+and creates closed extrusions on named layers (`Multitude::Option <id>`, `::Locked`, `Context`,
+`Site`), each tagged with its Multitude mass ID as Rhino user text. Ran it in a live Rhino 8 through
+the Rhino connection in this Claude session and checked the result two ways: a viewport image
+(`docs/screens/05-rhino-bake.jpg`) and a script that confirmed every mass is a closed solid in metres.
+**Gotcha:** Rhino's script runner did not return `print` output, so "no output" did not mean
+"nothing happened". I checked the document state instead of trusting silence.
+**Lesson:** When a tool gives you no feedback, go and measure the world it changed.
