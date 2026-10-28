@@ -1,0 +1,133 @@
+"""Small planar geometry helpers in local metres. Shapely does the heavy lifting."""
+
+from __future__ import annotations
+
+import math
+
+import shapely
+from shapely import affinity
+from shapely.geometry import MultiPolygon, Polygon, shape
+from shapely.geometry.polygon import orient
+
+from .contracts import Facing, PolygonRings
+
+TOL = 0.01  # metres. Geometry tolerance for comparisons and cleanup.
+
+
+def to_polygon(rings: PolygonRings) -> Polygon:
+    return Polygon(rings[0], rings[1:])
+
+
+PRECISION = 1e-4  # metres. Coordinates are snapped to this grid when stored.
+
+
+def snap(poly: Polygon) -> Polygon:
+    """Snap to the storage grid. set_precision always returns valid geometry."""
+    parts = polygons(shapely.set_precision(poly, PRECISION))
+    return max(parts, key=lambda p: p.area) if parts else Polygon()
+
+
+def to_rings(poly: Polygon) -> PolygonRings:
+    poly = snap(poly)
+    return [list(poly.exterior.coords)] + [list(i.coords) for i in poly.interiors]
+
+
+def from_geojson(geom: dict) -> Polygon:
+    g = shape(geom)
+    if isinstance(g, MultiPolygon):
+        g = max(g.geoms, key=lambda p: p.area)
+    return g
+
+
+def polygons(geom) -> list[Polygon]:
+    """Flatten any shapely result into a list of non-empty polygons."""
+    if geom.is_empty:
+        return []
+    if isinstance(geom, Polygon):
+        return [geom]
+    if hasattr(geom, "geoms"):
+        return [p for g in geom.geoms for p in polygons(g)]
+    return []
+
+
+def clean_outline(poly: Polygon, min_turn_deg: float = 3.0) -> Polygon:
+    """Counter-clockwise exterior, no holes, near-collinear vertices removed.
+
+    Used for the buildable outline only. Never applied to the legal site boundary itself.
+    """
+    p = orient(Polygon(poly.exterior), 1.0).simplify(0.2)
+    pts = list(p.exterior.coords)[:-1]
+    changed = True
+    while changed and len(pts) > 3:
+        changed = False
+        for i in range(len(pts)):
+            a, b, c = pts[i - 1], pts[i], pts[(i + 1) % len(pts)]
+            v1 = (b[0] - a[0], b[1] - a[1])
+            v2 = (c[0] - b[0], c[1] - b[1])
+            ang = abs(math.degrees(math.atan2(v1[0] * v2[1] - v1[1] * v2[0],
+                                              v1[0] * v2[0] + v1[1] * v2[1])))
+            if ang < min_turn_deg or math.hypot(*v1) < 0.5:
+                pts.pop(i)
+                changed = True
+                break
+    return orient(Polygon(pts), 1.0)
+
+
+def facing_of(dx: float, dy: float) -> Facing:
+    """Compass facing of the outward normal of a counter-clockwise edge (dx, dy).
+
+    Local y is EPSG:32118 grid north. Grid convergence at the site is about 0.08 degrees,
+    which we ignore.
+    """
+    nx, ny = dy, -dx  # right-hand normal points outward for a CCW ring
+    ang = math.degrees(math.atan2(nx, ny)) % 360  # 0 = north, clockwise
+    return ("N", "E", "S", "W")[int(((ang + 45) % 360) // 90)]
+
+
+def mitre_inset(poly: Polygon, d: float) -> list[tuple[float, float]] | None:
+    """Inset a CCW polygon by d with mitred corners, keeping one inner vertex per outer vertex.
+
+    Returns None when the inset is not a valid simple polygon (site too small for this depth).
+    """
+    pts = list(poly.exterior.coords)[:-1]
+    n = len(pts)
+    lines = []
+    for i in range(n):
+        (x1, y1), (x2, y2) = pts[i], pts[(i + 1) % n]
+        L = math.hypot(x2 - x1, y2 - y1)
+        nx, ny = -(y2 - y1) / L, (x2 - x1) / L  # inward (left) normal
+        lines.append(((x1 + nx * d, y1 + ny * d), (x2 - x1, y2 - y1)))
+    inner = []
+    for i in range(n):
+        (p, r), (q, s) = lines[i - 1], lines[i]
+        cross = r[0] * s[1] - r[1] * s[0]
+        if abs(cross) < 1e-9:
+            return None
+        t = ((q[0] - p[0]) * s[1] - (q[1] - p[1]) * s[0]) / cross
+        inner.append((p[0] + t * r[0], p[1] + t * r[1]))
+    ip = Polygon(inner)
+    if not ip.is_valid or ip.area <= TOL or orient(ip, 1.0).exterior.coords[:] != ip.exterior.coords[:]:
+        return None
+    if not poly.contains(ip):
+        return None
+    return inner
+
+
+def long_axis_deg(poly: Polygon) -> float:
+    """Angle (degrees from +x) of the long side of the minimum rotated rectangle."""
+    rect = list(poly.minimum_rotated_rectangle.exterior.coords)
+    edges = [(rect[i + 1][0] - rect[i][0], rect[i + 1][1] - rect[i][1]) for i in range(2)]
+    dx, dy = max(edges, key=lambda e: math.hypot(*e))
+    return math.degrees(math.atan2(dy, dx))
+
+
+def rotate(geom, deg: float):
+    return affinity.rotate(geom, deg, origin=(0, 0))
+
+
+def mass_depth(poly: Polygon) -> float:
+    """Floorplate depth: short side of the minimum rotated rectangle."""
+    rect = list(poly.minimum_rotated_rectangle.exterior.coords)
+    a = math.dist(rect[0], rect[1])
+    b = math.dist(rect[1], rect[2])
+    return min(a, b)

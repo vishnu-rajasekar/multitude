@@ -1,0 +1,204 @@
+"""Canonical data contract for Multitude.
+
+These pydantic models are the single source of truth. JSON Schema is exported from them
+(scripts/export_schema.py) and the web app's TypeScript types are generated from that schema.
+
+Conventions (frozen for the pilot):
+- Units: metres, square metres, degrees. Time is local civil time in America/New_York.
+- Geometry: 2D polygons in local metres (EPSG:32118 minus StudyArea.local_origin).
+  A ring is a list of [x, y] pairs; first ring is the exterior, the rest are holes.
+- Heights: metres above local ground. Ground is treated as flat in the pilot.
+- A missing value is None. It never silently becomes 0 or a pass.
+- Execution state (did the code run) is separate from assessment (did the design pass).
+"""
+
+from __future__ import annotations
+
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+SCHEMA_VERSION = "multitude.contracts/0.1"
+
+Ring = list[tuple[float, float]]
+PolygonRings = list[Ring]
+
+# Assessment of a check or a strategy finding. Never a number, never just red/green.
+Assessment = Literal["pass", "fail", "unassessed", "not_applicable"]
+# Whether a stored result still matches its current inputs.
+Freshness = Literal["current", "stale"]
+# Whether the computation itself ran. A run can be "ok" while its checks "fail".
+ExecState = Literal["ok", "error"]
+# What kind of number this is. Keeps rules of thumb from posing as calculations.
+ValueKind = Literal["geometric", "declared", "rule_of_thumb", "calculated", "source"]
+
+Family = Literal["court", "bars"]
+Facing = Literal["N", "E", "S", "W"]
+
+
+class Declared(BaseModel):
+    """A number the designer (or a default) declares, with where it came from."""
+
+    value: float | None
+    unit: str
+    source: str
+    verified: bool = False
+
+
+class Brief(BaseModel):
+    """Programme and planning assumptions. Everything here is declared, not computed."""
+
+    use: Literal["residential"] = "residential"
+    planning_far_cap: Declared = Declared(
+        value=2.43, unit="ratio", source="PLUTO 26v2 ResidFAR for R6 (not checked against current ZR)"
+    )
+    max_height_m: Declared = Declared(
+        value=None, unit="m", source="Not set. Zoning height limits are not encoded in the pilot."
+    )
+    floor_to_floor_m: float = 3.0
+    avg_unit_gia_m2: Declared = Declared(
+        value=70.0, unit="m2", source="Designer assumption: mixed 1 to 3 bed average"
+    )
+    net_to_gross: Declared = Declared(
+        value=0.80, unit="ratio", source="Rule of thumb for residential with central cores"
+    )
+    max_floorplate_depth_m: Declared = Declared(
+        value=14.0, unit="m",
+        source="Rule of thumb: dual-aspect naturally ventilated housing, about 12 to 14 m",
+    )
+    min_court_width_m: Declared = Declared(
+        value=12.0, unit="m", source="Designer assumption for a usable shared court"
+    )
+    min_bar_spacing_ratio: Declared = Declared(
+        value=1.0, unit="gap / height", source="Designer assumption for daylight between bars"
+    )
+
+
+class DesignParams(BaseModel):
+    family: Family = "court"
+    floors: int = Field(6, ge=1, le=40)
+    depth_m: float = Field(12.0, gt=3, le=30)
+    edge_offset_m: float = Field(0.0, ge=0, le=15)
+    # court family
+    passage_side: Facing | None = None
+    passage_width_m: float = Field(6.0, gt=1, le=20)
+    step_side: Facing | None = None
+    step_floors: int = Field(2, ge=1, le=20)
+    # bars family
+    bar_axis: Literal["east_west", "north_south", "site_long"] = "east_west"
+    connector: bool = False
+
+
+class Mass(BaseModel):
+    """One extruded building volume with a stable identifier."""
+
+    id: str
+    role: Literal["wing", "bar", "connector"]
+    footprint: PolygonRings
+    base_m: float = 0.0
+    floors: int
+    height_m: float
+    locked: bool = False
+    created_by: str  # operation id that made it, or "lock" if carried from a parent
+
+
+class OperationRecord(BaseModel):
+    op: str
+    params: dict
+    applied: bool
+    reason: str
+    masses_out: list[str] = []
+
+
+class DesignOption(BaseModel):
+    id: str
+    site_bbl: str
+    parent_id: str | None = None
+    family: Family
+    params: DesignParams
+    locks: list[str] = []
+    method_version: str
+    masses: list[Mass]
+    trace: list[OperationRecord]
+    geometry_hash: str
+    generated: bool  # False when the grammar could not produce a valid option
+
+
+class Metric(BaseModel):
+    key: str
+    label: str
+    value: float | None
+    unit: str
+    kind: ValueKind
+    note: str = ""
+
+
+class Check(BaseModel):
+    key: str
+    label: str
+    assessment: Assessment
+    value: float | None = None
+    threshold: float | None = None
+    unit: str = ""
+    kind: ValueKind
+    basis: str
+    explanation: str
+
+
+class Finding(BaseModel):
+    """A passive design or external wall system strategy suggestion.
+
+    Explanatory chain: conditions -> action -> mechanism -> required check.
+    """
+
+    rule_id: str
+    rule_version: str
+    title: str
+    applies: Assessment
+    target: str  # e.g. "S facades", "court", "whole option"
+    conditions: list[str]
+    missing_inputs: list[str]
+    action: str
+    mechanism: str
+    calculated: str  # what Multitude actually computed to support this
+    next_check: str
+    source: str
+
+
+class StudyRun(BaseModel):
+    study: Literal["metrics", "solar", "strategies"]
+    adapter_version: str
+    option_id: str
+    input_hash: str
+    exec_state: ExecState
+    freshness: Freshness = "current"
+    runtime_ms: float
+    error: str | None = None
+    metrics: list[Metric] = []
+    checks: list[Check] = []
+    findings: list[Finding] = []
+    assumptions: list[str] = []
+    data: dict = {}  # study-specific payload, e.g. solar grid
+
+
+class SiteSummary(BaseModel):
+    bbl: str
+    address: str | None
+    zone_dist1: str | None
+    owner_name: str | None
+    land_use: str | None
+    site_area_m2: float
+    pluto_lot_area_m2: float | None
+    pluto_resid_far: float | None
+    pluto_version: str | None
+    footprint: PolygonRings
+    shape_note: str
+
+
+class SiteAppraisal(BaseModel):
+    """Site comparison row. Capacity is permitted under declared inputs, not achieved design."""
+
+    bbl: str
+    metrics: list[Metric]
+    checks: list[Check]
+    unknowns: list[str]
