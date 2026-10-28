@@ -48,11 +48,30 @@ panel can ask Rhino to bake geometry or read a selection. React/TypeScript stays
 C# only does Rhino-specific work. Environment checked: .NET SDK 8.0.419, Rhino 8, RhinoCommon package
 in the local NuGet cache. Scheduled after the browser slice works (task MT-12).
 
-## D11. Proposed, not agreed: pages, zoning envelope, spatial verbs, browser viewport (28 Oct 2026)
+## D11. Agreed: pages, zoning envelope, spatial verbs, browser viewport (28 Oct 2026)
 After the user's review: the app becomes a sequence of pages (Site, Rules, Brief, Massing, Studies,
 Compare, Object), drawn in `/workflow.html`. The site page uses a dark city map after Senseable City
 Lab. Zoning limits come from the Zoning Resolution text, each tagged with its section. Massing moves
 from two fixed families to named spatial verbs from Operative Design (Di Mari and Yoo, 2012).
 A real Rhino viewport cannot run in a browser (Rhino Compute is headless, Windows only and needs a
 licence), so the browser gets a three.js viewport and the Rhino panel stays for work inside Rhino.
-Waiting for the user to confirm the order before building.
+The user agreed ("agreed") and asked for a cleaner UI organised by use case, and for manual
+editing that behaves like Rhino rather than a generic three.js scene. Built the same evening.
+
+## D12. Viewport on plain three.js, not react-three-fiber or COMPAS (28 Oct 2026)
+The user asked for Rhino-like manual editing in the browser and mentioned their COMPAS viewer
+work in the Bonobo project. COMPAS viewer is a desktop (Qt/OpenGL) app and cannot run in a
+browser, so it was not reused. The viewport is written directly on three.js so Rhino's
+interaction model (four views, right-drag navigation, window/crossing selection, gumball,
+command line) can be copied exactly instead of fighting a component library's defaults.
+
+## D13. Spatial verbs limited to straight extrusions for now (28 Oct 2026)
+Every metric, check and sun study is exact for plans extruded between two heights. Verbs that
+need sloped or twisted solids (skew, twist, bend, inflate, smooth taper) wait for a solid kernel
+(manifold3d is the candidate: free, open source, Python and browser). Taper is offered as a
+stepped version and says so.
+
+## D14. Structure and climate as studies in the graph (28 Oct 2026)
+Structure is a fourth study keyed on geometry and the few brief values it reads (system, floor
+height, services zone, clear height, net to gross). Climate rules read a hashed subset of the
+weather-file summary. Changing the structural system reruns only structure (eval E8).

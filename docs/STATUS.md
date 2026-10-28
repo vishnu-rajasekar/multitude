@@ -1,46 +1,50 @@
 # Multitude status
 
-**Updated:** 28 October 2026, about 09:36 GMT, by Claude (Claude Code, Opus 5.5).
+**Updated:** 28 October 2026, about 23:30 GMT, by Claude (Claude Code, Opus 5.5).
 **Branch:** `main` in the project's own git repo (local only, nothing pushed).
 **Deadline:** application on 31 October 2026. Scope is a convincing pilot, not a complete product.
-**Phase:** Release 1 to 3 pilot slice working end to end; three Codex review rounds done and
-fixed; facade sun added.
+**Phase:** the user reviewed the workflow chart and agreed the plan. The app is now six pages by
+use case, with citywide site search, zoning from the Zoning Resolution, a Rhino-like viewport,
+spatial verbs, a weather file and a structure screen. Codex review round 4 is next.
 
 ## What exists and was checked
 
 | Area | State | Evidence |
 |---|---|---|
-| Data (MT-02) | Three vacant R6 HPD lots in East New York plus 791 lots and 741 buildings, MapPLUTO 26v2 and NYC building footprints. Raw files frozen with checksums. | `docs/DATA_REGISTER.md`; polygon vs PLUTO area within 0 to 5.6%; CRS test against EPSG:2263 |
-| Contract (MT-03) | Pydantic models are the single source; JSON Schema and TypeScript generated; check fails on drift; brief values validated. | `contracts.py`, `scripts/export_schema.py`, `scripts/check.sh` |
-| Metrics (MT-04) | GFA by level union, FAR, coverage, open ground, facade by facing, lot-line wall length, court clear width, checks with pass/fail/unassessed. | control-case tests; eval E1 |
-| Grammar (MT-05) | Court and bars families, 8 operations, stable IDs, traces, locks that keep footprint, storeys, height and base. | tests; E4 (100% inside lot, no overlap, 37/37 passages open the court); E5 (100% locks kept with random floor heights) |
-| Solar (MT-09, MT-15) | NOAA sun position, exact prism shadows (holes included), clear-sky sun hours on open ground and on walls by facing; whole study area as context. | pvlib agreement 0.013 deg (E2); analytical shadow (E3); facade controls from sun geometry; generate plus all studies about 0.8 s |
-| Strategies (MT-09) | 7 passive / external wall rules: conditions, action, mechanism, calculated, missing, next check. | in UI and sheet; most climate rules "unassessed" without a weather file, by design |
-| Study graph | Each study keyed on exactly what it reads (including heights and locks); reruns only what changed and says why; geometry stale when grammar-relevant brief fields change. | API tests; E8 5/5 |
-| Repair | Exhaustive search of a declared neighbourhood keeping family and locks, ranked by volume disruption; honest "none exists" only when exhaustive. | `test_repair.py` |
-| Web app (MT-08) | React + TypeScript + MapLibre: sites, brief, explore/develop, locks, repair, metrics, checks, sun map, strategies, trace, compare tray, saved-study picker, reload restores the study. | headless Chrome run, no console errors; `docs/screens/` |
-| Decision sheet (MT-10) | Printable page per option with SVG plan, evidence, unknowns, sources and alternatives. | `test_sheet.py`; `docs/screens/06-decision-sheet.png` |
-| Rhino (MT-11, MT-12) | Python client and C# Rhino 8 dockable panel hosting the React app; bake via `multitude://` link; holes kept; one undo record per bake. | Panel loaded in live Rhino 8.15; generate and bake from inside the panel; hole volumes verified via the Python client |
-| Review | Three Codex rounds: 15, then 5 new, then 2 new findings; all reproduced and fixed. | `docs/reviews/` (reports, briefs, response) |
-| Harness | `scripts/check.sh` (lint, 42 tests, contract drift, web build, 9 evals; `--ui` drives the app in headless Chrome); pre-commit hook runs the fast checks. | hook has blocked several bad commits; `--ui` added after a collapsed map passed every other check |
+| Workflow (MT-16) | Chart of the six pages, coloured by who acts, marked by status; 22 of 27 steps working. | `/workflow.html`, `docs/screens/00-workflow.png` |
+| Site (MT-17) | Dark citywide map (OpenFreeMap), 585 vacant R6/R7 lots, filters and search; first pick downloads a site pack with sources. | browser check; `data/city/` |
+| Rules (MT-18) | R6/R7 limits from ZR text (FAR, base and max height, per-edge setbacks, rear yard, coverage), wide-street portions, standard or affordable track, 3D envelope, "not encoded" list. | `test_zoning.py` (8 hand-worked lots); envelope check in metrics |
+| Brief (MT-19) | Target floor area slider under the zoning maximum; programme values with where they came from. | browser check |
+| Design (MT-20, MT-21) | Rhino-like viewport (four views, navigation, window/crossing selection, gumball, snaps, command line); hand edits and 10 spatial verbs become options with every study; recipes, explore, repair, locks. | `test_manual.py`, `test_verbs.py`; browser check draws a box and runs a notch |
+| Evaluate (MT-23, MT-24) | Climate (TMY3 JFK: degree days, daily range, cool nights, ventilation hours, wind; sun on ground), facade (wall sun by facing, 4 rules), structure (spans, depth, clear height, cores, cantilevers). | `test_climate.py`, `test_structure.py`; eval E8 6/6 |
+| Decide | Comparison table, decision sheet, Rhino bake or download. | `test_sheet.py`; browser check |
+| Study graph | Four studies, each keyed on exactly what it reads. | E8 6/6 (incl. structural system change reruns only structure) |
+| Harness | `scripts/check.sh` (lint, 68 tests, contract drift, web build, 9 evals; `--ui` walks all six pages with hard assertions); pre-commit hook. | hook blocked a long-line commit this session |
+| Rhino (MT-11, MT-12) | Python client; C# dockable panel hosting the app. | rebuilt plugin still needs a live retest after a Rhino restart |
+
+## Bugs found and fixed this session
+
+- Floor area ignored a mass's base height (lifted or stacked masses counted from the ground).
+- The overlap check compared plans only, so stacked masses failed it.
+- Both were found by the new verb tests; both have regression tests.
 
 ## Not done / known limits
 
-- Zoning: FAR cap 2.43 is the PLUTO ResidFAR field, declared not verified. No height, setback, yard or
-  City of Yes rules. No statutory floor area.
-- Solar is clear-sky geometric sun only; no weather file, so thermal mass, Trombe and ventilation
-  strategies stay "unassessed". Facade sun is a per-facing average, not per window.
-- Shade from buildings outside the downloaded study area is not included (matters only at low sun).
-- Party walls are not deducted from facade areas.
-- Rhino: the rebuilt C# plugin (undo scope, document targeting, holes) builds but has not been run
-  live, because the loaded Rhino process still holds the old plugin and closing it was not allowed.
-  Undo of a bake not verified live. Windows (WebView2) untested.
-- No automated test for the web race-condition fix; checked by reading and one browser run.
-- No user testing. No transfer test on an unseen site.
+- Zoning: R6 and R7 only; read from the text by Claude, not checked by a zoning professional.
+  Street widths measured from lot polygons, not the official City Map. Street wall location,
+  towers, through-lot yards, overlays, special districts and MIH areas not encoded.
+- Recipes (court, bars) do not yet aim at the brief's target floor area or start from the
+  envelope; verbs and hand edits are how the designer gets there.
+- Verbs: straight extrusions only (no skew, twist, bend, smooth taper).
+- Structure and climate rules are rules of thumb; no energy, daylight or wind comfort model.
+- Rhino: the rebuilt plugin (undo, document targeting, holes) is not yet tested live.
+- The viewport has no automated test of mouse dragging (gumball); the browser check covers
+  typed commands, selection by command and the four views.
+- No user testing.
 
 ## Next actions
 
-1. Restart Rhino (user) and rerun the panel test with the new plugin; check undo by hand.
-2. Portfolio case study draft (conflict, rules, model, alternatives, validation, limits).
-3. One or two designers try the demo task (`docs/DEMO.md`); record feedback.
-4. Optional: NYC weather file (EPW) to move thermal mass / ventilation rules off "unassessed".
+1. Codex review round 4 on the new code (zoning, city data, viewport, verbs, climate, structure).
+2. Recipes as verb sequences that start from the envelope and aim at the target floor area.
+3. Restart Rhino (user) and retest the panel; check one undo per bake.
+4. Case study draft for the application; designers try the demo task.

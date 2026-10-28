@@ -352,3 +352,82 @@ built I change its status in that list, so the chart doubles as a progress map.
 **Lesson:** a map of the whole job shows where effort went. Most of my work so far is in Studies
 and Compare; Site, Rules and Brief, which come first for a designer, are thin. That is the
 order to fix next.
+
+### 31. Zoning from the law's own text, not from a summary
+**Action:** Read the amended Zoning Resolution sections directly (23-22 FAR, 23-342 rear yards,
+23-362 coverage, 23-432 heights, 23-433 setbacks) and encoded R6 and R7 in `zoning.py`. Every
+limit carries its section number. Secondary sources disagreed with each other on R6 heights,
+so I did not use them.
+**Finding:** PLUTO's ResidFAR for these lots is 2.43. The current text gives 2.20 for R6 on a
+narrow street (standard) and 3.90 with qualifying affordable housing. 2.43 is the old height
+factor maximum. The app had been using a stale number labelled "declared" all along: the label
+was honest, the number was not current.
+**Street widths** are not in the data. A lot edge with no lot behind it faces a street, and the
+distance across to the next lot is the street width. Tests use made-up lots where the answers
+can be worked out by hand (an 18 m street is narrow, a 25 m one is wide; a 50 m deep lot splits
+at 100 ft from a wide street).
+**Lesson:** When a rule has an authoritative text, read the text. Then make the code say which
+section each number came from, so a reviewer can check it line by line.
+
+### 32. From one study area to the whole city
+**Action:** 585 vacant R6/R7 lots across NYC in one file; when a lot is picked the first time,
+its surroundings (lots within 150 m, buildings within 250 m) are downloaded into a "site pack"
+with URL, time and checksum. All sites share one coordinate frame, so nothing else changed.
+**Why the frame matters:** the original code put the origin near East New York. Keeping that
+origin for every site (rather than one origin per site) meant the geometry, solar and zoning
+code worked on a Bronx lot with no changes. Metres from a fixed point 30 km away are still
+exact enough (floating point keeps micrometres at that range).
+
+### 33. Pages by use case
+**Action:** Split the one crowded screen into six pages, one per question: Site (which lot?),
+Rules (what may be built?), Brief (what do you want?), Design (what shape?), Evaluate (how does
+it perform?), Decide (which option, handed over how?). All study state moved into one hook
+(`study.ts`), so the request ordering rules from the review rounds live in one place.
+**Harness:** the browser check now walks all six pages, asserts something real on each (a zoning
+section on Rules, a weather number on Evaluate, the viewport's four views on Design) and fails
+on any console error.
+
+### 34. A Rhino-like viewport, and why not a component library
+**Action:** Four views (Top, Front, Right, Perspective), parallel views in wireframe, right-drag
+to orbit or pan, wheel zoom at the cursor, window (left to right) and crossing (right to left)
+selection, yellow selection, a gumball (arrows move, boxes scale, arc rotates), grid and point
+snaps, and a command line with prompts (Box, Mass, Copy, Lock, Undo...).
+**Design:** every hand edit is posted as a new option and goes through every study. The option
+id is a hash of the masses, so undoing back to an earlier shape finds the earlier option and
+reuses its results instead of recomputing them.
+**Not reused:** COMPAS viewer (the user's Bonobo project) is a desktop Qt app; it cannot run in a
+browser. The user said not to pursue it if not worth it, so I didn't.
+
+### 35. Spatial verbs found two bugs in code that "passed" for weeks
+**Action:** Ten verbs from Operative Design (Di Mari and Yoo): extrude, merge, lift, shift,
+rotate, notch, carve, puncture, stepped taper, array. Each takes masses and parameters and
+returns masses plus a sentence saying what it did.
+**Bug 1:** floor area grouped storeys by their count from the ground, ignoring where a mass
+starts. A block lifted on a support was counted as if it stood on the ground. The old recipes
+never stacked masses, so no test could see it.
+**Bug 2:** the overlap check compared plans only. A notch keeps the lower storeys whole and puts
+a notched top on them: same plan, different heights, flagged as overlap. Both now work band by
+band in height, with regression tests.
+**Lesson:** New ways of making geometry are new test inputs for old code. When you add a
+generator, run every existing check against its output, not just the new tests.
+
+### 36. Climate from a weather file, and a licence check
+**Action:** NREL TMY3 for JFK airport (US government data). The newer Climate.OneBuilding files
+say "All Rights Reserved" with no licence, so they were rejected under the project's data rule.
+**Finding:** New York has a moderate summer daily range (7.8 K) but warm nights: only 24% of
+summer night hours fall below 20 C. So the thermal mass rule now says "do not rely on passive
+night flushing here". The rule was "unassessed" before. Now it is calculated and it fails, which
+is more useful than a vague pass.
+**Graph:** strategies hash exactly the weather values they read, so a different weather file
+reruns them and nothing else.
+
+### 37. Structure as a fourth study
+**Action:** Spans from plan depth, structural depth from span (concrete, CLT, steel), clear
+height under structure and services, cores per plate area, and cantilevers wherever a raised
+mass has nothing below it. All rules of thumb, labelled.
+**Finding:** at 3.0 m floor to floor, CLT spanning 7 m leaves 2.437 m clear: 3 mm under 8 ft.
+Concrete passes. This is the kind of early trade-off the tool is for: pick timber, add 10 cm per
+storey, or shorten the span.
+**Eval E8 caught the new dependency:** changing floor height now reruns structure too. I updated
+the expectation with a comment saying why, and added a case: changing the structural system
+reruns structure alone. Metrics no longer hash the structure-only brief fields.
