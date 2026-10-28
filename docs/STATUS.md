@@ -47,7 +47,7 @@ spatial verbs, a weather file and a structure screen. Codex review round 4 found
 
 ## Next actions
 
-1. Short Codex round 5 to confirm the round 4 fixes.
+1. Short Codex round 5 to confirm the round 4 fixes. Brief written (`docs/reviews/codex-review-5-prompt.md`); the first attempt stopped because the Codex account hit its usage limit (resets 29 Oct about 03:04). Retry then; no credits bought.
 2. Recipes as verb sequences that start from the envelope and aim at the target floor area.
 3. Restart Rhino (user) and retest the panel; check one undo per bake.
 4. Case study draft for the application; designers try the demo task.

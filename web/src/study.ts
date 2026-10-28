@@ -206,6 +206,14 @@ export function useStudy() {
     setView(v); setLocks(v.option.locks); setRepair(null); setMode('develop')
   })
 
+  /** Fill the zoning envelope to the brief's target floor area (server recipe). */
+  const fillEnvelope = () => pid && run('filling the envelope', async () => {
+    const ticket = ++choice.current
+    const v = await api.fill(pid)
+    if (!current(pid) || ticket !== choice.current) return
+    setView(v); setLocks(v.option.locks); setRepair(null); setMode('develop'); setEpoch((n) => n + 1)
+  })
+
   const runExplore = () => pid && run('exploring', async () => {
     const r = await api.explore(pid, 40, 1)
     if (current(pid)) setExplore(r)
@@ -232,7 +240,7 @@ export function useStudy() {
     page, go, city, saved, refreshSaved, previewSite, site, zoning, pid, brief, setBrief, savedBrief, params, setParams,
     mode, setMode, view, locks, selectedMass, setSelectedMass, explore, compare, repair, briefRefresh,
     busy, error, setError, preview, startStudy, openProject, generate, applyBrief, setTrack, toggleLock,
-    saveCompare, pin, openOption, manualEdit, applyVerb, verbs, climate, local, epoch, runExplore, runRepair, rhino, sheet, rhinoHost,
+    saveCompare, pin, openOption, manualEdit, applyVerb, fillEnvelope, verbs, climate, local, epoch, runExplore, runRepair, rhino, sheet, rhinoHost,
   }
 }
 

@@ -82,8 +82,8 @@ export const STAGES: Stage[] = [
         detail: 'A slider from zero to the zoning maximum, with homes and footprint it implies.' },
       { id: 'programme', label: 'Home size, floor height, depth, court width', mode: 'interactive', status: 'built',
         detail: 'Values the rules read, each with a note of where it came from.' },
-      { id: 'target-drive', label: 'Recipes aim at the target', mode: 'automatic', status: 'planned',
-        detail: 'Generation does not yet steer toward the target floor area; the brief page shows the gap.' },
+      { id: 'target-drive', label: 'Fill the envelope to the target', mode: 'automatic', status: 'built',
+        detail: 'Starts from the zoning envelope, thins the wings to open the court, uses the allowed height, then trims to the target; never over the zoning maximum.' },
     ],
   },
   {

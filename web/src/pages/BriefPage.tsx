@@ -75,6 +75,8 @@ export function BriefPage({ s }: { s: Study }) {
         <Num label="Height limit" d={b.max_height_m} step={0.5} onChange={set('max_height_m')} />
         <div className="actions">
           <button type="button" className="primary" disabled={!dirty || !!s.busy} onClick={() => s.applyBrief()}>Save brief</button>
+          <button type="button" disabled={dirty || !!s.busy} title={dirty ? 'Save the brief first' : ''}
+            onClick={async () => { await s.fillEnvelope(); s.go('design') }}>Fill the envelope to this target →</button>
           <button type="button" onClick={() => s.go('design')}>Design →</button>
         </div>
         {s.briefRefresh?.length ? (

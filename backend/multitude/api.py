@@ -205,6 +205,16 @@ def apply_verb(pid: str, oid: str, body: VerbCall):
     return {**_option_view(p, opt.id), "refresh": info.model_dump()}
 
 
+@app.post("/api/projects/{pid}/options/fill")
+def fill_envelope(pid: str):
+    p = _project(pid)
+    try:
+        opt, info = service.fill_option(pid)
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from None
+    return {**_option_view(p, opt.id), "refresh": info.model_dump()}
+
+
 class ManualOption(BaseModel):
     masses: list[Mass]
     parent_id: str | None = None

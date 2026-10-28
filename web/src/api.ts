@@ -143,6 +143,7 @@ export const api = {
   verbs: () => call<VerbSpec[]>('GET', '/verbs'),
   applyVerb: (pid: string, oid: string, verb: string, targets: string[], params: Record<string, number | string>, locks: string[]) =>
     call<OptionView>('POST', `/projects/${pid}/options/${oid}/verb`, { verb, targets, params, locks }),
+  fill: (pid: string) => call<OptionView>('POST', `/projects/${pid}/options/fill`),
   local: (bbl: string) => call<LocalSite>('GET', `/sites/${bbl}/local`),
   manual: (pid: string, masses: Mass[], parent_id: string | null, note: string) =>
     call<OptionView>('POST', `/projects/${pid}/options/manual`, { masses, parent_id, note }),

@@ -251,6 +251,20 @@ def apply_verb(pid: str, oid: str, verb: str, targets: list[str], params: dict,
     return manual_option(pid, masses, oid, sentence, op)
 
 
+def fill_option(pid: str) -> tuple[DesignOption, RefreshInfo]:
+    """The envelope filled to the brief's target floor area (fill.py), saved as an option."""
+    from .fill import FILL_VERSION, fill
+
+    p = get(pid)
+    masses, trace = fill(p.zoning, p.brief)
+    if not masses:
+        raise ValueError(trace[-1].reason if trace else "nothing to fill")
+    summary = "; ".join(t.reason for t in trace)
+    op = OperationRecord(op="recipe:fill_envelope", params={"steps": len(trace)}, applied=True,
+                         reason=f"{summary} ({FILL_VERSION})", masses_out=[m.id for m in masses])
+    return manual_option(pid, masses, None, "Fill the envelope to the target", op)
+
+
 def local_context(bbl: str, radius: float = 200.0) -> dict:
     """Site and surrounding buildings in local metres, for the 3D viewport."""
     site = site_polygon(bbl)
