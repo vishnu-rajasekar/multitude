@@ -58,11 +58,32 @@ Egan and Ashford are about 20 m apart; Elton is about 99 m from both.
 
 - "Vacant" in PLUTO is a land-use code. It does not mean the lot is available, unplanned or free
   of an existing HPD project. We have not checked HPD pipelines.
-- `ResidFAR` 2.43 is the PLUTO field for R6. Zoning rules changed with City of Yes for Housing
+- `ResidFAR` 2.43 is the PLUTO field for R6. Since 28 Oct the app takes FAR from the Zoning
+  Resolution text instead (2.20 for R6 on a narrow street, standard residences; 3.90 with
+  qualifying affordable housing). PLUTO's 2.43 matches the old pre-2024 height factor maximum. Zoning rules changed with City of Yes for Housing
   Opportunity (adopted December 2024). We have **not** checked whether PLUTO 26v2 reflects all
   current R6 rules (for example bonuses, height limits, qualifying affordable housing). Multitude
   treats this number as a declared planning input, not a statutory calculation.
-- Height limits, setbacks, yards and parking rules for R6 are **not** encoded from the Zoning
-  Resolution. The pilot uses declared assumptions and labels them as such.
+- Heights, setbacks, rear yards and lot coverage for R6 and R7 are now encoded from the Zoning
+  Resolution (`backend/multitude/zoning.py`, sections listed there). Parking, street wall
+  location, towers, overlays and special districts are not.
 - Footprints may lag recent construction or demolition.
-- No weather file, terrain, trees or utilities are included yet.
+- No terrain, trees or utilities are included yet.
+
+
+## Added 28 Oct 2026 (evening)
+
+| Data | Source | Licence / status | Where | Record |
+|---|---|---|---|---|
+| Candidate lots citywide: vacant (LandUse 11), R6/R7 districts, 5,000 sq ft or more (585 lots) | NYC DCP MapPLUTO 26v2 feature service | NYC Open Data, free | `data/city/candidates.geojson` | `data/city/candidates.sources.json` (URL, query, time, sha256) |
+| Site packs: lots within 150 m and buildings within 250 m of a picked lot | MapPLUTO; NYC building footprints (5zhs-2jue) | NYC Open Data, free | `data/city/sites/<bbl>/` (not committed; refetched on demand) | `pack.json` sources |
+| Typical weather year for New York JFK | NREL TMY3 (1991-2005), U.S. DOE EnergyPlus weather library | U.S. government data | `data/climate/` | `data/climate/sources.json` |
+| OpenFreeMap vector tiles (site map basemap) | openfreemap.org, OpenStreetMap data | free, no key; OSM data ODbL, attribution shown | loaded live in the browser | attribution on the map |
+| Zoning Resolution text, sections 23-22, 23-322, 23-335, 23-342, 23-362, 23-432, 23-433 | zr.planning.nyc.gov (last amended 5 Dec 2024) | public law | encoded in `zoning.py` | section numbers on every limit |
+
+Rejected: Climate.OneBuilding TMYx files. Newer data, but the site states "All Rights Reserved"
+without a licence, so they do not meet the project's rule of legal, free and open data only.
+
+Street widths are not in either dataset. They are measured as the distance from a street-facing
+lot edge to the next lot across the street. Check them against the official City Map before
+relying on wide-street limits.

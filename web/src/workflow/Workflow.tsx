@@ -103,7 +103,7 @@ export function Workflow() {
 
           <div className="wf-tile root" style={{ left: cx - ROOT_W / 2, top: ROOT_Y, width: ROOT_W, height: ROOT_H }}>
             <b>Lot + brief → building</b>
-            <span>seven pages, one study</span>
+            <span>six pages, one study</span>
           </div>
 
           {STAGES.map((s, i) => (

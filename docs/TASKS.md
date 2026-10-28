@@ -1,6 +1,6 @@
 # Multitude task ledger
 
-Status as of 28 Oct 2026, 09:20 GMT. Owner "Claude" means Claude Code in this repo. Codex is the
+Status as of 28 Oct 2026, 23:30 GMT. Owner "Claude" means Claude Code in this repo. Codex is the
 reviewer for now (no live channel; reviews are run with the Codex CLI and recorded in
 `docs/reviews/`).
 
@@ -14,19 +14,25 @@ reviewer for now (no live channel; reviews are run with the Codex CLI and record
 | MT-06 | Static UI composition | Claude | done | superseded by the working app |
 | MT-07 | Close M0 and re-estimate | Claude | done | see `docs/STATUS.md` |
 | MT-08 | Browser-to-backend slice | Claude | done | load site, change parameter, generate, metrics, compare, autosave/reload |
-| MT-09 | Solar and passive/EWS study | Claude | in progress | solar done, checked and reviewed; facade sun pending |
+| MT-09 | Solar and passive/EWS study | Claude | done | solar, facade sun, 7 rules; climate rules now read the TMY3 weather file (MT-23) |
 | MT-10 | Portfolio demo and decision sheet | Claude | sheet done; demo write-up next | `/sheet.html`; `test_sheet.py` |
 | MT-11 | Rhino Python client | Claude | done | verified in live Rhino 8 |
 | MT-12 | Rhino dockable panel (C#, hosts the web app) | Claude | done (macOS), fixes pending live test | first build verified live; review fixes built, need Rhino restart to test |
 | MT-13 | Codex review of the repo | Codex (run by Claude) | 3 rounds done, all findings fixed | `docs/reviews/` |
 | MT-14 | Design repair (minimal change keeping locks) | Claude | done | `service.repair`, `test_repair.py` |
 | MT-15 | Facade sun per elevation | Claude | done | `facade_sun.py`, `test_facade_sun.py`; used by strategies R1, R2, R6 |
-| MT-16 | Macro workflow chart (7 pages: Site, Rules, Brief, Massing, Studies, Compare, Object) | Claude | done, awaiting user review | `/workflow.html`; data in `web/src/workflow/data.ts` |
-| MT-17 | Site page: dark city map, filters, pick a lot | Claude | proposed | after user agrees the workflow |
-| MT-18 | Rules page: zoning envelope and maximum floor area from the Zoning Resolution (City of Yes) | Claude | proposed | every limit with its section; declared until checked against the text |
-| MT-19 | Brief page: target floor area up to the maximum | Claude | proposed | |
-| MT-20 | Massing with spatial verbs (Operative Design) | Claude | proposed | start with verbs that keep prisms; true 3D verbs need a solid kernel |
-| MT-21 | Browser 3D viewport (three.js) for hand-placed masses | Claude | proposed | replaces the wish for a Rhino viewport in the browser; see D11 |
+| MT-16 | Macro workflow chart (6 pages: Site, Rules, Brief, Design, Evaluate, Decide) | Claude | done, agreed with the user | `/workflow.html`; data in `web/src/workflow/data.ts`; doubles as the progress map |
+| MT-17 | Site page: dark citywide map, filters, search, pick a lot | Claude | done | 585 vacant R6/R7 lots; site packs fetched on first pick (`data/city.py`) |
+| MT-18 | Rules page: zoning envelope and maximum floor area (ZR, City of Yes) | Claude | done, needs review | `zoning.py`, `test_zoning.py`; R6/R7 only; not checked by a zoning professional |
+| MT-19 | Brief page: target floor area up to the maximum | Claude | done (display); recipes do not yet aim at it | `BriefPage.tsx` |
+| MT-20 | Spatial verbs (Operative Design) | Claude | done, first batch | `verbs.py`, `test_verbs.py`; 10 prism verbs; palette and typed commands |
+| MT-21 | Rhino-like browser viewport | Claude | done | `viewport/engine.ts`; four views, Rhino navigation, gumball, snaps, command line; hand edits become options |
+| MT-22 | Use-case pages and cleaner UI | Claude | done | `App.tsx`, `study.ts`, `pages/`; `check.sh --ui` walks every page |
+| MT-23 | Climate from a weather file | Claude | done | `climate.py`, NREL TMY3 JFK; R4, R5, R6 calculated |
+| MT-24 | Structure screen study | Claude | done | `structure.py`, `test_structure.py`; rules of thumb, labelled |
+| MT-25 | Codex review round 4 (zoning, verbs, viewport, climate, structure) | Codex (run by Claude) | next | |
+| MT-26 | Recipes as verb sequences, aimed at the brief's target floor area | Claude | proposed | |
+| MT-27 | Export .3dm and .glb from the browser | Claude | proposed | rhino3dm.js (MIT) |
 
 ## Task record template
 
