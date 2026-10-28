@@ -1,11 +1,11 @@
 # Multitude status
 
-**Updated:** 28 October 2026, about 23:30 GMT, by Claude (Claude Code, Opus 5.5).
+**Updated:** 28 October 2026, about 23:30 GMT (review round 4 fixed by about 23:20), by Claude (Claude Code, Opus 5.5).
 **Branch:** `main` in the project's own git repo (local only, nothing pushed).
 **Deadline:** application on 31 October 2026. Scope is a convincing pilot, not a complete product.
 **Phase:** the user reviewed the workflow chart and agreed the plan. The app is now six pages by
 use case, with citywide site search, zoning from the Zoning Resolution, a Rhino-like viewport,
-spatial verbs, a weather file and a structure screen. Codex review round 4 is next.
+spatial verbs, a weather file and a structure screen. Codex review round 4 found 22 defects; all were reproduced and fixed (see `docs/reviews/2026-10-28-response.md`).
 
 ## What exists and was checked
 
@@ -19,7 +19,7 @@ spatial verbs, a weather file and a structure screen. Codex review round 4 is ne
 | Evaluate (MT-23, MT-24) | Climate (TMY3 JFK: degree days, daily range, cool nights, ventilation hours, wind; sun on ground), facade (wall sun by facing, 4 rules), structure (spans, depth, clear height, cores, cantilevers). | `test_climate.py`, `test_structure.py`; eval E8 6/6 |
 | Decide | Comparison table, decision sheet, Rhino bake or download. | `test_sheet.py`; browser check |
 | Study graph | Four studies, each keyed on exactly what it reads. | E8 6/6 (incl. structural system change reruns only structure) |
-| Harness | `scripts/check.sh` (lint, 68 tests, contract drift, web build, 9 evals; `--ui` walks all six pages with hard assertions); pre-commit hook. | hook blocked a long-line commit this session |
+| Harness | `scripts/check.sh` (lint, 83 tests, contract drift, web build, 9 evals; `--ui` walks all six pages with hard assertions); pre-commit hook. | hook blocked a long-line commit this session |
 | Rhino (MT-11, MT-12) | Python client; C# dockable panel hosting the app. | rebuilt plugin still needs a live retest after a Rhino restart |
 
 ## Bugs found and fixed this session
@@ -31,6 +31,9 @@ spatial verbs, a weather file and a structure screen. Codex review round 4 is ne
 ## Not done / known limits
 
 - Zoning: R6 and R7 only; read from the text by Claude, not checked by a zoning professional.
+  Uncertain data (unconfirmed frontage, street widths near 75 ft, through lots, corner-lot land
+  beyond 100 ft of a street) marks the analysis incomplete: envelope passes then read
+  "unassessed". All three East New York demo lots are in this last case (23-344 not encoded).
   Street widths measured from lot polygons, not the official City Map. Street wall location,
   towers, through-lot yards, overlays, special districts and MIH areas not encoded.
 - Recipes (court, bars) do not yet aim at the brief's target floor area or start from the
@@ -44,7 +47,7 @@ spatial verbs, a weather file and a structure screen. Codex review round 4 is ne
 
 ## Next actions
 
-1. Codex review round 4 on the new code (zoning, city data, viewport, verbs, climate, structure).
+1. Short Codex round 5 to confirm the round 4 fixes.
 2. Recipes as verb sequences that start from the envelope and aim at the target floor area.
 3. Restart Rhino (user) and retest the panel; check one undo per bake.
 4. Case study draft for the application; designers try the demo task.

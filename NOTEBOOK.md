@@ -431,3 +431,23 @@ storey, or shorten the span.
 **Eval E8 caught the new dependency:** changing floor height now reruns structure too. I updated
 the expectation with a comment saying why, and added a case: changing the structural system
 reruns structure alone. Metrics no longer hash the structure-only brief fields.
+
+### 38. Review round 4: 22 findings, and what kind they were
+**Action:** Codex reviewed everything built on 28 Oct (zoning, city data, viewport, verbs,
+climate, structure). 22 findings, 11 rated high. All reproduced, all fixed, most with a test.
+**Three kinds:**
+- *Permissive defaults in a rules engine.* A street 0.5 m under 75 ft counted as wide; a missing
+  neighbour polygon looked like a street and removed a rear yard; a corner lot got corner
+  allowances everywhere. Each one quietly granted more building than the law allows. Fix pattern:
+  when the data is uncertain, take the stricter reading and mark the analysis incomplete, so a
+  pass becomes "unassessed" while a fail stays a fail.
+- *Old code meeting new geometry.* Sun, height, roof area, map display and core counts all
+  assumed masses stand on the ground. The verbs and the viewport broke that assumption (as entry
+  35 predicted for floor area; there were five more places).
+- *State in the browser.* A slow brief response could replace a newer edit; previewing a lot
+  mixed two sites; panel locks and viewport locks were two different things; undo skipped
+  server-made changes.
+**Found while fixing:** the same shape got a new option id after every save, because snapping
+moved each ring's start point. Undo and redo now land on the same options every time.
+**Lesson:** for a rules engine, ask of every default "does this make the building bigger?". If
+yes, it needs evidence, not convenience.
