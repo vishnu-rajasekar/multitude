@@ -1,0 +1,318 @@
+"""Application commands. The HTTP API, the Rhino client and any future agent use these only.
+
+Projects are kept in memory and written to data/projects/<id>.json after every change.
+"""
+
+from __future__ import annotations
+
+import json
+import random
+import time
+import uuid
+from datetime import UTC, datetime
+from functools import lru_cache
+from pathlib import Path
+
+from shapely.geometry import Point
+
+from . import graph
+from .contracts import (
+    Brief,
+    Check,
+    DesignOption,
+    DesignParams,
+    Metric,
+    Project,
+    RefreshInfo,
+    SiteAppraisal,
+)
+from .data.nyc import ROOT
+from .geometry import from_geojson, to_polygon
+from .grammar import generate
+from .metrics import run_metrics
+from .sites import candidates, context_buildings, local_to_wgs84, site_polygon, study_area
+
+PROJECTS_DIR = ROOT / "data" / "projects"
+_PROJECTS: dict[str, Project] = {}
+_BASELINE: dict = {}
+
+
+# ------------------------------------------------------------------ helpers
+
+
+@lru_cache(maxsize=8)
+def _context(bbl: str):
+    ctx = context_buildings(bbl)
+    return ctx, graph.h([(p.wkb_hex, hgt) for p, hgt in ctx])
+
+
+@lru_cache(maxsize=8)
+def _latlon(bbl: str) -> tuple[float, float]:
+    lon, lat = local_to_wgs84(site_polygon(bbl).centroid)["coordinates"]
+    return lat, lon
+
+
+def study_ctx(p: Project, parent: DesignOption | None = None) -> graph.StudyContext:
+    ctx, ch = _context(p.site_bbl)
+    lat, lon = _latlon(p.site_bbl)
+    return graph.StudyContext(site_bbl=p.site_bbl, site=site_polygon(p.site_bbl), brief=p.brief,
+                              context=ctx, context_hash=ch, lat=lat, lon=lon, parent=parent,
+                              baseline_cache=_BASELINE)
+
+
+def _path(pid: str) -> Path:
+    return PROJECTS_DIR / f"{pid}.json"
+
+
+def save(p: Project) -> None:
+    PROJECTS_DIR.mkdir(parents=True, exist_ok=True)
+    _path(p.id).write_text(p.model_dump_json(indent=1))
+
+
+def get(pid: str) -> Project:
+    if pid not in _PROJECTS:
+        if not _path(pid).exists():
+            raise KeyError(pid)
+        _PROJECTS[pid] = Project.model_validate_json(_path(pid).read_text())
+    return _PROJECTS[pid]
+
+
+def list_saved() -> list[dict]:
+    if not PROJECTS_DIR.exists():
+        return []
+    out = []
+    for f in sorted(PROJECTS_DIR.glob("*.json"), key=lambda f: f.stat().st_mtime, reverse=True):
+        d = json.loads(f.read_text())
+        out.append({"id": d["id"], "name": d["name"], "site_bbl": d["site_bbl"],
+                    "options": len(d.get("options", {})), "created_utc": d["created_utc"]})
+    return out
+
+
+# ------------------------------------------------------------------ commands
+
+
+def create_project(name: str, site_bbl: str, brief: Brief | None = None) -> Project:
+    site_polygon(site_bbl)  # raises KeyError for an unknown lot
+    p = Project(id="prj-" + uuid.uuid4().hex[:8], name=name,
+                created_utc=datetime.now(UTC).isoformat(timespec="seconds"),
+                site_bbl=site_bbl, brief=brief or Brief(),
+                data_sources=study_area()["sources"])
+    p.log.append(f"Created for lot {site_bbl}")
+    _PROJECTS[p.id] = p
+    save(p)
+    return p
+
+
+def generate_option(pid: str, params: DesignParams, locks: list[str] | None = None,
+                    parent_id: str | None = None) -> tuple[DesignOption, RefreshInfo]:
+    p = get(pid)
+    parent = p.options.get(parent_id) if parent_id else None
+    if parent_id and parent is None:
+        raise KeyError(parent_id)
+    opt = generate(p.site_bbl, site_polygon(p.site_bbl), p.brief, params, locks, parent)
+    p.options[opt.id] = opt
+    # Start from the parent's results so the report can say what changed and reuse what did not.
+    seed_runs = p.runs.get(opt.id) or (p.runs.get(parent.id, {}) if parent else {})
+    seed_hashes = p.run_hashes.get(opt.id) or (p.run_hashes.get(parent.id, {}) if parent else {})
+    runs, hashes, rep = graph.refresh(opt, study_ctx(p, parent), seed_runs, seed_hashes,
+                                      p.history if opt.id in p.runs else [])
+    p.runs[opt.id], p.run_hashes[opt.id] = runs, hashes
+    p.selected = opt.id
+    p.log.append(f"Generated {opt.id} ({params.family}) from {parent_id or 'scratch'}")
+    save(p)
+    return opt, RefreshInfo(option_id=opt.id, rerun=rep.rerun, reused=rep.reused)
+
+
+def update_brief(pid: str, brief: Brief) -> list[RefreshInfo]:
+    """Change the brief and bring every option's studies up to date, reporting what reran."""
+    p = get(pid)
+    p.brief = brief
+    out = []
+    for oid, opt in p.options.items():
+        parent = p.options.get(opt.parent_id) if opt.parent_id else None
+        runs, hashes, rep = graph.refresh(opt, study_ctx(p, parent), p.runs.get(oid, {}),
+                                          p.run_hashes.get(oid, {}), p.history)
+        p.runs[oid], p.run_hashes[oid] = runs, hashes
+        out.append(RefreshInfo(option_id=oid, rerun=rep.rerun, reused=rep.reused))
+    p.log.append("Brief updated")
+    save(p)
+    return out
+
+
+def freshness(pid: str) -> dict[str, dict[str, str]]:
+    p = get(pid)
+    out = {}
+    for oid, opt in p.options.items():
+        parent = p.options.get(opt.parent_id) if opt.parent_id else None
+        out[oid] = graph.check_freshness(opt, study_ctx(p, parent), p.runs.get(oid, {}))
+    return out
+
+
+def set_compare(pid: str, option_ids: list[str]) -> Project:
+    p = get(pid)
+    p.compare = [o for o in option_ids if o in p.options][:4]
+    save(p)
+    return p
+
+
+def explore(pid: str, budget: int = 40, seed: int = 1) -> dict:
+    """Simple reproducible random search: the baseline any smarter method must beat.
+
+    Samples parameters across both families with a fixed seed and budget, evaluates metrics
+    only (fast), and returns every candidate with its outcome plus a small shortlist.
+    """
+    p = get(pid)
+    rng = random.Random(seed)
+    site = site_polygon(p.site_bbl)
+    t0 = time.perf_counter()
+    rows = []
+    for _ in range(budget):
+        fam = rng.choice(["court", "bars"])
+        prm = DesignParams(
+            family=fam, floors=rng.randint(3, 8), depth_m=rng.choice([9.0, 10.0, 11.0, 12.0, 14.0]),
+            passage_side=rng.choice([None, None, "N", "E", "S", "W"]) if fam == "court" else None,
+            step_side=rng.choice([None, None, "S", "N"]) if fam == "court" else None,
+            step_floors=rng.randint(1, 3),
+            bar_axis=rng.choice(["east_west", "north_south", "site_long"]),
+            connector=rng.random() < 0.3 if fam == "bars" else False)
+        opt = generate(p.site_bbl, site, p.brief, prm)
+        m = run_metrics(opt, site, p.brief, "explore")
+        mv = {x.key: x.value for x in m.metrics}
+        fails = [c.key for c in m.checks if c.assessment == "fail"]
+        rows.append({"params": prm.model_dump(), "option_id": opt.id, "generated": opt.generated,
+                     "far": mv.get("far"), "coverage": mv.get("coverage"),
+                     "units_est": mv.get("units_est"), "fails": fails,
+                     "signature": _signature(opt)})
+    ok = [r for r in rows if r["generated"] and not r["fails"]]
+    shortlist, seen = [], set()
+    for r in sorted(ok, key=lambda r: -(r["far"] or 0)):
+        if r["signature"] in seen:
+            continue
+        seen.add(r["signature"])
+        shortlist.append(r)
+        if len(shortlist) == 6:
+            break
+    return {
+        "method": "seeded random sample, metrics only", "seed": seed, "budget": budget,
+        "runtime_ms": (time.perf_counter() - t0) * 1000,
+        "counts": {"sampled": len(rows), "not_generated": sum(not r["generated"] for r in rows),
+                   "failed_checks": sum(r["generated"] and bool(r["fails"]) for r in rows),
+                   "acceptable": len(ok)},
+        "note": "No acceptable option within this budget does not mean none exists.",
+        "shortlist": shortlist, "candidates": rows,
+    }
+
+
+def _signature(opt: DesignOption) -> str:
+    """Coarse spatial organisation, used to keep the shortlist diverse."""
+    pr = opt.params
+    if opt.family == "court":
+        return f"court|passage={pr.passage_side}|step={pr.step_side}|n={len(opt.masses)}"
+    return f"bars|axis={pr.bar_axis}|link={pr.connector}|n={len(opt.masses)}"
+
+
+def appraise_sites(brief: Brief | None = None) -> list[SiteAppraisal]:
+    """Compare the three candidate lots. Permitted capacity is from declared inputs only."""
+    brief = brief or Brief()
+    out = []
+    for s in candidates():
+        site = site_polygon(s.bbl)
+        cap = brief.planning_far_cap.value
+        court = generate(s.bbl, site, brief, DesignParams(family="court", depth_m=10.0))
+        bars = generate(s.bbl, site, brief, DesignParams(family="bars", depth_m=12.0))
+        ctx, _ = _context(s.bbl)
+        near = [(p, hgt) for p, hgt in ctx if p.distance(site) < 30]
+        tallest = max((hgt for _, hgt in near if hgt is not None), default=None)
+        nbars = sum(1 for m in bars.masses if m.role == "bar")
+        mets = [
+            Metric(key="site_area", label="Site area", value=s.site_area_m2, unit="m2",
+                   kind="geometric"),
+            Metric(key="pluto_area", label="PLUTO lot area", value=s.pluto_lot_area_m2, unit="m2",
+                   kind="source", note="Department of Finance record, not the polygon"),
+            Metric(key="capacity_gfa", label="Permitted GFA at declared FAR cap",
+                   value=None if cap is None else cap * s.site_area_m2, unit="m2",
+                   kind="declared", note=brief.planning_far_cap.source),
+            Metric(key="neighbours_30m", label="Buildings within 30 m", value=len(near),
+                   unit="count", kind="geometric"),
+            Metric(key="tallest_neighbour", label="Tallest within 30 m", value=tallest, unit="m",
+                   kind="source"),
+            Metric(key="bars_fit", label="12 m bars that fit", value=nbars, unit="count",
+                   kind="geometric"),
+        ]
+        chks = [Check(key="court_fits", label="10 m perimeter court fits",
+                      assessment="pass" if court.generated else "fail", kind="geometric",
+                      basis=court.method_version,
+                      explanation=next((t.reason for t in court.trace
+                                        if t.op == "perimeter_court"), ""))]
+        out.append(SiteAppraisal(bbl=s.bbl, metrics=mets, checks=chks, unknowns=[
+            "Availability and any existing HPD project: not checked",
+            "Current R6 zoning rules after City of Yes: not encoded",
+            "Ground conditions, utilities and flood risk: not assessed",
+        ]))
+    return out
+
+
+# ------------------------------------------------------------------ geometry for clients
+
+
+def option_geojson(opt: DesignOption) -> dict:
+    feats = []
+    for m in opt.masses:
+        feats.append({"type": "Feature", "geometry": local_to_wgs84(to_polygon(m.footprint)),
+                      "properties": {"id": m.id, "role": m.role, "floors": m.floors,
+                                     "height_m": m.height_m, "base_m": m.base_m,
+                                     "locked": m.locked}})
+    return {"type": "FeatureCollection", "features": feats}
+
+
+def solar_points_geojson(run) -> dict:
+    """Sun-hour grid points as WGS84 GeoJSON for display. Values stay in local metres in runs."""
+    out = {}
+    for day, d in run.data.get("days", {}).items():
+        feats = []
+        for x, y, hrs in d["points"]:
+            g = local_to_wgs84(Point(x, y))
+            feats.append({"type": "Feature", "geometry": g, "properties": {"h": hrs}})
+        out[day] = {"type": "FeatureCollection", "features": feats}
+    return out
+
+
+def rhino_payload(pid: str, oid: str) -> dict:
+    """Geometry for Rhino in local metres, plus everything needed to place it in the world."""
+    p = get(pid)
+    opt = p.options[oid]
+    sa = study_area()
+    site = site_polygon(p.site_bbl)
+    ctx, _ = _context(p.site_bbl)
+    near = site.buffer(120)
+    return {
+        "units": "m", "crs": sa["crs"], "local_origin": sa["local_origin"],
+        "option": {"id": opt.id, "family": opt.family, "site_bbl": opt.site_bbl},
+        "site": [list(map(list, r)) for r in _rings(site)],
+        "masses": [{"id": m.id, "role": m.role, "floors": m.floors, "height_m": m.height_m,
+                    "base_m": m.base_m, "locked": m.locked,
+                    "footprint": [list(map(list, r)) for r in m.footprint]}
+                   for m in opt.masses],
+        "floor_to_floor_m": p.brief.floor_to_floor_m,
+        "context": [{"height_m": hgt, "footprint": [list(map(list, r)) for r in _rings(poly)]}
+                    for poly, hgt in ctx if poly.intersects(near)],
+    }
+
+
+def _rings(poly):
+    return [list(poly.exterior.coords)] + [list(i.coords) for i in poly.interiors]
+
+
+def context_geojson() -> dict:
+    sa = study_area()
+    feats = []
+    for b in sa["buildings"]:
+        feats.append({"type": "Feature", "geometry": local_to_wgs84(from_geojson(b["geometry"])),
+                      "properties": {"height_m": b["height_m"], "kind": "building"}})
+    lots = []
+    for lot in sa["lots"]:
+        lots.append({"type": "Feature", "geometry": local_to_wgs84(from_geojson(lot["geometry"])),
+                     "properties": {"bbl": lot["bbl"], "candidate": lot["is_candidate"],
+                                    "zone": lot["zone_dist1"], "land_use": lot["land_use"]}})
+    return {"buildings": {"type": "FeatureCollection", "features": feats},
+            "lots": {"type": "FeatureCollection", "features": lots}}

@@ -202,3 +202,28 @@ class SiteAppraisal(BaseModel):
     metrics: list[Metric]
     checks: list[Check]
     unknowns: list[str]
+
+
+class RefreshInfo(BaseModel):
+    option_id: str
+    rerun: dict[str, list[str]]
+    reused: list[str]
+
+
+class Project(BaseModel):
+    """A saved study: everything needed to reload and check it."""
+
+    schema_version: str = SCHEMA_VERSION
+    id: str
+    name: str
+    created_utc: str
+    site_bbl: str
+    brief: Brief = Brief()
+    options: dict[str, DesignOption] = {}
+    runs: dict[str, dict[str, StudyRun]] = {}  # option id -> study -> current run
+    run_hashes: dict[str, dict[str, dict[str, str]]] = {}  # option id -> study -> input hashes
+    history: list[StudyRun] = []  # superseded runs, labelled stale
+    compare: list[str] = []
+    selected: str | None = None
+    data_sources: list[dict] = []
+    log: list[str] = []

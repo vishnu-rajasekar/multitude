@@ -1,0 +1,228 @@
+"""Bounded sun and shadow study.
+
+What it computes:
+  - Sun position with the NOAA General Solar Position equations (public domain, NOAA ESRL
+    solar calculator). Geometric altitude, no atmospheric refraction.
+  - Ground shadows of extruded masses on flat ground: union of each footprint swept along the
+    shadow vector.
+  - Direct sun hours on a grid of points over the site's open ground for selected days, with
+    context buildings and the option's own masses as obstructions.
+
+What it does not compute: radiation, daylight factor, glare, energy or comfort. Clear sky is
+assumed (every daylight step counts as sunny); no weather file is used.
+
+Time: local civil time America/New_York, sampled every STEP_MIN minutes.
+North: EPSG:32118 grid north (about 0.08 degrees from true north at the site; ignored).
+"""
+
+from __future__ import annotations
+
+import math
+import time
+from datetime import UTC, date, datetime, timedelta
+from zoneinfo import ZoneInfo
+
+import numpy as np
+import shapely
+from shapely import affinity
+from shapely.geometry import Polygon
+from shapely.ops import unary_union
+
+from .contracts import Check, DesignOption, Metric, StudyRun
+from .geometry import to_polygon
+
+ADAPTER_VERSION = "solar/0.1.0"
+TZ = ZoneInfo("America/New_York")
+STEP_MIN = 15
+GRID_M = 2.0
+CONTEXT_RADIUS_M = 150.0
+MIN_ALT_DEG = 0.0
+
+DAYS = {
+    "mar21": date(2026, 3, 21),
+    "jun21": date(2026, 6, 21),
+    "dec21": date(2026, 12, 21),
+}
+
+
+def _julian_day(dt_utc: datetime) -> float:
+    return dt_utc.timestamp() / 86400.0 + 2440587.5
+
+
+def sun_position(dt: datetime, lat: float, lon: float) -> tuple[float, float]:
+    """(azimuth from north clockwise, altitude) in degrees. dt must be timezone aware."""
+    dt_utc = dt.astimezone(UTC)
+    T = (_julian_day(dt_utc) - 2451545.0) / 36525.0
+    L0 = (280.46646 + T * (36000.76983 + T * 0.0003032)) % 360
+    M = 357.52911 + T * (35999.05029 - 0.0001537 * T)
+    e = 0.016708634 - T * (0.000042037 + 0.0000001267 * T)
+    Mr = math.radians(M)
+    C = (math.sin(Mr) * (1.914602 - T * (0.004817 + 0.000014 * T))
+         + math.sin(2 * Mr) * (0.019993 - 0.000101 * T) + math.sin(3 * Mr) * 0.000289)
+    omega = math.radians(125.04 - 1934.136 * T)
+    app_long = math.radians(L0 + C - 0.00569 - 0.00478 * math.sin(omega))
+    eps0 = 23 + (26 + (21.448 - T * (46.815 + T * (0.00059 - T * 0.001813))) / 60) / 60
+    eps = math.radians(eps0 + 0.00256 * math.cos(omega))
+    decl = math.asin(math.sin(eps) * math.sin(app_long))
+    y = math.tan(eps / 2) ** 2
+    L0r = math.radians(L0)
+    eot = 4 * math.degrees(
+        y * math.sin(2 * L0r) - 2 * e * math.sin(Mr) + 4 * e * y * math.sin(Mr) * math.cos(2 * L0r)
+        - 0.5 * y * y * math.sin(4 * L0r) - 1.25 * e * e * math.sin(2 * Mr))
+    minutes = dt_utc.hour * 60 + dt_utc.minute + dt_utc.second / 60
+    tst = (minutes + eot + 4 * lon) % 1440
+    ha = math.radians(tst / 4 - 180)
+    latr = math.radians(lat)
+    cz = math.sin(latr) * math.sin(decl) + math.cos(latr) * math.cos(decl) * math.cos(ha)
+    zen = math.acos(max(-1.0, min(1.0, cz)))
+    alt = 90 - math.degrees(zen)
+    denom = math.cos(latr) * math.sin(zen)
+    if abs(denom) < 1e-12:
+        az = 180.0
+    else:
+        ca = (math.sin(latr) * math.cos(zen) - math.sin(decl)) / denom
+        az = math.degrees(math.acos(max(-1.0, min(1.0, ca))))
+        az = (az + 180) % 360 if ha > 0 else (540 - az) % 360
+    return az, alt
+
+
+def shadow(footprint: Polygon, height: float, az: float, alt: float) -> Polygon:
+    """Ground shadow of a vertical prism (flat ground), including the footprint itself.
+
+    For a convex footprint the exact shadow is the convex hull of the footprint and its
+    translated copy. Otherwise it is the union of the footprint, the copy and every edge's swept
+    quad.
+    """
+    if alt <= 0 or height <= 0:
+        return footprint
+    L = height / math.tan(math.radians(alt))
+    dx, dy = -L * math.sin(math.radians(az)), -L * math.cos(math.radians(az))
+    moved = affinity.translate(footprint, dx, dy)
+    hull = footprint.convex_hull
+    if hull.area - footprint.area < 1e-6 * max(footprint.area, 1.0):
+        return shapely.convex_hull(shapely.union(hull, moved))
+    c = list(footprint.exterior.coords)
+    quads = [Polygon([a, b, (b[0] + dx, b[1] + dy), (a[0] + dx, a[1] + dy)])
+             for a, b in zip(c[:-1], c[1:], strict=True)]
+    return unary_union([footprint, moved, *[q.buffer(0) for q in quads]])
+
+
+def day_steps(day: date, lat: float, lon: float) -> list[tuple[datetime, float, float]]:
+    """Daylight time steps as (local time, azimuth, altitude)."""
+    out = []
+    t = datetime(day.year, day.month, day.day, 0, 0, tzinfo=TZ)
+    end = t + timedelta(days=1)
+    while t < end:
+        mid = t + timedelta(minutes=STEP_MIN / 2)
+        az, alt = sun_position(mid, lat, lon)
+        if alt > MIN_ALT_DEG:
+            out.append((mid, az, alt))
+        t += timedelta(minutes=STEP_MIN)
+    return out
+
+
+def grid_points(region: Polygon, spacing: float = GRID_M) -> np.ndarray:
+    minx, miny, maxx, maxy = region.bounds
+    xs = np.arange(minx + spacing / 2, maxx, spacing)
+    ys = np.arange(miny + spacing / 2, maxy, spacing)
+    gx, gy = np.meshgrid(xs, ys)
+    gx, gy = gx.ravel(), gy.ravel()
+    inside = shapely.contains_xy(region, gx, gy)
+    return np.column_stack([gx[inside], gy[inside]])
+
+
+def sun_hours(points: np.ndarray, blockers: list[tuple[Polygon, float]],
+              steps: list[tuple[datetime, float, float]]) -> np.ndarray:
+    """Direct sun hours per point. A point is lit when no blocker's shadow contains it."""
+    hours = np.zeros(len(points))
+    if len(points) == 0 or not steps:
+        return hours
+    pts = shapely.points(points)
+    region = shapely.envelope(shapely.multipoints(points))
+    # Distance from each blocker to the points: its shadow cannot reach further than h / tan(alt).
+    dist = np.array([region.distance(p) for p, _ in blockers]) if blockers else np.zeros(0)
+    for _, az, alt in steps:
+        reach = [h / math.tan(math.radians(alt)) for _, h in blockers]
+        shades = [shadow(p, h, az, alt) for (p, h), d, r in zip(blockers, dist, reach, strict=True)
+                  if d <= r + 1e-6]
+        if shades:
+            tree = shapely.STRtree(shades)
+            hit = tree.query(pts, predicate="intersects")[0]
+            lit = np.ones(len(points), dtype=bool)
+            lit[hit] = False
+        else:
+            lit = np.ones(len(points), dtype=bool)
+        hours += lit * (STEP_MIN / 60)
+    return hours
+
+
+def run_solar(option: DesignOption, site: Polygon, context: list[tuple[Polygon, float | None]],
+              lat: float, lon: float, input_hash: str, days: tuple[str, ...] = ("mar21",),
+              baseline_cache: dict | None = None) -> StudyRun:
+    t0 = time.perf_counter()
+    near = site.buffer(CONTEXT_RADIUS_M)
+    ctx = [(p, h) for p, h in context if p.intersects(near)]
+    unknown_h = sum(1 for _, h in ctx if h is None)
+    ctx_known = [(p, h) for p, h in ctx if h is not None]
+    own = [(to_polygon(m.footprint), m.height_m) for m in option.masses]
+    footprint = unary_union([p for p, _ in own]) if own else Polygon()
+    open_ground = site.difference(footprint)
+    pts = grid_points(open_ground) if not open_ground.is_empty else np.zeros((0, 2))
+    base_pts = grid_points(site)
+
+    metrics, checks, data = [], [], {"grid_m": GRID_M, "days": {}}
+    for key in days:
+        steps = day_steps(DAYS[key], lat, lon)
+        hrs = sun_hours(pts, ctx_known + own, steps)
+        cache_key = (key, option.site_bbl)
+        if baseline_cache is not None and cache_key in baseline_cache:
+            base = baseline_cache[cache_key]
+        else:
+            base = sun_hours(base_pts, ctx_known, steps)
+            if baseline_cache is not None:
+                baseline_cache[cache_key] = base
+        frac2 = float((hrs >= 2.0).mean()) if len(hrs) else None
+        base2 = float((base >= 2.0).mean()) if len(base) else None
+        label = DAYS[key].strftime("%d %b")
+        metrics += [
+            Metric(key=f"sun2h_{key}", label=f"Open ground with 2 h+ sun, {label}",
+                   value=frac2, unit="ratio", kind="calculated",
+                   note=f"{len(pts)} points at {GRID_M:.0f} m, {STEP_MIN} min steps, clear sky."),
+            Metric(key=f"sun_mean_{key}", label=f"Mean direct sun on open ground, {label}",
+                   value=float(hrs.mean()) if len(hrs) else None, unit="h", kind="calculated"),
+            Metric(key=f"sun2h_empty_{key}", label=f"Empty site with 2 h+ sun, {label}",
+                   value=base2, unit="ratio", kind="calculated",
+                   note="Same method with only existing context. A reference, not a target."),
+        ]
+        data["days"][key] = {
+            "date": DAYS[key].isoformat(), "steps": len(steps),
+            "points": [[round(float(x), 2), round(float(y), 2), round(float(h), 2)]
+                       for (x, y), h in zip(pts, hrs, strict=True)],
+        }
+        if key == "mar21":
+            checks.append(Check(
+                key="amenity_sun", label="Half the open ground gets 2 h of sun on 21 March",
+                assessment="unassessed" if frac2 is None else ("pass" if frac2 >= 0.5 else "fail"),
+                value=frac2, threshold=0.5, unit="ratio", kind="rule_of_thumb",
+                basis="UK BRE 209 amenity guideline, used here only as a screen. "
+                      "Not an NYC requirement.",
+                explanation="Clear-sky geometric sun access. Open ground includes the court "
+                            "and any yard; usability is not assessed."))
+    if unknown_h:
+        checks.append(Check(
+            key="context_heights", label="All nearby context heights known",
+            assessment="fail", value=float(unknown_h), unit="buildings", kind="source",
+            basis="NYC building footprints", explanation=f"{unknown_h} nearby buildings have no "
+            "height and were left out, so shade may be underestimated."))
+    return StudyRun(
+        study="solar", adapter_version=ADAPTER_VERSION, option_id=option.id,
+        input_hash=input_hash, exec_state="ok", runtime_ms=(time.perf_counter() - t0) * 1000,
+        metrics=metrics, checks=checks, data=data,
+        assumptions=[
+            "NOAA solar position, geometric altitude, no refraction",
+            "Clear sky: every daylight step counts as direct sun",
+            f"{len(ctx_known)} context buildings within {CONTEXT_RADIUS_M:.0f} m as flat-roofed "
+            "prisms; flat ground", f"Time steps of {STEP_MIN} min, local time America/New_York",
+            "No trees, terrain or street furniture",
+        ],
+    )
