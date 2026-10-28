@@ -31,11 +31,10 @@ from shapely.ops import unary_union
 from .contracts import Check, DesignOption, Metric, StudyRun
 from .geometry import to_polygon
 
-ADAPTER_VERSION = "solar/0.1.0"
+ADAPTER_VERSION = "solar/0.2.0"
 TZ = ZoneInfo("America/New_York")
 STEP_MIN = 15
 GRID_M = 2.0
-CONTEXT_RADIUS_M = 150.0
 MIN_ALT_DEG = 0.0
 
 DAYS = {
@@ -133,25 +132,57 @@ def grid_points(region: Polygon, spacing: float = GRID_M) -> np.ndarray:
 
 def sun_hours(points: np.ndarray, blockers: list[tuple[Polygon, float]],
               steps: list[tuple[datetime, float, float]]) -> np.ndarray:
-    """Direct sun hours per point. A point is lit when no blocker's shadow contains it."""
+    """Direct sun hours per point. A point is lit when no blocker's shadow contains it.
+
+    Convex footprints (most buildings) are handled in one vectorised call per time step: their
+    exact shadow is the convex hull of the footprint and its copy moved along the shadow vector.
+    Other footprints contribute their footprint and one parallelogram per edge.
+    """
     hours = np.zeros(len(points))
     if len(points) == 0 or not steps:
         return hours
     pts = shapely.points(points)
     region = shapely.envelope(shapely.multipoints(points))
-    # Distance from each blocker to the points: its shadow cannot reach further than h / tan(alt).
-    dist = np.array([region.distance(p) for p, _ in blockers]) if blockers else np.zeros(0)
+    polys = [p for p, _ in blockers]
+    heights = np.array([h for _, h in blockers], dtype=float)
+    dist = shapely.distance(region, polys) if polys else np.zeros(0)
+    convex = np.array([p.convex_hull.area - p.area < 1e-6 * max(p.area, 1.0) for p in polys],
+                      dtype=bool)
+    rings = [np.asarray(p.exterior.coords)[:-1] for p in polys]
     for _, az, alt in steps:
-        reach = [h / math.tan(math.radians(alt)) for _, h in blockers]
-        shades = [shadow(p, h, az, alt) for (p, h), d, r in zip(blockers, dist, reach, strict=True)
-                  if d <= r + 1e-6]
+        cot = 1.0 / math.tan(math.radians(alt))
+        reach = heights * cot
+        hit_idx = np.nonzero(dist <= reach + 1e-6)[0]
+        shades = []
+        cv = [i for i in hit_idx if convex[i]]
+        if cv:
+            sx, sy = -math.sin(math.radians(az)), -math.cos(math.radians(az))
+            coords, index = [], []
+            for k, i in enumerate(cv):
+                c = rings[i]
+                off = np.array([sx, sy]) * reach[i]
+                coords += [c, c + off]
+                index += [k] * (2 * len(c))
+            hulls = shapely.convex_hull(shapely.multipoints(np.vstack(coords), indices=index))
+            shades += list(hulls)
+        nc = [i for i in hit_idx if not convex[i]]
+        if nc:
+            # A non-convex prism's shadow is its footprint plus every edge swept along the
+            # shadow vector (each sweep is a parallelogram). Any shadow point lies in one of
+            # these pieces, so they go into the index as they are, without a costly union.
+            sx, sy = -math.sin(math.radians(az)), -math.cos(math.radians(az))
+            quads = []
+            for i in nc:
+                c = rings[i]
+                off = np.array([sx, sy]) * reach[i]
+                a0, b0 = c, np.roll(c, -1, axis=0)
+                quads.append(np.stack([a0, b0, b0 + off, a0 + off, a0], axis=1))
+                shades.append(polys[i])
+            shades += list(shapely.polygons(np.concatenate(quads)))
+        lit = np.ones(len(points), dtype=bool)
         if shades:
-            tree = shapely.STRtree(shades)
-            hit = tree.query(pts, predicate="intersects")[0]
-            lit = np.ones(len(points), dtype=bool)
+            hit = shapely.STRtree(shades).query(pts, predicate="intersects")[0]
             lit[hit] = False
-        else:
-            lit = np.ones(len(points), dtype=bool)
         hours += lit * (STEP_MIN / 60)
     return hours
 
@@ -160,8 +191,9 @@ def run_solar(option: DesignOption, site: Polygon, context: list[tuple[Polygon, 
               lat: float, lon: float, input_hash: str, days: tuple[str, ...] = ("mar21",),
               baseline_cache: dict | None = None) -> StudyRun:
     t0 = time.perf_counter()
-    near = site.buffer(CONTEXT_RADIUS_M)
-    ctx = [(p, h) for p, h in context if p.intersects(near)]
+    # No fixed radius: every building in the study area is a candidate, and sun_hours keeps
+    # each one whose shadow can reach the points at that sun angle (h / tan(altitude)).
+    ctx = list(context)
     unknown_h = sum(1 for _, h in ctx if h is None)
     ctx_known = [(p, h) for p, h in ctx if h is not None]
     own = [(to_polygon(m.footprint), m.height_m) for m in option.masses]
@@ -174,7 +206,9 @@ def run_solar(option: DesignOption, site: Polygon, context: list[tuple[Polygon, 
     for key in days:
         steps = day_steps(DAYS[key], lat, lon)
         hrs = sun_hours(pts, ctx_known + own, steps)
-        cache_key = (key, option.site_bbl)
+        # The empty-site reference depends on everything below; any change gives a new key.
+        cache_key = (key, ADAPTER_VERSION, STEP_MIN, GRID_M, round(lat, 6), round(lon, 6),
+                     site.wkb_hex, hash(tuple((p.wkb, h) for p, h in ctx_known)))
         if baseline_cache is not None and cache_key in baseline_cache:
             base = baseline_cache[cache_key]
         else:
@@ -210,7 +244,7 @@ def run_solar(option: DesignOption, site: Polygon, context: list[tuple[Polygon, 
                             "and any yard; usability is not assessed."))
     if unknown_h:
         checks.append(Check(
-            key="context_heights", label="All nearby context heights known",
+            key="context_heights", label="All context heights known",
             assessment="fail", value=float(unknown_h), unit="buildings", kind="source",
             basis="NYC building footprints", explanation=f"{unknown_h} nearby buildings have no "
             "height and were left out, so shade may be underestimated."))
@@ -219,9 +253,12 @@ def run_solar(option: DesignOption, site: Polygon, context: list[tuple[Polygon, 
         input_hash=input_hash, exec_state="ok", runtime_ms=(time.perf_counter() - t0) * 1000,
         metrics=metrics, checks=checks, data=data,
         assumptions=[
+            "Shade from buildings outside the downloaded study area is not included; it only "
+            "matters at very low sun angles",
             "NOAA solar position, geometric altitude, no refraction",
             "Clear sky: every daylight step counts as direct sun",
-            f"{len(ctx_known)} context buildings within {CONTEXT_RADIUS_M:.0f} m as flat-roofed "
+            f"{len(ctx_known)} context buildings (whole downloaded study area, about 1.3 x 0.7 km) "
+            "as flat-roofed "
             "prisms; flat ground", f"Time steps of {STEP_MIN} min, local time America/New_York",
             "No trees, terrain or street furniture",
         ],

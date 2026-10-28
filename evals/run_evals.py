@@ -25,7 +25,7 @@ from shapely.ops import unary_union
 
 from multitude import service
 from multitude.contracts import Brief, DesignParams
-from multitude.geometry import to_polygon
+from multitude.geometry import polygons, to_polygon
 from multitude.grammar import generate
 from multitude.metrics import run_metrics
 from multitude.sites import candidates, context_buildings, site_polygon
@@ -165,6 +165,7 @@ def e3():
 def e4(n=240):
     rng = random.Random(42)
     gen = inside = overlap_ok = depth_ok = 0
+    passages = passages_open = 0
     times = []
     for _ in range(n):
         bbl = rng.choice(SITES)
@@ -182,16 +183,21 @@ def e4(n=240):
         overlap_ok += sum(q.area for q in polys) - u.area < 0.05
         c = {x.key: x.assessment for x in run_metrics(o, site, Brief(), "e").checks}
         depth_ok += c.get("depth") == "pass"
-    hard = min(inside, overlap_ok) / gen if gen else 0
+        # An applied passage must open the court: no enclosed hole left in the footprint.
+        if any(t.op == "open_passage" and t.applied for t in o.trace):
+            passages += 1
+            passages_open += sum(len(q.interiors) for q in polygons(u)) == 0
+    hard = min(inside, overlap_ok, passages_open + (gen - passages)) / gen if gen else 0
     record(
         "E4",
         "Hard geometric rules on random parameters",
-        "share of generated options inside lot and non-overlapping",
+        "share of generated options inside lot, non-overlapping, passages open",
         round(hard, 4),
         "= 1.0",
         hard == 1.0,
         f"{n} samples, {gen} generated ({gen / n:.0%}), "
         f"depth screen pass {depth_ok / max(gen, 1):.0%}, "
+        f"passages that open the court {passages_open}/{passages}, "
         f"median {statistics.median(times):.1f} ms per generation",
     )
 
@@ -209,13 +215,19 @@ def e5(n=120):
         locks = rng.sample(
             [m.id for m in parent.masses], k=min(len(parent.masses), rng.randint(1, 2))
         )
-        child = generate(bbl, site, Brief(), random_params(rng), locks, parent)
+        # The child may use a different floor height: locked masses must keep theirs.
+        child_brief = Brief(floor_to_floor_m=rng.choice([3.0, 3.3, 3.6]))
+        child = generate(bbl, site, child_brief, random_params(rng), locks, parent)
         if not child.generated:
             continue
         tried += 1
         ok = all(
             any(
-                c.id == m.id and c.footprint == m.footprint and c.floors == m.floors
+                c.id == m.id
+                and c.footprint == m.footprint
+                and c.floors == m.floors
+                and c.height_m == m.height_m
+                and c.base_m == m.base_m
                 for c in child.masses
             )
             for m in parent.masses
@@ -232,7 +244,7 @@ def e5(n=120):
         round(rate, 4),
         "= 1.0",
         rate == 1.0,
-        f"{tried} parent/child pairs with random parameters and 1 to 2 locks",
+        f"{tried} parent/child pairs, random parameters, 1 to 2 locks, random floor height",
     )
 
 

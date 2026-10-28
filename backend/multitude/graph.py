@@ -29,7 +29,7 @@ from .contracts import Brief, DesignOption, StudyRun
 
 STUDIES = ("metrics", "solar", "strategies")
 DEPENDS_ON = {
-    "metrics": ("geometry", "site", "brief"),
+    "metrics": ("geometry", "site", "brief", "locks"),
     "solar": ("geometry", "site", "context", "solar_days"),
     "strategies": ("geometry", "climate", "metrics_used", "solar_used"),
 }
@@ -69,6 +69,11 @@ def _input_hashes(study: str, option: DesignOption, ctx: StudyContext,
         "context": ctx.context_hash,
         "solar_days": h(ctx.solar_days),
         "climate": h({k: v.model_dump() for k, v in strat_mod.CLIMATE.items()}),
+        # The lock check compares against the parent, so the lock list and the locked parent
+        # masses are inputs to metrics.
+        "locks": h([sorted(option.locks),
+                    [(m.id, m.footprint, m.floors, m.height_m, m.base_m)
+                     for m in (ctx.parent.masses if ctx.parent else []) if m.id in option.locks]]),
     }
     if study == "strategies":
         m = runs["metrics"]

@@ -26,3 +26,15 @@ export const KIND_LABEL: Record<string, string> = {
   calculated: 'calc',
   source: 'src',
 }
+
+// One analytical scale: direct sun hours. Hue changes at the 2 h screening threshold.
+export const SUN_SCALE: [number, string][] = [
+  [0, '#dfe6f0'], [1.9, '#9db0cc'], [2, '#f3d27a'], [4, '#eba03c'], [6, '#d4581f'],
+]
+
+/** Colour for a sun-hours value, matching the map's interpolated scale at its stops. */
+export function sunColor(h: number): string {
+  let c = SUN_SCALE[0][1]
+  for (const [v, col] of SUN_SCALE) if (h >= v) c = col
+  return c
+}

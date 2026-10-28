@@ -17,7 +17,7 @@ from __future__ import annotations
 from typing import Literal
 
 from pydantic import BaseModel as _PydanticBase
-from pydantic import ConfigDict, Field
+from pydantic import ConfigDict, Field, model_validator
 
 SCHEMA_VERSION = "multitude.contracts/0.1"
 
@@ -80,6 +80,26 @@ class Brief(BaseModel):
     min_bar_spacing_ratio: Declared = Declared(
         value=1.0, unit="gap / height", source="Designer assumption for daylight between bars"
     )
+
+    @model_validator(mode="after")
+    def _physical(self):
+        """Reject values that make no physical sense. None (not set) is always allowed."""
+        if self.floor_to_floor_m <= 0 or self.floor_to_floor_m > 10:
+            raise ValueError("floor_to_floor_m must be between 0 and 10 m")
+        positive = {"avg_unit_gia_m2": self.avg_unit_gia_m2, "max_height_m": self.max_height_m,
+                    "max_floorplate_depth_m": self.max_floorplate_depth_m,
+                    "planning_far_cap": self.planning_far_cap}
+        for name, d in positive.items():
+            if d.value is not None and d.value <= 0:
+                raise ValueError(f"{name} must be positive when set")
+        for name, d in {"min_court_width_m": self.min_court_width_m,
+                        "min_bar_spacing_ratio": self.min_bar_spacing_ratio}.items():
+            if d.value is not None and d.value < 0:
+                raise ValueError(f"{name} must not be negative")
+        n2g = self.net_to_gross.value
+        if n2g is not None and not 0 < n2g <= 1:
+            raise ValueError("net_to_gross must be in (0, 1]")
+        return self
 
 
 class DesignParams(BaseModel):
