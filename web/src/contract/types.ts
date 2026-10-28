@@ -61,12 +61,14 @@ export interface Metric {
 export interface Brief {
   avg_unit_gia_m2: Declared;
   floor_to_floor_m: number;
+  housing_track: "standard" | "qualifying_affordable";
   max_floorplate_depth_m: Declared1;
   max_height_m: Declared2;
   min_bar_spacing_ratio: Declared3;
   min_court_width_m: Declared4;
   net_to_gross: Declared5;
   planning_far_cap: Declared6;
+  target_floor_area_m2: Declared7;
   use: "residential";
 }
 /**
@@ -127,6 +129,15 @@ export interface Declared5 {
  * A number the designer (or a default) declares, with where it came from.
  */
 export interface Declared6 {
+  source: string;
+  unit: string;
+  value: number | null;
+  verified: boolean;
+}
+/**
+ * A number the designer (or a default) declares, with where it came from.
+ */
+export interface Declared7 {
   source: string;
   unit: string;
   value: number | null;
@@ -229,6 +240,7 @@ export interface Project {
   schema_version: string;
   selected: string | null;
   site_bbl: string;
+  zoning: ZoningAnalysis | null;
 }
 /**
  * Programme and planning assumptions. Everything here is declared, not computed.
@@ -236,12 +248,14 @@ export interface Project {
 export interface Brief1 {
   avg_unit_gia_m2: Declared;
   floor_to_floor_m: number;
+  housing_track: "standard" | "qualifying_affordable";
   max_floorplate_depth_m: Declared1;
   max_height_m: Declared2;
   min_bar_spacing_ratio: Declared3;
   min_court_width_m: Declared4;
   net_to_gross: Declared5;
   planning_far_cap: Declared6;
+  target_floor_area_m2: Declared7;
   use: "residential";
 }
 /**
@@ -289,6 +303,81 @@ export interface Finding {
 }
 /**
  * This interface was referenced by `Contracts`'s JSON-Schema
+ * via the `definition` "ZoningAnalysis".
+ */
+export interface ZoningAnalysis {
+  adapter_version: string;
+  as_of: string;
+  bbl: string;
+  district: string | null;
+  envelope: EnvelopeTier[];
+  envelope_volume_m3: number | null;
+  limits: ZoningLimit[];
+  lot_area_m2: number;
+  lot_kind: "interior" | "corner" | "through" | "unknown";
+  max_floor_area_m2: number | null;
+  not_encoded: string[];
+  notes: string[];
+  portions: {
+    [k: string]: unknown;
+  }[];
+  streets: StreetEdge[];
+  supported: boolean;
+  track: "standard" | "qualifying_affordable";
+}
+/**
+ * One prism of the zoning envelope: a plan extruded between two heights.
+ *
+ * This interface was referenced by `Contracts`'s JSON-Schema
+ * via the `definition` "EnvelopeTier".
+ */
+export interface EnvelopeTier {
+  base_m: number;
+  footprint: [unknown, unknown][][];
+  rules: string;
+  top_m: number;
+}
+/**
+ * This interface was referenced by `Contracts`'s JSON-Schema
+ * via the `definition` "ZoningLimit".
+ */
+export interface ZoningLimit {
+  applies: "applied" | "not_applicable" | "not_encoded";
+  key: string;
+  label: string;
+  note: string;
+  section: string;
+  unit: string;
+  value: number | null;
+}
+/**
+ * A lot edge that faces a street, measured from the lot polygons.
+ *
+ * This interface was referenced by `Contracts`'s JSON-Schema
+ * via the `definition` "StreetEdge".
+ */
+export interface StreetEdge {
+  /**
+   * @minItems 2
+   * @maxItems 2
+   */
+  a: [unknown, unknown];
+  /**
+   * @minItems 2
+   * @maxItems 2
+   */
+  b: [unknown, unknown];
+  length_m: number;
+  /**
+   * @minItems 2
+   * @maxItems 2
+   */
+  normal: [unknown, unknown];
+  wide: boolean | null;
+  width_m: number | null;
+}
+/**
+ * This interface was referenced by `Contracts`'s JSON-Schema
  * via the `definition` "RefreshInfo".
  */
 export interface RefreshInfo {
@@ -321,7 +410,7 @@ export interface SiteSummary {
  * This interface was referenced by `Contracts`'s JSON-Schema
  * via the `definition` "Declared".
  */
-export interface Declared7 {
+export interface Declared8 {
   source: string;
   unit: string;
   value: number | null;

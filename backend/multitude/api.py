@@ -85,6 +85,16 @@ def appraisal(brief: Brief | None = None):
     return [a.model_dump() for a in service.appraise_sites(brief)]
 
 
+@app.get("/api/sites/{bbl}/zoning")
+def site_zoning(bbl: str, track: str = "standard"):
+    if track not in ("standard", "qualifying_affordable"):
+        raise HTTPException(422, "track must be standard or qualifying_affordable")
+    try:
+        return service.zoning_view(bbl, track)
+    except KeyError:
+        raise HTTPException(404, f"Unknown lot {bbl}") from None
+
+
 @app.get("/api/projects")
 def projects():
     return service.list_saved()

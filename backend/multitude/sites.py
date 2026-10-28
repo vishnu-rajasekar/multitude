@@ -32,6 +32,19 @@ def site_polygon(bbl: str) -> Polygon:
     raise KeyError(bbl)
 
 
+def lot_record(bbl: str) -> dict:
+    for lot in study_area()["lots"]:
+        if lot["bbl"] == bbl:
+            return lot
+    raise KeyError(bbl)
+
+
+def neighbour_lots(bbl: str) -> list[Polygon]:
+    """Every other lot polygon around the site, used to find street frontages."""
+    return [from_geojson(lot["geometry"]) for lot in study_area()["lots"]
+            if lot["bbl"] != bbl and lot["geometry"]]
+
+
 def candidates() -> list[SiteSummary]:
     out = []
     for lot in study_area()["lots"]:

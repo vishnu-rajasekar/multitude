@@ -64,6 +64,12 @@ class Brief(BaseModel):
         value=None, unit="m", source="Not set. Zoning height limits are not encoded in the pilot."
     )
     floor_to_floor_m: float = 3.0
+    # Which zoning column applies: standard residences, or qualifying affordable or senior housing
+    # (Universal Affordability Preference). Changes the FAR and height limits.
+    housing_track: Literal["standard", "qualifying_affordable"] = "standard"
+    target_floor_area_m2: Declared = Declared(
+        value=None, unit="m2", source="Not set. Pick a target up to the zoning maximum."
+    )
     avg_unit_gia_m2: Declared = Declared(
         value=70.0, unit="m2", source="Designer assumption: mixed 1 to 3 bed average"
     )
@@ -87,6 +93,7 @@ class Brief(BaseModel):
         if self.floor_to_floor_m <= 0 or self.floor_to_floor_m > 10:
             raise ValueError("floor_to_floor_m must be between 0 and 10 m")
         positive = {"avg_unit_gia_m2": self.avg_unit_gia_m2, "max_height_m": self.max_height_m,
+                    "target_floor_area_m2": self.target_floor_area_m2,
                     "max_floorplate_depth_m": self.max_floorplate_depth_m,
                     "planning_far_cap": self.planning_far_cap}
         for name, d in positive.items():
@@ -209,6 +216,55 @@ class StudyRun(BaseModel):
     data: dict = {}  # study-specific payload, e.g. solar grid
 
 
+class StreetEdge(BaseModel):
+    """A lot edge that faces a street, measured from the lot polygons."""
+
+    a: tuple[float, float]
+    b: tuple[float, float]
+    length_m: float
+    normal: tuple[float, float]  # outward unit normal
+    width_m: float | None  # distance across to the next lot; None if none found
+    wide: bool | None  # 75 ft or more; None when the width is unknown
+
+
+class ZoningLimit(BaseModel):
+    key: str
+    label: str
+    value: float | None
+    unit: str
+    section: str  # Zoning Resolution section the value comes from
+    note: str = ""
+    applies: Literal["applied", "not_applicable", "not_encoded"] = "applied"
+
+
+class EnvelopeTier(BaseModel):
+    """One prism of the zoning envelope: a plan extruded between two heights."""
+
+    footprint: PolygonRings
+    base_m: float
+    top_m: float
+    rules: str
+
+
+class ZoningAnalysis(BaseModel):
+    bbl: str
+    district: str | None
+    track: Literal["standard", "qualifying_affordable"]
+    supported: bool
+    lot_kind: Literal["interior", "corner", "through", "unknown"]
+    lot_area_m2: float
+    streets: list[StreetEdge]
+    portions: list[dict]
+    limits: list[ZoningLimit]
+    envelope: list[EnvelopeTier]
+    max_floor_area_m2: float | None
+    envelope_volume_m3: float | None = None
+    notes: list[str] = []
+    not_encoded: list[str] = []
+    adapter_version: str
+    as_of: str
+
+
 class SiteSummary(BaseModel):
     bbl: str
     address: str | None
@@ -253,5 +309,6 @@ class Project(BaseModel):
     history: list[StudyRun] = []  # superseded runs, labelled stale
     compare: list[str] = []
     selected: str | None = None
+    zoning: ZoningAnalysis | None = None  # for the site and the brief's housing track
     data_sources: list[dict] = []
     log: list[str] = []
