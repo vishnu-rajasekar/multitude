@@ -60,6 +60,8 @@ export interface VerbSpec {
 }
 
 export interface LocalSite {
+  crs: string
+  local_origin: { x: number; y: number }
   site: [number, number][][]
   context: { footprint: [number, number][][]; height_m: number | null }[]
 }

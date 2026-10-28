@@ -1,6 +1,8 @@
+import { useState } from 'react'
 // Use case: compare and hand over. Options side by side, then the decision sheet or Rhino.
 import { fmt, metric } from '../format'
 import type { Study } from '../study'
+import { export3dm, exportGlb } from '../viewport/export'
 import { Empty } from './RulesPage'
 
 const ROWS: [string, string, 'metrics' | 'solar'][] = [
@@ -10,7 +12,18 @@ const ROWS: [string, string, 'metrics' | 'solar'][] = [
 ]
 
 export function DecidePage({ s }: { s: Study }) {
+  const [exportNote, setExportNote] = useState<string | null>(null)
   if (!s.site || !s.pid) return <Empty go={() => s.go('site')} />
+  const handover = async (kind: '3dm' | 'glb') => {
+    if (!s.view || !s.local) return
+    const h = { optionId: s.view.option.id, masses: s.view.option.masses, local: s.local,
+      origin: s.local.local_origin, crs: s.local.crs }
+    setExportNote(`Writing .${kind}…`)
+    try {
+      await (kind === '3dm' ? export3dm(h) : exportGlb(h))
+      setExportNote(`Saved ${h.optionId}.${kind}: local metres (${h.crs} minus ${h.origin.x}, ${h.origin.y}), masses with storeys as user text, context and site on their own layers.`)
+    } catch (e) { setExportNote(`Export failed: ${(e as Error).message}`) }
+  }
   const views = s.compare.length ? s.compare : s.view ? [s.view] : []
   return (
     <div className="page page-decide">
@@ -55,8 +68,15 @@ export function DecidePage({ s }: { s: Study }) {
             <h2>Hand over {s.view.option.id}</h2>
             <div className="actions">
               <button type="button" className="primary" onClick={s.sheet}>Decision sheet</button>
-              <button type="button" onClick={s.rhino}>{s.rhinoHost ? 'Bake into Rhino' : 'Download for Rhino'}</button>
+              <button type="button" onClick={s.rhino}>{s.rhinoHost ? 'Bake into Rhino' : 'Rhino payload (JSON)'}</button>
+              {s.local ? (
+                <>
+                  <button type="button" onClick={() => handover('3dm')}>Download .3dm</button>
+                  <button type="button" onClick={() => handover('glb')}>Download .glb</button>
+                </>
+              ) : null}
             </div>
+            {exportNote ? <p className="note">{exportNote}</p> : null}
             <p className="note">The decision sheet records the plan, numbers, checks, unknowns, sources and the alternatives considered.</p>
           </div>
         ) : null}

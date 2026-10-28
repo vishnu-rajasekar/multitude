@@ -270,7 +270,8 @@ def local_context(bbl: str, radius: float = 200.0) -> dict:
     site = site_polygon(bbl)
     near = site.buffer(radius)
     ctx, _ = _context(bbl)
-    return {"site": _rings(site),
+    sa = study_area()
+    return {"crs": sa["crs"], "local_origin": sa["local_origin"], "site": _rings(site),
             "context": [{"height_m": h, "footprint": _rings(poly)} for poly, h in ctx
                         if poly.intersects(near)]}
 
