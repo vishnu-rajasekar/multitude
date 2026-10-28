@@ -153,7 +153,7 @@ function SheetPage() {
           ))}
           <h3>Metrics</h3>
           {pick.map((k) => { const x = m?.metrics.find((y) => y.key === k); return x ? <MetricRow key={k} m={x} /> : null })}
-          {d.runs.solar?.metrics.filter((x) => x.key.endsWith('mar21')).map((x) => <MetricRow key={x.key} m={x} />)}
+          {d.runs.solar?.metrics.filter((x) => x.key.endsWith('mar21') || x.key.startsWith('facade_sun_S')).map((x) => <MetricRow key={x.key} m={x} />)}
           <h3>Checks</h3>
           {checks.map((c) => <CheckRow key={c.key} c={c} />)}
           <h3>Strategies</h3>

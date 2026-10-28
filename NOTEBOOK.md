@@ -308,3 +308,21 @@ hiding it. When round two made the measurement precise, the hidden bug surfaced.
 - Some problems are better solved by a design rule than by cleverer measurement: "a passage
   leaves at least 1 m of wall each side" is clearer for a designer and simpler for the code.
 - The stopping rule worked: three rounds, the last finding only narrow medium issues.
+
+### 28. Facade sun (MT-15): turning "not calculated" into a number
+**Action:** Added `facade_sun.py`: sample points every 3 m along every wall, at the middle of each
+height band, 0.1 m outside the wall. A point is lit when the sun is in front of the wall and no
+building (neighbours or the option's own blocks) rises above it in the sun's direction. At height
+z that is the same ground-shadow test with every building's height reduced by z, so it reuses the
+already-tested shadow code. 0.18 s per option.
+**Checked with answers from geometry alone:** on a lone box in December the north wall gets 0 h
+and the south wall gets the whole day (the winter sun rises south of east). In June the north wall
+gets exactly the hours when the sun is north of east-west (about 7 h). A tall building to the south
+cuts the south wall's winter sun by more than 75%.
+**Mistake:** my first June test guessed "between 2 and 5 h". The code said 7 h, and the code was
+right. The fixed test computes the expected value from the sun's position instead of guessing.
+**Effect:** strategies R1 (south overhangs), R2 (east/west screens) and R6 (Trombe wall) now
+quote measured wall sun with context, instead of listing "facade exposure not calculated" as missing.
+The study graph knows strategies read these values, so they rerun when wall sun changes.
+**Lesson:** Prefer test expectations derived from an independent calculation over remembered
+numbers. A guessed range is a belief, not a check.

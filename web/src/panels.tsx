@@ -231,6 +231,9 @@ export function OptionPanel({ view, solarDay, onSolarDay, onPin, pinned, onRhino
       <Section title="Facade & envelope">
         {['facade_N', 'facade_E', 'facade_S', 'facade_W', 'facade_lot_line', 'roof_area', 'court_width', 'court_hw', 'bar_gap']
           .map((k) => { const x = metric(m?.metrics, k); return x ? <MetricRow key={k} m={x} /> : null })}
+        <div className="dim" style={{ marginTop: 6 }}>Direct sun on walls, with context (clear sky)</div>
+        {['jun21', 'dec21'].flatMap((d) => ['S', 'E', 'W', 'N'].map((f) => metric(s?.metrics, `facade_sun_${f}_${d}`)))
+          .map((x) => (x ? <MetricRow key={x.key} m={x} /> : null))}
       </Section>
 
       <Section title="Strategies" aside="conditions → action → mechanism → check">
