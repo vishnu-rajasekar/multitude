@@ -26,6 +26,7 @@ Development with hot reload: run the API as above and `cd web && pnpm dev` (Vite
 ```sh
 scripts/check.sh          # lint, tests, contract drift, web build, evals
 scripts/check.sh --fast   # what the pre-commit hook runs
+scripts/check.sh --ui     # everything, plus drive the built app in headless Chrome (needs Chrome)
 uv run python evals/run_evals.py   # evals only; report in evals/report.md
 ```
 

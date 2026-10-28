@@ -54,12 +54,15 @@ with sync_playwright() as p:
     page.wait_for_selector(".finding", timeout=60000)
     after = page.locator(".right h2").first.inner_text()
     print("reload restores option:", before == after, "|", after.splitlines()[0])
+    assert before == after, "reload did not restore the shown option"
     # An explore pick made while developing must not inherit locks.
     page.get_by_role("button", name="Explore 40").click()
     page.wait_for_selector(".explore .pick", timeout=60000)
     page.locator(".explore .pick").first.click()
     page.wait_for_timeout(3000)
-    print("explore pick locked masses:", page.locator(".lock.on").count())
+    locked = page.locator(".lock.on").count()
+    print("explore pick locked masses:", locked)
+    assert locked == 0, "an explore pick inherited locks from development mode"
     # Decision sheet for the current option.
     with page.context.expect_page() as info:
         page.get_by_role("button", name="Decision sheet").click()
@@ -69,4 +72,5 @@ with sync_playwright() as p:
     sheet.wait_for_timeout(800)
     sheet.screenshot(path=out / "06-decision-sheet.png", full_page=True)
     print("console errors:", errors or "none")
+    assert not errors, errors
     b.close()
