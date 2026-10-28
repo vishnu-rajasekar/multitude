@@ -19,7 +19,7 @@ spatial verbs, a weather file and a structure screen. Codex review round 4 found
 | Evaluate (MT-23, MT-24) | Climate (TMY3 JFK: degree days, daily range, cool nights, ventilation hours, wind; sun on ground), facade (wall sun by facing, 4 rules), structure (spans, depth, clear height, cores, cantilevers). | `test_climate.py`, `test_structure.py`; eval E8 6/6 |
 | Decide | Comparison table, decision sheet, Rhino bake or download. | `test_sheet.py`; browser check |
 | Study graph | Four studies, each keyed on exactly what it reads. | E8 6/6 (incl. structural system change reruns only structure) |
-| Harness | `scripts/check.sh` (lint, 82 tests, contract drift, web build, 9 evals; `--ui` walks all six pages with hard assertions); pre-commit hook. | hook blocked a long-line commit this session |
+| Harness | `scripts/check.sh` (lint, 85 tests, contract drift, web build, 9 evals; `--ui` walks all six pages with hard assertions); pre-commit hook. | hook blocked a long-line commit this session |
 | Rhino (MT-11, MT-12) | Python client; C# dockable panel hosting the app. | rebuilt plugin still needs a live retest after a Rhino restart |
 
 ## Bugs found and fixed this session
@@ -36,8 +36,8 @@ spatial verbs, a weather file and a structure screen. Codex review round 4 found
   "unassessed". All three East New York demo lots are in this last case (23-344 not encoded).
   Street widths measured from lot polygons, not the official City Map. Street wall location,
   towers, through-lot yards, overlays, special districts and MIH areas not encoded.
-- Recipes (court, bars) do not yet aim at the brief's target floor area or start from the
-  envelope; verbs and hand edits are how the designer gets there.
+- The fill recipe starts from the envelope and meets the target; the court and bar recipes do
+  not aim at the target (they remain for exploring and repair).
 - Verbs: straight extrusions only (no skew, twist, bend, smooth taper).
 - Structure and climate rules are rules of thumb; no energy, daylight or wind comfort model.
 - Rhino: the rebuilt plugin (undo, document targeting, holes) is not yet tested live.
@@ -48,6 +48,6 @@ spatial verbs, a weather file and a structure screen. Codex review round 4 found
 ## Next actions
 
 1. Short Codex round 5 to confirm the round 4 fixes. Brief written (`docs/reviews/codex-review-5-prompt.md`); the first attempt stopped because the Codex account hit its usage limit (resets 29 Oct about 03:04). Retry then; no credits bought.
-2. Recipes as verb sequences that start from the envelope and aim at the target floor area.
+2. Export .3dm and .glb from the browser (MT-27).
 3. Restart Rhino (user) and retest the panel; check one undo per bake.
 4. Case study draft for the application; designers try the demo task.
