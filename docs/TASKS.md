@@ -18,9 +18,9 @@ reviewer for now (no live channel; reviews are run with the Codex CLI and record
 | MT-10 | Portfolio demo and decision sheet | Claude | sheet done; demo write-up next | `/sheet.html`; `test_sheet.py` |
 | MT-11 | Rhino Python client | Claude | done | verified in live Rhino 8 |
 | MT-12 | Rhino dockable panel (C#, hosts the web app) | Claude | done (macOS), fixes pending live test | first build verified live; review fixes built, need Rhino restart to test |
-| MT-13 | Codex review of the repo | Codex (run by Claude) | round 1 done and fixed; round 2 running | `docs/reviews/` |
+| MT-13 | Codex review of the repo | Codex (run by Claude) | 3 rounds done, all findings fixed | `docs/reviews/` |
 | MT-14 | Design repair (minimal change keeping locks) | Claude | done | `service.repair`, `test_repair.py` |
-| MT-15 | Facade sun per elevation | Claude | next | grounds strategies R1, R2, R6 |
+| MT-15 | Facade sun per elevation | Claude | done | `facade_sun.py`, `test_facade_sun.py`; used by strategies R1, R2, R6 |
 
 ## Task record template
 

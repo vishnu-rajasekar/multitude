@@ -4,9 +4,11 @@ Method: sample points along every exterior wall of each elevation band (every SP
 the wall, at the band's mid-height, 0.1 m outside the wall). A point is lit at a time step when
   1. the sun is above the horizon and in front of the wall (angle to the wall's outward normal
      under 90 degrees), and
-  2. no other building rises above the point in the sun's direction. At height z that is the
+  2. no building rises above the point in the sun's direction. At height z that is the
      ground-shadow test with every blocker's height reduced by z (blockers lower than z are
-     ignored). The point's own mass is excluded; other masses of the option count.
+     ignored). The option's own masses count too: the point sits 0.1 m outside its wall and the
+     sun is in front of that wall, so its own block can only shade it where the block really
+     does (an inside corner of an L, for example).
 Clear sky, flat ground, flat roofs, no reflections. This is geometric sun access on the wall, not
 radiation, daylight or overheating.
 """
@@ -53,13 +55,11 @@ def facade_points(option: DesignOption) -> list[dict]:
                     n = max(1, round(L / SPACING_M))
                     for k in range(n):
                         t = (k + 0.5) / n
-                        x = a[0] + dx * L * t + nx * OFFSET_M
-                        y = a[1] + dy * L * t + ny * OFFSET_M
-                        owner = next((i for i in present
-                                      if masses[i][0].distance(shapely.Point(x, y)) < 0.2), None)
-                        out.append({"x": x, "y": y, "z": zmid, "nx": nx, "ny": ny,
+                        out.append({"x": a[0] + dx * L * t + nx * OFFSET_M,
+                                    "y": a[1] + dy * L * t + ny * OFFSET_M,
+                                    "z": zmid, "nx": nx, "ny": ny,
                                     "facing": facing_of(b[0] - a[0], b[1] - a[1]),
-                                    "length": L / n, "dz": z1 - z0, "owner": owner})
+                                    "length": L / n, "dz": z1 - z0})
     return out
 
 
@@ -79,14 +79,10 @@ def facade_sun(option: DesignOption, context: list[tuple[Polygon, float | None]]
         steps = day_steps(day, lat, lon)
         hours = np.zeros(len(pts))
         for z, idx in by_z.items():
-            for owner in {pts[i]["owner"] for i in idx}:
-                sel = [i for i in idx if pts[i]["owner"] == owner]
-                blockers = [(p, h - z) for p, h in known if h > z]
-                blockers += [(p, h - z) for j, (p, h) in enumerate(masses)
-                             if j != owner and h > z]
-                xy = np.array([[pts[i]["x"], pts[i]["y"]] for i in sel])
-                normals = np.array([[pts[i]["nx"], pts[i]["ny"]] for i in sel])
-                hours[sel] = sun_hours_masked(xy, normals, blockers, steps)
+            blockers = [(p, h - z) for p, h in known + masses if h > z]
+            xy = np.array([[pts[i]["x"], pts[i]["y"]] for i in idx])
+            normals = np.array([[pts[i]["nx"], pts[i]["ny"]] for i in idx])
+            hours[idx] = sun_hours_masked(xy, normals, blockers, steps)
         weights = np.array([p["length"] * p["dz"] for p in pts])
         per = {}
         for f in "NESW":

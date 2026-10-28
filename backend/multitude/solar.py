@@ -31,7 +31,7 @@ from shapely.ops import unary_union
 from .contracts import Check, DesignOption, Metric, StudyRun
 from .geometry import to_polygon
 
-ADAPTER_VERSION = "solar/0.3.0"
+ADAPTER_VERSION = "solar/0.4.0"
 TZ = ZoneInfo("America/New_York")
 STEP_MIN = 15
 GRID_M = 2.0
@@ -132,8 +132,16 @@ def grid_points(region: Polygon, spacing: float = GRID_M) -> np.ndarray:
     return np.column_stack([gx[inside], gy[inside]])
 
 
+def sun_hours_masked(points: np.ndarray, normals: np.ndarray,
+                     blockers: list[tuple[Polygon, float]],
+                     steps: list[tuple[datetime, float, float]]) -> np.ndarray:
+    """Sun hours for points on walls: lit only when the sun is in front of the wall."""
+    return sun_hours(points, blockers, steps, normals)
+
+
 def sun_hours(points: np.ndarray, blockers: list[tuple[Polygon, float]],
-              steps: list[tuple[datetime, float, float]]) -> np.ndarray:
+              steps: list[tuple[datetime, float, float]],
+              normals: np.ndarray | None = None) -> np.ndarray:
     """Direct sun hours per point. A point is lit when no blocker's shadow contains it.
 
     Convex footprints (most buildings) are handled in one vectorised call per time step: their
@@ -185,6 +193,9 @@ def sun_hours(points: np.ndarray, blockers: list[tuple[Polygon, float]],
                 shades.append(polys[i])
             shades += list(shapely.polygons(np.concatenate(quads)))
         lit = np.ones(len(points), dtype=bool)
+        if normals is not None:  # wall points: the sun must be in front of the wall
+            sun_xy = np.array([math.sin(math.radians(az)), math.cos(math.radians(az))])
+            lit &= normals @ sun_xy > 1e-9
         if shades:
             hit = shapely.STRtree(shades).query(pts, predicate="intersects")[0]
             lit[hit] = False
@@ -253,6 +264,19 @@ def run_solar(option: DesignOption, site: Polygon, context: list[tuple[Polygon, 
             assessment="fail", value=float(unknown_h), unit="buildings", kind="source",
             basis="NYC building footprints", explanation=f"{unknown_h} nearby buildings have no "
             "height and were left out, so shade may be underestimated."))
+    if option.generated and option.masses:
+        from .facade_sun import facade_sun  # imported here: facade_sun builds on this module
+
+        fs = facade_sun(option, ctx, lat, lon, {"jun21": DAYS["jun21"], "dec21": DAYS["dec21"]})
+        data["facade_sun"] = fs
+        for day, d in fs["days"].items():
+            label = DAYS[day].strftime("%d %b")
+            for f, hrs in d["mean_h_by_facing"].items():
+                metrics.append(Metric(
+                    key=f"facade_sun_{f}_{day}", label=f"Sun on {f} walls, {label}", value=hrs,
+                    unit="h", kind="calculated",
+                    note=f"Mean direct sun on {f}-facing walls, area-weighted, with context and "
+                         f"the option's own masses; {fs['points']} wall points, clear sky."))
     return StudyRun(
         study="solar", adapter_version=ADAPTER_VERSION, option_id=option.id,
         input_hash=input_hash, exec_state="ok", runtime_ms=(time.perf_counter() - t0) * 1000,

@@ -15,8 +15,8 @@ from datetime import datetime
 from .contracts import Declared, DesignOption, Finding, StudyRun
 from .solar import TZ, sun_position
 
-ADAPTER_VERSION = "strategies/0.1.0"
-RULES_VERSION = "rules/0.1.0"
+ADAPTER_VERSION = "strategies/0.2.0"
+RULES_VERSION = "rules/0.2.0"
 
 CLIMATE = {
     "koppen": Declared(
@@ -34,7 +34,8 @@ CLIMATE = {
 METRIC_KEYS = ("facade_N", "facade_E", "facade_S", "facade_W", "court_hw", "court_width",
                "coverage", "max_height")
 CHECK_KEYS = ("depth",)
-SOLAR_KEYS = ("sun2h_mar21", "sun2h_dec21")
+SOLAR_KEYS = ("sun2h_mar21", "sun2h_dec21", "facade_sun_S_jun21", "facade_sun_S_dec21",
+              "facade_sun_E_jun21", "facade_sun_W_jun21")
 
 
 def _noon_altitudes(lat: float, lon: float) -> dict[str, float]:
@@ -64,37 +65,54 @@ def run_strategies(option: DesignOption, metrics: dict, checks: dict, solar: dic
                         runtime_ms=(time.perf_counter() - t0) * 1000,
                         assumptions=["No option geometry, so no strategies were evaluated."])
 
+    def hrs(key):
+        v = solar.get(key)
+        return "not calculated" if v is None else f"{v:.1f} h"
+
     # R1 South overhangs ---------------------------------------------------------------
+    s_jun = solar.get("facade_sun_S_jun21")
     add(rule_id="R1-south-overhang", title="Horizontal shading on south facades",
-        applies="pass" if fac["S"] > 0 else "not_applicable", target="S facades",
+        applies="not_applicable" if fac["S"] == 0 else ("unassessed" if s_jun is None else
+                                                        ("pass" if s_jun >= 3 else "fail")),
+        target="S facades",
         conditions=[f"South-facing facade area {fac['S']:.0f} m2 ({fac['S'] / total:.0%})",
+                    f"Sun on south walls: {hrs('facade_sun_S_jun21')} on 21 Jun, "
+                    f"{hrs('facade_sun_S_dec21')} on 21 Dec (calculated, with context). "
+                    "Suggested when summer sun is at least 3 h.",
                     f"Noon sun altitude {noon['jun21']:.0f} deg on 21 Jun, "
                     f"{noon['dec21']:.0f} deg on 21 Dec (calculated)"],
-        missing_inputs=["Obstruction of each facade by context (not calculated)",
-                        "Overheating or cooling-load study"],
+        missing_inputs=["Overheating or cooling-load study"],
         action="Overhangs, balconies or canopies over south windows, sized so the summer noon "
                "sun is blocked and the winter sun reaches the room.",
         mechanism="High summer sun is intercepted by a horizontal projection; low winter sun "
                   "passes under it. A projection of depth D shades a window of height "
                   f"about D x tan({noon['jun21']:.0f} deg) at summer noon.",
-        calculated="Sun altitudes at solar noon and south facade area.",
-        next_check="Facade sun hours by season with context, then an overheating check.",
+        calculated="Sun altitudes at solar noon, south facade area, and direct sun hours on the "
+                   "south walls with context.",
+        next_check="An overheating check for south-facing homes.",
         source="Passive solar shading principle, e.g. yourhome.gov.au/passive-design/shading "
                "(southern hemisphere guide: read north as south).")
 
     # R2 East / west fins -----------------------------------------------------------
     ew = fac["E"] + fac["W"]
+    ew_sun = [v for v in (solar.get("facade_sun_E_jun21"), solar.get("facade_sun_W_jun21"))
+              if v is not None]
     add(rule_id="R2-east-west-screens", title="Vertical fins or adjustable screens east and west",
-        applies="pass" if ew > 0.25 * total else "not_applicable", target="E and W facades",
+        applies="not_applicable" if ew <= 0.25 * total else (
+            "unassessed" if not ew_sun else ("pass" if max(ew_sun) >= 3 else "fail")),
+        target="E and W facades",
         conditions=[f"East + west facade area {ew:.0f} m2 ({ew / total:.0%} of facade)",
+                    f"Sun on east walls {hrs('facade_sun_E_jun21')}, west walls "
+                    f"{hrs('facade_sun_W_jun21')} on 21 Jun (calculated, with context). "
+                    "Suggested when either gets at least 3 h.",
                     "Morning and afternoon sun is low, so horizontal overhangs do little"],
-        missing_inputs=["Hourly facade exposure", "Views and privacy requirements"],
+        missing_inputs=["Views and privacy requirements"],
         action="Vertical fins, deep reveals or operable external screens on east and west "
                "windows; keep glazing ratios moderate.",
         mechanism="Low-angle sun from the east or west is blocked by vertical elements angled "
                   "toward it; operable screens keep views when the sun is elsewhere.",
-        calculated="Facade area by facing.",
-        next_check="Hourly sun on each facade for June and September.",
+        calculated="Facade area by facing and direct sun hours on east and west walls.",
+        next_check="Glare and overheating check for west-facing homes in summer.",
         source="Standard shading geometry; see IEA SHC Task 63 solar planning guidance.")
 
     # R3 Court as sunny shared space -----------------------------------------------
@@ -150,15 +168,17 @@ def run_strategies(option: DesignOption, metrics: dict, checks: dict, solar: dic
     # R6 Trombe wall -----------------------------------------------------------------
     add(rule_id="R6-trombe-wall", title="Trombe wall on south facade",
         applies="unassessed", target="S facades",
-        conditions=[f"South facade area {fac['S']:.0f} m2"],
-        missing_inputs=["Heating demand", "Winter sun on the facade with context",
-                        "Summer overheating control", "Conflict with windows of homes"],
+        conditions=[f"South facade area {fac['S']:.0f} m2",
+                    f"Winter sun on south walls: {hrs('facade_sun_S_dec21')} on 21 Dec "
+                    "(calculated, with context)"],
+        missing_inputs=["Heating demand", "Summer overheating control",
+                        "Conflict with windows of homes"],
         action="Not suggested yet. Consider only on a south wall with good winter sun and few "
                "windows, with summer venting.",
         mechanism="Dark mass wall behind glazing stores winter solar gain and releases it to "
                   "the room later in the day.",
-        calculated="South facade area only.",
-        next_check="Facade winter sun hours, then a heating-demand estimate.",
+        calculated="South facade area and winter sun hours on south walls.",
+        next_check="A heating-demand estimate from an NYC weather file.",
         source="IEA SHC Task 63 passive solar systems overview.")
 
     # R7 Glazing ratio starting points by facing (EWS) ---------------------------------
