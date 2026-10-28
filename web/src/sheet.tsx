@@ -31,7 +31,8 @@ interface Sheet {
   }
   runs: Partial<Record<'metrics' | 'solar' | 'strategies', StudyRun>>
   freshness: Record<string, string>
-  alternatives: { id: string; family: string; floors: number; depth_m: number; locks: number; far: number | null; units_est: number | null; coverage: number | null; sun2h_mar21: number | null; fails: string[] }[]
+  exec_state: Record<string, { state: string; error: string | null }>
+  alternatives: { id: string; family: string; floors: number; depth_m: number; locks: number; far: number | null; units_est: number | null; coverage: number | null; sun2h_mar21: number | null; fails: string[]; problems: string[] }[]
   unknowns: string[]
 }
 
@@ -128,13 +129,13 @@ function SheetPage() {
           <p>Lot polygon {fmt(d.site.site_area_m2, 'm2')} (PLUTO record {fmt(d.site.pluto_lot_area_m2, 'm2')}) · PLUTO {d.site.pluto_version} · {d.crs}, local origin {d.local_origin.x}, {d.local_origin.y}</p>
           <h3>Alternatives considered</h3>
           <table>
-            <thead><tr><th>option</th><th>family</th><th>st</th><th>FAR</th><th>homes</th><th>cover</th><th>2h sun</th><th>fails</th></tr></thead>
+            <thead><tr><th>option</th><th>family</th><th>st</th><th>FAR</th><th>homes</th><th>cover</th><th>2h sun</th><th>fails</th><th>study problems</th></tr></thead>
             <tbody>
               {d.alternatives.map((a) => (
                 <tr key={a.id} className={a.id === d.option.id ? 'sel' : ''}>
                   <td>{a.id}{a.id === d.option.id ? ' ◀' : ''}</td><td>{a.family}{a.locks ? ` (${a.locks} locked)` : ''}</td><td>{a.floors}</td>
                   <td>{fmt(a.far, 'ratio')}</td><td>{fmt(a.units_est, 'count')}</td><td>{fmt(a.coverage, 'ratio', 'coverage')}</td>
-                  <td>{fmt(a.sun2h_mar21, 'ratio', 'sun2h_mar21')}</td><td>{a.fails.join(', ') || 'none'}</td>
+                  <td>{fmt(a.sun2h_mar21, 'ratio', 'sun2h_mar21')}</td><td>{a.fails.join(', ') || 'none'}</td><td>{a.problems.join(', ') || 'none'}</td>
                 </tr>
               ))}
             </tbody>
@@ -144,7 +145,12 @@ function SheetPage() {
         </div>
         <div>
           <h3>Studies</h3>
-          <div className="studies">{Object.entries(d.freshness).map(([k, v]) => <span key={k}>{k} <Chip state={v} /></span>)}</div>
+          <div className="studies">{Object.entries(d.freshness).map(([k, v]) => (
+            <span key={k}>{k} <Chip state={v} />{d.exec_state[k]?.state === 'error' ? <Chip state="error" /> : null}</span>
+          ))}</div>
+          {Object.entries(d.exec_state).filter(([, v]) => v.state === 'error').map(([k, v]) => (
+            <p key={k} className="warn">{k} did not run: {v.error}. Its numbers are missing, not zero.</p>
+          ))}
           <h3>Metrics</h3>
           {pick.map((k) => { const x = m?.metrics.find((y) => y.key === k); return x ? <MetricRow key={k} m={x} /> : null })}
           {d.runs.solar?.metrics.filter((x) => x.key.endsWith('mar21')).map((x) => <MetricRow key={x.key} m={x} />)}

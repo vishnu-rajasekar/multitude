@@ -272,3 +272,22 @@ considered. It is what a design team would file at the end of RIBA Stage 1 or 2.
 own findings as fixed, partial or wrong, and check my response document for overclaiming.
 **Lesson:** Review, fix, re-review is a loop with a stopping rule: stop when a round finds nothing
 new and serious, not after a fixed number of rounds.
+
+### 26. Round two: my fixes had bugs too
+**Result:** Codex confirmed 12 of 15 fixes, called 3 partial, and found 5 new problems. Two came
+straight from my round-one fixes: my new court measurement filled in (erased) any court 12 m wide
+or less, which is the default minimum, and my fast shadow code forgot that courtyard walls shade
+their own court. It also caught three places where my response document claimed more than I had
+shown, for example "every async result is guarded" when two were not.
+**What I did:** Same loop. Reproduce, fix, add a regression test from Codex's own control case
+(6 more tests, 38 in total), correct the document, rerun everything.
+**An eval changed meaning:** facade areas now use the real stored building heights. So changing
+the brief's floor height no longer changes facades, and strategies correctly stay current. Eval
+E8 had expected them to rerun (entry 18). That expectation was right for the old formula and wrong
+for the new one, so I updated it and wrote down why.
+**Lessons:**
+- Fixes are new code and need the same review as the original.
+- Write claims in the response document as narrowly as the evidence. "Option and brief results are
+  guarded" was true; "every async result" was not.
+- Expectations in evals encode a model of the system. When the model changes on purpose, update
+  the expectation *and* record the reason, or the eval history becomes unreadable.

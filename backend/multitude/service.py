@@ -13,7 +13,7 @@ from datetime import UTC, datetime
 from functools import lru_cache
 from pathlib import Path
 
-from shapely.geometry import Point, Polygon
+from shapely.geometry import Point
 
 from . import graph
 from .contracts import (
@@ -29,7 +29,7 @@ from .contracts import (
 from .data.nyc import ROOT
 from .geometry import from_geojson, to_polygon
 from .grammar import generate, option_id
-from .metrics import level_unions, run_metrics
+from .metrics import run_metrics, volume_difference
 from .sites import candidates, context_buildings, local_to_wgs84, site_polygon, study_area
 
 PROJECTS_DIR = ROOT / "data" / "projects"
@@ -155,6 +155,16 @@ def freshness(pid: str) -> dict[str, dict[str, str]]:
 def set_compare(pid: str, option_ids: list[str]) -> Project:
     p = get(pid)
     p.compare = [o for o in option_ids if o in p.options][:4]
+    save(p)
+    return p
+
+
+def select(pid: str, oid: str) -> Project:
+    """Record which option the designer is looking at, so a reload restores it."""
+    p = get(pid)
+    if oid not in p.options:
+        raise KeyError(oid)
+    p.selected = oid
     save(p)
     return p
 
@@ -340,10 +350,10 @@ def repair(pid: str, oid: str, locks: list[str] | None = None, max_evals: int = 
 
     Searches a declared finite neighbourhood of the option's parameters (fewer or equal storeys,
     depth within 2 m, roof step and passage choices). If every point is evaluated, "nothing
-    found" is a true statement about that neighbourhood. Disruption compares built volume level
-    by level: the sum over storeys of the area that differs (symmetric difference of the two
-    storey outlines), divided by the original GFA. Removing a whole storey of a 5-storey block
-    is about 0.2; moving nothing is 0.
+    found" is a true statement about that neighbourhood. Disruption is the built volume that
+    differs between the two options (compared in physical elevation bands, so height changes
+    count), divided by the original volume. Removing the top storey of a 5-storey block is
+    about 0.2; changing nothing is 0.
     """
     p = get(pid)
     base = p.options[oid]
@@ -373,7 +383,6 @@ def repair(pid: str, oid: str, locks: list[str] | None = None, max_evals: int = 
         if key not in seen:
             seen.add(key)
             grid.append(prm)
-    base_levels = level_unions(base)
     base_gfa = run_metrics(base, site, p.brief, "repair")
     base_gfa = next(m.value for m in base_gfa.metrics if m.key == "gfa")
     evaluated, rows, seen_geom = 0, [], set()
@@ -387,13 +396,8 @@ def repair(pid: str, oid: str, locks: list[str] | None = None, max_evals: int = 
         fails = [c.key for c in m.checks if c.assessment == "fail"]
         if fails:
             continue
-        new_levels = level_unions(opt)
-        diff = 0.0
-        for k in range(max(len(base_levels), len(new_levels))):
-            a = base_levels[k] if k < len(base_levels) else Polygon()
-            b = new_levels[k] if k < len(new_levels) else Polygon()
-            diff += a.symmetric_difference(b).area
-        disruption = diff / base_gfa if base_gfa else None
+        diff, base_vol = volume_difference(base, opt)
+        disruption = diff / base_vol if base_vol else None
         gfa = next(x.value for x in m.metrics if x.key == "gfa")
         changes = [f"{_LABEL.get(k, k)} {_show(getattr(bp, k))}→{_show(getattr(prm, k))}"
                    for k in DesignParams.model_fields
@@ -414,7 +418,8 @@ def repair(pid: str, oid: str, locks: list[str] | None = None, max_evals: int = 
                          f"family '{base.family}' and {len(locks)} lock(s) kept",
         "size": len(grid), "evaluated": evaluated, "exhaustive": exhaustive,
         "passing": len(rows), "runtime_ms": (time.perf_counter() - t0) * 1000,
-        "disruption": "built volume that differs, level by level, as a share of original GFA",
+        "disruption": "built volume that differs (by physical height) as a share of the "
+                      "original volume",
         "checks_used": "metrics checks (FAR cap, height, depth, inside lot, overlap, spacing, "
                        "locks). The sun study is not rerun for each candidate.",
         "statement": ("No passing variant exists in this neighbourhood." if exhaustive

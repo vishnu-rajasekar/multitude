@@ -37,10 +37,14 @@ def sheet_payload(pid: str, oid: str) -> dict:
         m = {x.key: x.value for x in r["metrics"].metrics} if "metrics" in r else {}
         s = {x.key: x.value for x in r["solar"].metrics} if "solar" in r else {}
         fails = [c.key for run in r.values() for c in run.checks if c.assessment == "fail"]
+        fresh = service.freshness(pid).get(o_id, {})
+        # Execution problems are reported separately from failed checks, never as "none".
+        problems = [f"{k} error" for k, run in r.items() if run.exec_state == "error"]
+        problems += [f"{k} {v}" for k, v in fresh.items() if v != "current"]
         return {"id": o_id, "family": o.family, "floors": o.params.floors,
                 "depth_m": o.params.depth_m, "locks": len(o.locks), "far": m.get("far"),
                 "units_est": m.get("units_est"), "coverage": m.get("coverage"),
-                "sun2h_mar21": s.get("sun2h_mar21"), "fails": fails}
+                "sun2h_mar21": s.get("sun2h_mar21"), "fails": fails, "problems": problems}
 
     considered = list(dict.fromkeys([*p.compare, oid]))
     return {
@@ -62,6 +66,7 @@ def sheet_payload(pid: str, oid: str) -> dict:
             "sun_mar21": sun,
         },
         "runs": {k: r.model_dump(exclude={"data"}) for k, r in runs.items()},
+        "exec_state": {k: {"state": r.exec_state, "error": r.error} for k, r in runs.items()},
         "freshness": service.freshness(pid).get(oid, {}),
         "alternatives": [summary(o) for o in considered if o in p.options],
         "unknowns": [

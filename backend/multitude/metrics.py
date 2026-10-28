@@ -26,8 +26,7 @@ from shapely.ops import unary_union
 from .contracts import Brief, Check, DesignOption, Metric, StudyRun
 from .geometry import facing_of, mass_depth, polygons, to_polygon
 
-ADAPTER_VERSION = "metrics/0.2.0"
-COURT_CLOSING_M = 6.0  # gaps up to 12 m (passages) are closed when finding the court
+ADAPTER_VERSION = "metrics/0.3.0"
 
 
 def level_unions(option: DesignOption) -> list[Polygon]:
@@ -42,16 +41,56 @@ def level_unions(option: DesignOption) -> list[Polygon]:
     return out
 
 
+def height_bands(option: DesignOption) -> list[tuple[Polygon, float, float]]:
+    """(union of masses present, band bottom, band top) for each elevation band.
+
+    Bands run between every distinct base and top height, so masses of different physical
+    heights (for example a locked wing built at an older floor height) are measured exactly.
+    """
+    ms = [(to_polygon(m.footprint), m.base_m, m.base_m + m.height_m) for m in option.masses]
+    zs = sorted({z for _, b, t in ms for z in (b, t)})
+    out = []
+    for z0, z1 in zip(zs[:-1], zs[1:], strict=True):
+        present = [p for p, b, t in ms if b <= z0 + 1e-9 and t >= z1 - 1e-9]
+        if present and z1 - z0 > 1e-9:
+            out.append((unary_union(present), z0, z1))
+    return out
+
+
+def volume_difference(a: DesignOption, b: DesignOption) -> tuple[float, float]:
+    """(volume that differs between a and b, volume of a), both in m3, from physical heights.
+
+    Uses elevation bands from both options, so a mass that is taller or shorter counts even when
+    its storey count is the same.
+    """
+    def solids(o):
+        return [(to_polygon(m.footprint), m.base_m, m.base_m + m.height_m) for m in o.masses]
+
+    sa, sb = solids(a), solids(b)
+    zs = sorted({z for _, lo, hi in sa + sb for z in (lo, hi)})
+    diff = vol_a = 0.0
+    for z0, z1 in zip(zs[:-1], zs[1:], strict=True):
+        ua = unary_union([p for p, lo, hi in sa if lo <= z0 + 1e-9 and hi >= z1 - 1e-9])
+        ub = unary_union([p for p, lo, hi in sb if lo <= z0 + 1e-9 and hi >= z1 - 1e-9])
+        diff += ua.symmetric_difference(ub).area * (z1 - z0)
+        vol_a += ua.area * (z1 - z0)
+    return diff, vol_a
+
+
 def gfa(option: DesignOption) -> float:
     return sum(u.area for u in level_unions(option))
 
 
-def facade_by_facing(option: DesignOption, ftf: float, site: Polygon) -> tuple[dict, float]:
-    """Facade area (m2) per facing, and the part of it that lies on the lot line."""
+def facade_by_facing(option: DesignOption, site: Polygon) -> tuple[dict, float]:
+    """Facade area (m2) per facing, and the part of it that lies on the lot line.
+
+    Wall length of each elevation band's outline times the band's physical height.
+    """
     areas = {"N": 0.0, "E": 0.0, "S": 0.0, "W": 0.0}
     on_lot_line = 0.0
     edge = site.exterior.buffer(0.05)
-    for u in level_unions(option):
+    for u, z0, z1 in height_bands(option):
+        dz = z1 - z0
         for poly in polygons(u):
             # orient() makes the exterior CCW and holes CW, so for every ring the right-hand
             # normal points away from the building: outward, or into the court for holes.
@@ -62,13 +101,13 @@ def facade_by_facing(option: DesignOption, ftf: float, site: Polygon) -> tuple[d
                     L = math.dist(a, b)
                     if L < 1e-6:
                         continue
-                    areas[facing_of(b[0] - a[0], b[1] - a[1])] += L * ftf
+                    areas[facing_of(b[0] - a[0], b[1] - a[1])] += L * dz
                     # Only the part of the wall that actually runs along the lot line counts.
                     # A wall meeting the lot line at an angle touches the tolerance band for a
                     # few centimetres; ignore overlaps shorter than 0.2 m.
                     along = LineString([a, b]).intersection(edge).length
                     if along >= 0.2:
-                        on_lot_line += along * ftf
+                        on_lot_line += along * dz
     return areas, on_lot_line
 
 
@@ -116,7 +155,7 @@ def run_metrics(option: DesignOption, site: Polygon, brief: Brief, input_hash: s
     M("units_est", "Homes (estimate)", units, "count", "rule_of_thumb",
       f"GFA x {n2g} net-to-gross / {a_unit} m2 average home. Not a unit layout.")
 
-    facades, lot_line = facade_by_facing(option, ftf, site)
+    facades, lot_line = facade_by_facing(option, site)
     for f in ("N", "E", "S", "W"):
         M(f"facade_{f}", f"Facade area facing {f}", facades[f], "m2", "geometric",
           "Includes court walls. Openings not deducted.")
@@ -168,16 +207,20 @@ def run_metrics(option: DesignOption, site: Polygon, brief: Brief, input_hash: s
         kind="geometric", basis="Hard rule", explanation="Overlapping masses would double count."))
 
     if option.family == "court":
-        # Close gaps up to 2 x COURT_CLOSING_M so a court opened by a passage is still found.
-        closed = footprint.buffer(COURT_CLOSING_M, join_style="mitre").buffer(
-            -COURT_CLOSING_M, join_style="mitre")
-        court = [h for p in polygons(closed) for h in p.interiors]
+        # Use the enclosed court if there is one. Only when a passage was opened, close a gap
+        # of the passage width (no wider), so narrow courts are never filled in.
+        court = [h for p in polygons(footprint) for h in p.interiors]
+        opened = any(t.op == "open_passage" and t.applied for t in option.trace)
+        if not court and opened:
+            r = option.params.passage_width_m / 2 + 0.25
+            closed = footprint.buffer(r, join_style="mitre").buffer(-r, join_style="mitre")
+            court = [h for p in polygons(closed) for h in p.interiors]
         need = brief.min_court_width_m.value
         if court:
             cpoly = Polygon(max(court, key=lambda r: Polygon(r).area))
             w = 2 * shapely.maximum_inscribed_circle(cpoly, 0.05).length
             M("court_area", "Court area", cpoly.area, "m2", "geometric",
-              "Space enclosed by the wings, with passages up to 12 m closed.")
+              "Space enclosed by the wings; a passage is closed for measurement only.")
             M("court_width", "Court clear width", w, "m", "geometric",
               "Diameter of the largest circle that fits in the court.")
             M("court_hw", "Court height / width", top_h / w if w else None, "ratio", "geometric",
