@@ -19,9 +19,11 @@ public class MultitudePanel : Panel
 {
     private readonly WebView _web = new();
     private readonly Label _status = new() { Text = "Connecting to Multitude…" };
+    private readonly uint _docSerial;
 
     public MultitudePanel(uint documentSerialNumber)
     {
+        _docSerial = documentSerialNumber;
         _web.DocumentLoading += OnDocumentLoading;
         var retry = new Button { Text = "Retry" };
         retry.Click += (_, _) => Connect();
@@ -69,6 +71,9 @@ public class MultitudePanel : Panel
         var pid = q["pid"] ?? "";
         var oid = q["oid"] ?? "";
         _status.Text = $"Baking {oid}…";
+        // Bake into the document this panel belongs to, captured now, not whichever document
+        // happens to be active when the download finishes.
+        var serial = _docSerial != 0 ? _docSerial : RhinoDoc.ActiveDoc?.RuntimeSerialNumber ?? 0;
         Task.Run(() =>
         {
             try
@@ -76,8 +81,8 @@ public class MultitudePanel : Panel
                 var payload = Baker.Fetch(pid, oid);
                 RhinoApp.InvokeOnUiThread(new Action(() =>
                 {
-                    var doc = RhinoDoc.ActiveDoc;
-                    var msg = doc is null ? "No active Rhino document" : Baker.Bake(doc, payload);
+                    var doc = RhinoDoc.FromRuntimeSerialNumber(serial);
+                    var msg = doc is null ? "The Rhino document was closed; nothing baked" : Baker.Bake(doc, payload);
                     RhinoApp.WriteLine("Multitude: " + msg);
                     _status.Text = msg;
                 }));
