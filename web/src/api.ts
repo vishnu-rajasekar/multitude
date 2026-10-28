@@ -1,6 +1,6 @@
 // Typed client for the Multitude API. Types come from the generated contract.
 import type {
-  Brief, DesignOption, DesignParams, Project, RefreshInfo, SiteAppraisal, SiteSummary, StudyRun,
+  Brief, DesignOption, DesignParams, Mass, Project, RefreshInfo, SiteAppraisal, SiteSummary, StudyRun,
   ZoningAnalysis,
 } from './contract/types'
 
@@ -33,6 +33,11 @@ export interface PreparedSite {
 }
 
 export type Track = 'standard' | 'qualifying_affordable'
+
+export interface LocalSite {
+  site: [number, number][][]
+  context: { footprint: [number, number][][]; height_m: number | null }[]
+}
 
 export interface OptionView {
   option: DesignOption
@@ -109,6 +114,9 @@ export const api = {
   studyArea: () => call<StudyArea>('GET', '/study-area'),
   city: () => call<Fc>('GET', '/city/candidates'),
   prepare: (bbl: string) => call<PreparedSite>('POST', `/sites/${bbl}/prepare`),
+  local: (bbl: string) => call<LocalSite>('GET', `/sites/${bbl}/local`),
+  manual: (pid: string, masses: Mass[], parent_id: string | null, note: string) =>
+    call<OptionView>('POST', `/projects/${pid}/options/manual`, { masses, parent_id, note }),
   zoning: (bbl: string, track: Track) => call<ZoningView>('GET', `/sites/${bbl}/zoning?track=${track}`),
   appraisal: (brief?: Brief) => call<SiteAppraisal[]>('POST', '/sites/appraisal', brief),
   projects: () => call<{ id: string; name: string; site_bbl: string; options: number }[]>('GET', '/projects'),

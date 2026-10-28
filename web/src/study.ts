@@ -5,10 +5,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   api, type ExploreResult, type Fc, type OptionView, type PreparedSite, type RepairResult, type Track,
-  type ZoningView,
+  type LocalSite, type ZoningView,
 } from './api'
 import { rhinoHost, sendToHost } from './bridge'
-import type { Brief, DesignParams, RefreshInfo } from './contract/types'
+import type { Brief, DesignParams, Mass, RefreshInfo } from './contract/types'
 
 export const DEFAULT_PARAMS: DesignParams = {
   family: 'court', floors: 5, depth_m: 10, edge_offset_m: 0, passage_side: null, passage_width_m: 6,
@@ -46,6 +46,9 @@ export function useStudy() {
   const [saved, setSaved] = useState<{ id: string; name: string; site_bbl: string; options: number }[]>([])
   const [site, setSite] = useState<PreparedSite | null>(null)
   const [zoning, setZoning] = useState<ZoningView | null>(null)
+  const [local, setLocal] = useState<LocalSite | null>(null)
+  // Bumped when a different option is loaded (not on hand edits), so viewport undo restarts.
+  const [epoch, setEpoch] = useState(0)
   const [pid, setPid] = useState<string | null>(null)
   const [brief, setBrief] = useState<Brief | null>(null)
   const [savedBrief, setSavedBrief] = useState('')
@@ -94,8 +97,10 @@ export function useStudy() {
     const s = site?.site.bbl === bbl ? site : await api.prepare(bbl)
     const p = await api.createProject(`Study · ${s.site.address ?? bbl}`, bbl)
     if (ticket !== latest.current) return
-    live.current = p.id; setPid(p.id); setSite(s); setZoning(s.zoning)
-    setBrief(p.brief); setSavedBrief(JSON.stringify(p.brief))
+    const loc = await api.local(bbl)
+    if (ticket !== latest.current) return
+    live.current = p.id; setPid(p.id); setSite(s); setZoning(s.zoning); setLocal(loc)
+    setBrief(p.brief); setSavedBrief(JSON.stringify(p.brief)); setEpoch((n) => n + 1)
     setPageState('rules'); writeUrl('rules', p.id)
   }), [run, site])
 
@@ -109,9 +114,9 @@ export function useStudy() {
       Promise.all(p.compare.map((o) => api.option(id, o))),
       p.selected ? api.option(id, p.selected) : Promise.resolve(null),
     ])
-    const z = await api.zoning(p.site_bbl, p.brief.housing_track)
+    const [z, loc] = await Promise.all([api.zoning(p.site_bbl, p.brief.housing_track), api.local(p.site_bbl)])
     if (ticket !== latest.current) return
-    live.current = id; setPid(id); setSite(s); setZoning(z)
+    live.current = id; setPid(id); setSite(s); setZoning(z); setLocal(loc); setEpoch((n) => n + 1)
     setBrief(p.brief); setSavedBrief(JSON.stringify(p.brief)); setCompare(views)
     if (sel) { setView(sel); setParams(sel.option.params); setLocks(sel.option.locks) }
     const pg = toPage ?? readUrl().page
@@ -132,7 +137,7 @@ export function useStudy() {
     const develop = intent === 'develop' && view
     const v = await api.generate(pid, p, develop ? locks : [], develop ? view.option.id : null)
     if (!current(pid) || ticket !== choice.current) return
-    setView(v); setSelectedMass(null); setRepair(null); setParams(p)
+    setView(v); setSelectedMass(null); setRepair(null); setParams(p); setEpoch((n) => n + 1)
     setLocks(v.option.masses.filter((m) => m.locked).map((m) => m.id))
     setCompare((cs) => cs.map((c) => (c.option.id === v.option.id ? v : c)))
   })
@@ -169,7 +174,15 @@ export function useStudy() {
     if (!current(pid) || ticket !== choice.current) return
     await api.select(pid, id)
     if (!current(pid) || ticket !== choice.current) return
-    setView(v); setParams(v.option.params); setLocks(v.option.locks)
+    setView(v); setParams(v.option.params); setLocks(v.option.locks); setEpoch((n) => n + 1)
+  })
+
+  /** Save masses edited by hand in the viewport as a new option (studies rerun on the server). */
+  const manualEdit = (masses: Mass[], note: string) => pid && run('saving edit', async () => {
+    const ticket = ++choice.current
+    const v = await api.manual(pid, masses, view?.option.id ?? null, note)
+    if (!current(pid) || ticket !== choice.current) return
+    setView(v); setLocks(v.option.locks); setRepair(null); setMode('develop')
   })
 
   const runExplore = () => pid && run('exploring', async () => {
@@ -198,7 +211,7 @@ export function useStudy() {
     page, go, city, saved, refreshSaved, site, zoning, pid, brief, setBrief, savedBrief, params, setParams,
     mode, setMode, view, locks, selectedMass, setSelectedMass, explore, compare, repair, briefRefresh,
     busy, error, setError, preview, startStudy, openProject, generate, applyBrief, setTrack, toggleLock,
-    saveCompare, pin, openOption, runExplore, runRepair, rhino, sheet, rhinoHost,
+    saveCompare, pin, openOption, manualEdit, local, epoch, runExplore, runRepair, rhino, sheet, rhinoHost,
   }
 }
 

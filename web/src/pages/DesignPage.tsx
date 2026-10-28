@@ -1,15 +1,28 @@
 // Use case: shape options. The model in 3D, the recipe, locks, and a short verdict per option.
-import type { DesignParams } from '../contract/types'
+import { useCallback, useMemo, useState } from 'react'
+import type { DesignParams, Mass } from '../contract/types'
 import { fmt, metric } from '../format'
 import { MapView } from '../MapView'
 import type { Study } from '../study'
 import { CheckRow, Chip, Seg } from '../ui'
+import { Viewport } from '../viewport/Viewport'
+import type { SceneData } from '../viewport/engine'
 import { Empty } from './RulesPage'
 
 type Side = NonNullable<DesignParams['passage_side']>
 const SIDES: [Side | null, string][] = [[null, 'none'], ['N', 'N'], ['E', 'E'], ['S', 'S'], ['W', 'W']]
 
 export function DesignPage({ s }: { s: Study }) {
+  const [canvas, setCanvas] = useState<'model' | 'map'>('model')
+  const [sel, setSel] = useState<string[]>([])
+  const scene = useMemo<SceneData | null>(() => (s.local ? {
+    site: s.local.site, context: s.local.context,
+    envelope: (s.zoning?.analysis.envelope ?? []).map((t) => ({ footprint: t.footprint as [number, number][][], base_m: t.base_m, top_m: t.top_m })),
+  } : null), [s.local, s.zoning])
+  const masses = useMemo(() => s.view?.option.masses ?? [], [s.view])
+  const { manualEdit, setSelectedMass } = s
+  const onCommit = useCallback((ms: Mass[], note: string) => manualEdit(ms, note), [manualEdit])
+  const onSelect = useCallback((ids: string[]) => { setSel(ids); setSelectedMass(ids[0] ?? null) }, [setSelectedMass])
   if (!s.site || !s.pid) return <Empty go={() => s.go('site')} />
   const p = s.params
   const set = <K extends keyof DesignParams>(k: K, v: DesignParams[K]) => s.setParams({ ...p, [k]: v })
@@ -23,9 +36,20 @@ export function DesignPage({ s }: { s: Study }) {
   return (
     <div className="page">
       <div className="canvas">
-        <MapView context={s.site.context} siteBbl={s.site.site.bbl} masses={v?.geojson ?? null}
-          envelope={s.zoning?.envelope_geojson} selectedMass={s.selectedMass} onSelectMass={s.setSelectedMass} />
-        <div className="canvas-note">Grey: masses. Dark: locked. Blue: zoning envelope. Click a mass to select it.</div>
+        {canvas === 'model' && scene ? (
+          <Viewport scene={scene} masses={masses as never} optionKey={String(s.epoch)} floorToFloor={s.brief?.floor_to_floor_m ?? 3}
+            onCommit={onCommit as never} onSelect={onSelect} selected={sel} />
+        ) : (
+          <>
+            <MapView context={s.site.context} siteBbl={s.site.site.bbl} masses={v?.geojson ?? null}
+              envelope={s.zoning?.envelope_geojson} selectedMass={s.selectedMass} onSelectMass={s.setSelectedMass} />
+            <div className="canvas-note">Grey: masses. Dark: locked. Blue: zoning envelope. Click a mass to select it.</div>
+          </>
+        )}
+        <div className="canvas-switch">
+          <button type="button" className={canvas === 'model' ? 'on' : ''} onClick={() => setCanvas('model')}>Model</button>
+          <button type="button" className={canvas === 'map' ? 'on' : ''} onClick={() => setCanvas('map')}>Map</button>
+        </div>
       </div>
       <aside className="panel">
         <h1>Shape options</h1>
@@ -75,6 +99,20 @@ export function DesignPage({ s }: { s: Study }) {
               </button>
             ))}
           </details>
+        ) : null}
+
+        {v && v.option.masses.some((m) => sel.includes(m.id)) ? (
+          <div className="props">
+            <h2>Properties</h2>
+            {v.option.masses.filter((m) => sel.includes(m.id)).map((m) => (
+              <dl key={m.id}>
+                <dt>Object</dt><dd>{m.id} · {m.role}{m.locked ? ' · locked' : ''}</dd>
+                <dt>Storeys</dt><dd>{m.floors} ({m.height_m.toFixed(1)} m)</dd>
+                <dt>Base</dt><dd>{m.base_m.toFixed(1)} m</dd>
+              </dl>
+            ))}
+            <p className="note">Gumball: arrows move, boxes scale (blue box = storeys), arc rotates. Or type Floors 6, Lift 1, Copy, Lock, Delete.</p>
+          </div>
         ) : null}
 
         {v ? (
