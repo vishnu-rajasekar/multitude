@@ -221,7 +221,8 @@
     "family": {
      "enum": [
       "court",
-      "bars"
+      "bars",
+      "manual"
      ],
      "type": "string"
     },
@@ -321,7 +322,8 @@
      "default": "court",
      "enum": [
       "court",
-      "bars"
+      "bars",
+      "manual"
      ],
      "type": "string"
     },
@@ -549,7 +551,8 @@
      "enum": [
       "wing",
       "bar",
-      "connector"
+      "connector",
+      "manual"
      ],
      "type": "string"
     }

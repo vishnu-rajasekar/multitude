@@ -33,7 +33,7 @@ ExecState = Literal["ok", "error"]
 # What kind of number this is. Keeps rules of thumb from posing as calculations.
 ValueKind = Literal["geometric", "declared", "rule_of_thumb", "calculated", "source"]
 
-Family = Literal["court", "bars"]
+Family = Literal["court", "bars", "manual"]  # manual: masses drawn or edited by hand
 Facing = Literal["N", "E", "S", "W"]
 
 
@@ -128,7 +128,7 @@ class Mass(BaseModel):
     """One extruded building volume with a stable identifier."""
 
     id: str
-    role: Literal["wing", "bar", "connector"]
+    role: Literal["wing", "bar", "connector", "manual"]
     footprint: PolygonRings
     base_m: float = 0.0
     floors: int
