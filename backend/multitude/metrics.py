@@ -18,14 +18,16 @@ from __future__ import annotations
 import math
 import time
 
-from shapely.geometry import Point, Polygon
+import shapely
+from shapely.geometry import LineString, Polygon
 from shapely.geometry.polygon import orient
 from shapely.ops import unary_union
 
 from .contracts import Brief, Check, DesignOption, Metric, StudyRun
 from .geometry import facing_of, mass_depth, polygons, to_polygon
 
-ADAPTER_VERSION = "metrics/0.1.0"
+ADAPTER_VERSION = "metrics/0.2.0"
+COURT_CLOSING_M = 6.0  # gaps up to 12 m (passages) are closed when finding the court
 
 
 def level_unions(option: DesignOption) -> list[Polygon]:
@@ -61,8 +63,12 @@ def facade_by_facing(option: DesignOption, ftf: float, site: Polygon) -> tuple[d
                     if L < 1e-6:
                         continue
                     areas[facing_of(b[0] - a[0], b[1] - a[1])] += L * ftf
-                    if edge.contains(Point((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)):
-                        on_lot_line += L * ftf
+                    # Only the part of the wall that actually runs along the lot line counts.
+                    # A wall meeting the lot line at an angle touches the tolerance band for a
+                    # few centimetres; ignore overlaps shorter than 0.2 m.
+                    along = LineString([a, b]).intersection(edge).length
+                    if along >= 0.2:
+                        on_lot_line += along * ftf
     return areas, on_lot_line
 
 
@@ -144,7 +150,8 @@ def run_metrics(option: DesignOption, site: Polygon, brief: Brief, input_hash: s
     worst = max(depths, key=depths.get)
     checks.append(Check(
         key="depth", label="Floorplate depth screen",
-        assessment="pass" if depths[worst] <= dmax + 1e-6 else "fail",
+        assessment="unassessed" if dmax is None
+        else ("pass" if depths[worst] <= dmax + 1e-6 else "fail"),
         value=depths[worst], threshold=dmax, unit="m", kind="rule_of_thumb",
         basis=brief.max_floorplate_depth_m.source,
         explanation=f"Deepest mass {worst} is {depths[worst]:.1f} m. A pass does not prove good "
@@ -161,17 +168,34 @@ def run_metrics(option: DesignOption, site: Polygon, brief: Brief, input_hash: s
         kind="geometric", basis="Hard rule", explanation="Overlapping masses would double count."))
 
     if option.family == "court":
-        court = [h for p in polygons(footprint) for h in p.interiors]
+        # Close gaps up to 2 x COURT_CLOSING_M so a court opened by a passage is still found.
+        closed = footprint.buffer(COURT_CLOSING_M, join_style="mitre").buffer(
+            -COURT_CLOSING_M, join_style="mitre")
+        court = [h for p in polygons(closed) for h in p.interiors]
+        need = brief.min_court_width_m.value
         if court:
             cpoly = Polygon(max(court, key=lambda r: Polygon(r).area))
-            w = mass_depth(cpoly)
-            M("court_area", "Court area", cpoly.area, "m2", "geometric")
-            M("court_width", "Court width (narrow side)", w, "m", "geometric")
+            w = 2 * shapely.maximum_inscribed_circle(cpoly, 0.05).length
+            M("court_area", "Court area", cpoly.area, "m2", "geometric",
+              "Space enclosed by the wings, with passages up to 12 m closed.")
+            M("court_width", "Court clear width", w, "m", "geometric",
+              "Diameter of the largest circle that fits in the court.")
             M("court_hw", "Court height / width", top_h / w if w else None, "ratio", "geometric",
               "Higher means a deeper, darker court.")
+            checks.append(Check(
+                key="court_width", label="Court at least the declared width",
+                assessment="unassessed" if need is None else ("pass" if w >= need - 1e-6
+                                                              else "fail"),
+                value=w, threshold=need, unit="m", kind="declared",
+                basis=brief.min_court_width_m.source,
+                explanation=f"Checked on the final geometry, after locks. Clear width {w:.1f} m."))
         else:
             M("court_area", "Court area", None, "m2", "geometric",
-              "Court is open to one side (passage) or absent, so no enclosed court polygon.")
+              "No enclosed court found in the final geometry.")
+            checks.append(Check(
+                key="court_width", label="Court at least the declared width", assessment="fail",
+                threshold=need, unit="m", kind="geometric", basis="Court family",
+                explanation="A court option has no court in its final geometry."))
     if option.family == "bars":
         bars = [to_polygon(m.footprint) for m in option.masses if m.role == "bar"]
         gaps = [bars[i].distance(bars[j]) for i in range(len(bars)) for j in range(i + 1, len(bars))
@@ -183,7 +207,8 @@ def run_metrics(option: DesignOption, site: Polygon, brief: Brief, input_hash: s
             M("bar_gap", "Smallest gap between bars", g, "m", "geometric")
             checks.append(Check(
                 key="bar_spacing", label="Bar spacing / height",
-                assessment="pass" if need is None or ratio >= need - 1e-6 else "fail",
+                assessment="unassessed" if need is None
+                else ("pass" if ratio >= need - 1e-6 else "fail"),
                 value=ratio, threshold=need, unit="ratio", kind="rule_of_thumb",
                 basis=brief.min_bar_spacing_ratio.source,
                 explanation=f"Gap {g:.1f} m over tallest mass {top_h:.1f} m."))
@@ -191,13 +216,15 @@ def run_metrics(option: DesignOption, site: Polygon, brief: Brief, input_hash: s
     if option.locks:
         ok = parent is not None and all(
             any(pm.id == lid and pm.footprint == m.footprint and pm.floors == m.floors
+                and pm.height_m == m.height_m and pm.base_m == m.base_m
                 for pm in parent.masses)
             for lid in option.locks for m in option.masses if m.id == lid
         ) and all(any(m.id == lid for m in option.masses) for lid in option.locks)
         checks.append(Check(
             key="locks", label="Locked masses unchanged",
             assessment="pass" if ok else "fail", kind="geometric", basis="User locks",
-            explanation="Every locked mass is present with identical footprint and storeys."
+            explanation="Every locked mass is present with identical footprint, storeys, height "
+                        "and base."
             if ok else "A locked mass is missing or changed."))
 
     return StudyRun(

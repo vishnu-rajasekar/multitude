@@ -39,7 +39,7 @@ from .geometry import (
     to_rings,
 )
 
-METHOD_VERSION = "grammar/0.1.0"
+METHOD_VERSION = "grammar/0.2.0"
 MIN_PIECE_M2 = 30.0
 MIN_WING_LEN_M = 6.0
 MIN_BAR_GAP_M = 6.0
@@ -54,6 +54,8 @@ class _M:
     locked: bool = False
     created_by: str = ""
     rings: list | None = None  # original stored footprint of a locked mass, copied verbatim
+    height: float | None = None  # locked mass height, kept even if floor height changes
+    base: float = 0.0
 
 
 @dataclass
@@ -170,15 +172,22 @@ def open_passage(s: State) -> bool:
         return True
     ang = math.degrees(math.atan2(along[1], along[0]))
     cx, cy = wing.poly.centroid.x, wing.poly.centroid.y
-    cut = rotate(box(-w / 2, -50, w / 2, 50), ang - 90)
-    cut = affinity.translate(cut, cx, cy)
-    rest = sorted(polygons(wing.poly.difference(cut)), key=lambda q: (q.centroid.x, q.centroid.y))
+    # The cutter is w wide along the wing and long across it, so it opens the wing from the
+    # street side through to the court.
+    cut = affinity.translate(rotate(box(-w / 2, -50, w / 2, 50), ang), cx, cy)
+    rest = [q for q in polygons(wing.poly.difference(cut)) if q.area >= MIN_PIECE_M2]
+    removed = wing.poly.area - sum(q.area for q in rest)
+    depth = wing.poly.area / length
+    if len(rest) != 2 or removed > 1.5 * w * depth:
+        s.log("open_passage", p, False,
+              f"A {w:.1f} m cut through {wing.id} would not leave two clean pieces; not opened.")
+        return True
+    ux, uy = math.cos(math.radians(ang)), math.sin(math.radians(ang))
+    rest.sort(key=lambda q: q.centroid.x * ux + q.centroid.y * uy)  # order along the wing
     s.masses.remove(wing)
     out = []
     for k, q in enumerate(rest):
-        if q.area < MIN_PIECE_M2:
-            continue
-        mid = f"{wing.id}.{'ab'[k] if k < 2 else k}"
+        mid = f"{wing.id}.{'ab'[k]}"
         s.masses.append(_M(mid, "wing", q, wing.floors, created_by="open_passage"))
         out.append(mid)
     s.log("open_passage", p, True,
@@ -314,8 +323,15 @@ def apply_locks(s: State, parent: DesignOption | None, locks: list[str]) -> None
                           created_by=m.created_by))
     for m in keep:
         new.append(_M(m.id, m.role, to_polygon(m.footprint), m.floors, locked=True,
-                      created_by="lock", rings=m.footprint))
+                      created_by="lock", rings=m.footprint, height=m.height_m, base=m.base_m))
     s.masses = new
+    ftf = s.brief.floor_to_floor_m
+    clash = [m.id for m in keep if abs(m.height_m - m.floors * ftf) > 1e-6]
+    if clash:
+        s.log("apply_locks", p, True,
+              f"Conflict: {', '.join(clash)} keep their locked height, which no longer equals "
+              f"storeys x the current {ftf} m floor height. Unlock them to rebuild at the new "
+              f"floor height.", clash)
     s.log("apply_locks", p, True,
           f"Kept {len(keep)} locked mass(es) unchanged and fitted new geometry around them."
           + (f" Not found in parent: {', '.join(missing)}." if missing else ""),
@@ -337,7 +353,8 @@ def option_id(site_bbl: str, params: DesignParams, brief: Brief, locks: list[str
 
 
 def geometry_hash(masses: list[Mass]) -> str:
-    payload = [(m.id, m.footprint, m.floors, m.base_m) for m in sorted(masses, key=lambda m: m.id)]
+    payload = [(m.id, m.footprint, m.floors, m.base_m, m.height_m)
+               for m in sorted(masses, key=lambda m: m.id)]
     return hashlib.sha256(json.dumps(payload).encode()).hexdigest()[:16]
 
 
@@ -356,7 +373,8 @@ def generate(site_bbl: str, site: Polygon, brief: Brief, params: DesignParams,
     ftf = brief.floor_to_floor_m
     masses = [
         Mass(id=m.id, role=m.role, footprint=m.rings or to_rings(m.poly), floors=m.floors,
-             height_m=round(m.floors * ftf, 3), locked=m.locked, created_by=m.created_by)
+             height_m=m.height if m.height is not None else round(m.floors * ftf, 3),
+             base_m=m.base, locked=m.locked, created_by=m.created_by)
         for m in (s.masses if ok else [])
     ]
     return DesignOption(
