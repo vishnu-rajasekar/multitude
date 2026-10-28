@@ -309,11 +309,14 @@ def e8():
             {"metrics", "strategies"},
         ),
         ("no change", lambda b: None, set()),
-        # Facade areas (read by strategies) are length x floor height, so strategies rerun too.
+        # Facade areas come from the stored building heights, which a brief change does not
+        # alter, so strategies stay current. The geometry itself is flagged stale instead
+        # (regenerate to build at the new floor height). Before 28 Oct round-2 fixes, facades
+        # used the brief's floor height and strategies reran here.
         (
             "floor to floor 3.2 m",
             lambda b: b.__setattr__("floor_to_floor_m", 3.2),
-            {"metrics", "strategies"},
+            {"metrics"},
         ),
     ]
     correct = 0

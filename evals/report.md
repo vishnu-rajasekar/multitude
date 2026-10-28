@@ -1,6 +1,6 @@
 # Eval report
 
-Commit `ff5ecde` · 2026-10-28T09:02:50+00:00 · 8 s
+Commit `839fb4f` · 2026-10-28T09:18:56+00:00 · 5 s
 
 | ID | Eval | Measure | Value | Threshold | Result |
 |---|---|---|---|---|---|
@@ -20,8 +20,8 @@ Commit `ff5ecde` · 2026-10-28T09:02:50+00:00 · 8 s
 - **E2** 1451 daylight samples; mean alt err 0.0033, max az err 0.0231 deg
 - **E3** 17 sun altitudes, 20 m column
 - **E4** 240 samples, 171 generated (71%), depth screen pass 81%, passages that open the court 37/37, median 1.3 ms per generation
-- **E5** 61 parent/child pairs with random parameters and 1 to 2 locks
+- **E5** 61 parent/child pairs, random parameters, 1 to 2 locks, random floor height
 - **E6** 3044460100 court: 4/4 depths; 3044460100 bars: 4/4 depths; 3044480001 court: 3/4 depths; 3044480001 bars: 4/4 depths; 3044520130 court: 0/4 depths; 3044520130 bars: 4/4 depths. Rules were authored with all three lots in view, so this is not a transfer test.
 - **E7** 3044460100: acceptable [9, 11, 10], distinct shortlist [3, 6, 6]; 3044480001: acceptable [11, 19, 13], distinct shortlist [6, 6, 6]; 3044520130: acceptable [7, 10, 7], distinct shortlist [4, 6, 6]
-- **E8** avg home size: reran ['metrics'], geometry current (expected ['metrics'], geometry current); FAR cap: reran ['metrics'], geometry current (expected ['metrics'], geometry current); max depth 9 m: reran ['metrics', 'strategies'], geometry current (expected ['metrics', 'strategies'], geometry current); no change: reran nothing, geometry current (expected nothing, geometry current); floor to floor 3.2 m: reran ['metrics', 'strategies'], geometry stale (expected ['metrics', 'strategies'], geometry stale)
+- **E8** avg home size: reran ['metrics'], geometry current (expected ['metrics'], geometry current); FAR cap: reran ['metrics'], geometry current (expected ['metrics'], geometry current); max depth 9 m: reran ['metrics', 'strategies'], geometry current (expected ['metrics', 'strategies'], geometry current); no change: reran nothing, geometry current (expected nothing, geometry current); floor to floor 3.2 m: reran ['metrics'], geometry stale (expected ['metrics'], geometry stale)
 - **E9** x0.8: 49%, x1.0: 45%, x1.2: 43%

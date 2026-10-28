@@ -45,6 +45,8 @@ export default function App() {
   // example one that finished after the user switched sites) is dropped.
   const live = useRef<string | null>(null)
   const current = (p: string) => live.current === p
+  // Project create/load requests are numbered; only the newest one may install its result.
+  const latest = useRef(0)
 
   const run = useCallback(async (label: string, fn: () => Promise<void>) => {
     setBusy(true); setError(null)
@@ -58,19 +60,23 @@ export default function App() {
 
   // A new project per site keeps every option comparable under the same site and brief.
   const newProject = useCallback((bbl: string, a: StudyArea) => run('project', async () => {
+    const ticket = ++latest.current
     live.current = null; setPid(null); resetStudy(); setSiteBbl(bbl)
     const site = a.candidates.find((c) => c.bbl === bbl)
     const p = await api.createProject(`Study · ${site?.address ?? bbl}`, bbl)
+    if (ticket !== latest.current) return  // a newer site or project was chosen meanwhile
     live.current = p.id; setPid(p.id); setUrlProject(p.id)
     setBrief(p.brief); setSavedBrief(JSON.stringify(p.brief))
   }), [run])
 
   const openProject = useCallback((id: string) => run('open project', async () => {
+    const ticket = ++latest.current
     live.current = null; setPid(null); resetStudy()
     const pv = await api.project(id)
     const p = pv.project
     const views = await Promise.all(p.compare.map((o) => api.option(id, o)))
     const sel = p.selected ? await api.option(id, p.selected) : null
+    if (ticket !== latest.current) return  // a newer site or project was chosen meanwhile
     live.current = id; setPid(id); setUrlProject(id); setSiteBbl(p.site_bbl)
     setBrief(p.brief); setSavedBrief(JSON.stringify(p.brief)); setCompare(views)
     if (sel) { setView(sel); setParams(sel.option.params); setLocks(sel.option.locks) }
@@ -114,7 +120,7 @@ export default function App() {
   })
 
   const openOption = (id: string) => pid && run('open', async () => {
-    const v = await api.option(pid, id)
+    const [v] = await Promise.all([api.option(pid, id), api.select(pid, id)])
     if (!current(pid)) return
     setView(v); setParams(v.option.params); setLocks(v.option.locks)
   })

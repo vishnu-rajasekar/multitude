@@ -136,6 +136,19 @@ def compare(pid: str, body: Compare):
     return service.set_compare(pid, body.option_ids).compare
 
 
+class Select(BaseModel):
+    option_id: str
+
+
+@app.put("/api/projects/{pid}/selected")
+def select(pid: str, body: Select):
+    _project(pid)
+    try:
+        return service.select(pid, body.option_id).selected
+    except KeyError:
+        raise HTTPException(404, f"No option {body.option_id}") from None
+
+
 @app.post("/api/projects/{pid}/explore")
 def explore(pid: str, body: Explore):
     _project(pid)

@@ -31,7 +31,7 @@ from shapely.ops import unary_union
 from .contracts import Check, DesignOption, Metric, StudyRun
 from .geometry import to_polygon
 
-ADAPTER_VERSION = "solar/0.2.0"
+ADAPTER_VERSION = "solar/0.3.0"
 TZ = ZoneInfo("America/New_York")
 STEP_MIN = 15
 GRID_M = 2.0
@@ -100,9 +100,11 @@ def shadow(footprint: Polygon, height: float, az: float, alt: float) -> Polygon:
     hull = footprint.convex_hull
     if hull.area - footprint.area < 1e-6 * max(footprint.area, 1.0):
         return shapely.convex_hull(shapely.union(hull, moved))
-    c = list(footprint.exterior.coords)
-    quads = [Polygon([a, b, (b[0] + dx, b[1] + dy), (a[0] + dx, a[1] + dy)])
-             for a, b in zip(c[:-1], c[1:], strict=True)]
+    quads = []
+    for ring in (footprint.exterior, *footprint.interiors):
+        c = list(ring.coords)
+        quads += [Polygon([a, b, (b[0] + dx, b[1] + dy), (a[0] + dx, a[1] + dy)])
+                  for a, b in zip(c[:-1], c[1:], strict=True)]
     return unary_union([footprint, moved, *[q.buffer(0) for q in quads]])
 
 
@@ -136,7 +138,8 @@ def sun_hours(points: np.ndarray, blockers: list[tuple[Polygon, float]],
 
     Convex footprints (most buildings) are handled in one vectorised call per time step: their
     exact shadow is the convex hull of the footprint and its copy moved along the shadow vector.
-    Other footprints contribute their footprint and one parallelogram per edge.
+    Other footprints (including any with holes) contribute their footprint and one
+    parallelogram per edge of every ring.
     """
     hours = np.zeros(len(points))
     if len(points) == 0 or not steps:
@@ -149,6 +152,8 @@ def sun_hours(points: np.ndarray, blockers: list[tuple[Polygon, float]],
     convex = np.array([p.convex_hull.area - p.area < 1e-6 * max(p.area, 1.0) for p in polys],
                       dtype=bool)
     rings = [np.asarray(p.exterior.coords)[:-1] for p in polys]
+    # Every ring, holes included: a courtyard wall casts shade into its own court.
+    all_rings = [[np.asarray(r.coords)[:-1] for r in (p.exterior, *p.interiors)] for p in polys]
     for _, az, alt in steps:
         cot = 1.0 / math.tan(math.radians(alt))
         reach = heights * cot
@@ -173,10 +178,10 @@ def sun_hours(points: np.ndarray, blockers: list[tuple[Polygon, float]],
             sx, sy = -math.sin(math.radians(az)), -math.cos(math.radians(az))
             quads = []
             for i in nc:
-                c = rings[i]
                 off = np.array([sx, sy]) * reach[i]
-                a0, b0 = c, np.roll(c, -1, axis=0)
-                quads.append(np.stack([a0, b0, b0 + off, a0 + off, a0], axis=1))
+                for c in all_rings[i]:
+                    a0, b0 = c, np.roll(c, -1, axis=0)
+                    quads.append(np.stack([a0, b0, b0 + off, a0 + off, a0], axis=1))
                 shades.append(polys[i])
             shades += list(shapely.polygons(np.concatenate(quads)))
         lit = np.ones(len(points), dtype=bool)
