@@ -5,8 +5,11 @@ Run: uv run uvicorn multitude.api:app --reload --port 8000
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from . import service
@@ -144,3 +147,9 @@ def rhino(pid: str, oid: str):
     if oid not in p.options:
         raise HTTPException(404, f"No option {oid}")
     return service.rhino_payload(pid, oid)
+
+
+# Serve the built web app from the same origin (browser and Rhino panel use one URL).
+_DIST = Path(__file__).resolve().parents[2] / "web" / "dist"
+if _DIST.exists():
+    app.mount("/", StaticFiles(directory=_DIST, html=True), name="web")

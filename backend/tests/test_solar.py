@@ -7,8 +7,9 @@ import numpy as np
 import pandas as pd
 import pvlib
 import pytest
-from multitude.solar import TZ, day_steps, grid_points, shadow, sun_hours, sun_position
 from shapely.geometry import box
+
+from multitude.solar import TZ, day_steps, grid_points, shadow, sun_hours, sun_position
 
 LAT, LON = 40.6567, -73.8762  # the study area
 

@@ -1,6 +1,7 @@
 """End-to-end through HTTP: create, generate, develop with a lock, change brief, reload."""
 
 from fastapi.testclient import TestClient
+
 from multitude import service
 from multitude.api import app
 

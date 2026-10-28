@@ -1,0 +1,82 @@
+// Typed client for the Multitude API. Types come from the generated contract.
+import type {
+  Brief, DesignOption, DesignParams, Project, RefreshInfo, SiteAppraisal, SiteSummary, StudyRun,
+} from './contract/types'
+
+export type Fc = GeoJSON.FeatureCollection
+export type Freshness = Record<string, 'current' | 'stale' | 'missing'>
+
+export interface StudyArea {
+  study_area: { name: string }
+  crs: string
+  local_origin: { x: number; y: number }
+  sources: { file: string; url: string; retrieved_utc: string; sha256: string }[]
+  notes: string[]
+  candidates: SiteSummary[]
+  candidates_geojson: Fc
+  context: { buildings: Fc; lots: Fc }
+}
+
+export interface OptionView {
+  option: DesignOption
+  geojson: Fc
+  runs: Partial<Record<'metrics' | 'solar' | 'strategies', StudyRun>>
+  freshness: Freshness
+  solar_points?: Record<string, Fc>
+  refresh?: RefreshInfo
+}
+
+export interface ProjectView {
+  project: Omit<Project, 'runs' | 'history'>
+  history: StudyRun[]
+  freshness: Record<string, Freshness>
+}
+
+export interface ExploreRow {
+  params: DesignParams
+  option_id: string
+  generated: boolean
+  far: number | null
+  coverage: number | null
+  units_est: number | null
+  fails: string[]
+  signature: string
+}
+
+export interface ExploreResult {
+  method: string
+  seed: number
+  budget: number
+  runtime_ms: number
+  counts: { sampled: number; not_generated: number; failed_checks: number; acceptable: number }
+  note: string
+  shortlist: ExploreRow[]
+  candidates: ExploreRow[]
+}
+
+async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const r = await fetch(`/api${path}`, {
+    method,
+    headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  })
+  if (!r.ok) throw new Error(`${method} ${path}: ${r.status} ${await r.text()}`)
+  return r.json() as Promise<T>
+}
+
+export const api = {
+  studyArea: () => call<StudyArea>('GET', '/study-area'),
+  appraisal: (brief?: Brief) => call<SiteAppraisal[]>('POST', '/sites/appraisal', brief),
+  projects: () => call<{ id: string; name: string; site_bbl: string; options: number }[]>('GET', '/projects'),
+  createProject: (name: string, site_bbl: string, brief?: Brief) =>
+    call<Project>('POST', '/projects', { name, site_bbl, brief }),
+  project: (pid: string) => call<ProjectView>('GET', `/projects/${pid}`),
+  option: (pid: string, oid: string) => call<OptionView>('GET', `/projects/${pid}/options/${oid}`),
+  generate: (pid: string, params: DesignParams, locks: string[], parent_id: string | null) =>
+    call<OptionView>('POST', `/projects/${pid}/options`, { params, locks, parent_id }),
+  updateBrief: (pid: string, brief: Brief) => call<RefreshInfo[]>('PUT', `/projects/${pid}/brief`, brief),
+  compare: (pid: string, ids: string[]) => call<string[]>('PUT', `/projects/${pid}/compare`, { option_ids: ids }),
+  explore: (pid: string, budget: number, seed: number) =>
+    call<ExploreResult>('POST', `/projects/${pid}/explore`, { budget, seed }),
+  rhino: (pid: string, oid: string) => call<unknown>('GET', `/projects/${pid}/options/${oid}/rhino`),
+}

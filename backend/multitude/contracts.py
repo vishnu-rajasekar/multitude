@@ -16,7 +16,8 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel as _PydanticBase
+from pydantic import ConfigDict, Field
 
 SCHEMA_VERSION = "multitude.contracts/0.1"
 
@@ -34,6 +35,12 @@ ValueKind = Literal["geometric", "declared", "rule_of_thumb", "calculated", "sou
 
 Family = Literal["court", "bars"]
 Facing = Literal["N", "E", "S", "W"]
+
+
+class BaseModel(_PydanticBase):
+    # Fields with defaults are always present in API responses, so the exported schema (and
+    # the generated TypeScript) marks them as required.
+    model_config = ConfigDict(json_schema_serialization_defaults_required=True)
 
 
 class Declared(BaseModel):

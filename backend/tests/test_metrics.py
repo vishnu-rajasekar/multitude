@@ -4,13 +4,14 @@ import json
 
 import pytest
 import shapely
+from pyproj import Transformer
+from shapely.geometry import box, shape
+
 from multitude.contracts import Brief, Declared, DesignOption, DesignParams, Mass
 from multitude.data.nyc import RAW
 from multitude.geometry import to_rings
 from multitude.metrics import run_metrics
 from multitude.sites import site_polygon
-from pyproj import Transformer
-from shapely.geometry import box, shape
 
 
 def option(masses, family="court", generated=True):

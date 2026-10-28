@@ -36,9 +36,9 @@ export interface Check {
   key: string;
   kind: "geometric" | "declared" | "rule_of_thumb" | "calculated" | "source";
   label: string;
-  threshold?: number | null;
-  unit?: string;
-  value?: number | null;
+  threshold: number | null;
+  unit: string;
+  value: number | null;
 }
 /**
  * This interface was referenced by `Contracts`'s JSON-Schema
@@ -48,7 +48,7 @@ export interface Metric {
   key: string;
   kind: "geometric" | "declared" | "rule_of_thumb" | "calculated" | "source";
   label: string;
-  note?: string;
+  note: string;
   unit: string;
   value: number | null;
 }
@@ -59,15 +59,15 @@ export interface Metric {
  * via the `definition` "Brief".
  */
 export interface Brief {
-  avg_unit_gia_m2?: Declared;
-  floor_to_floor_m?: number;
-  max_floorplate_depth_m?: Declared1;
-  max_height_m?: Declared2;
-  min_bar_spacing_ratio?: Declared3;
-  min_court_width_m?: Declared4;
-  net_to_gross?: Declared5;
-  planning_far_cap?: Declared6;
-  use?: "residential";
+  avg_unit_gia_m2: Declared;
+  floor_to_floor_m: number;
+  max_floorplate_depth_m: Declared1;
+  max_height_m: Declared2;
+  min_bar_spacing_ratio: Declared3;
+  min_court_width_m: Declared4;
+  net_to_gross: Declared5;
+  planning_far_cap: Declared6;
+  use: "residential";
 }
 /**
  * A number the designer (or a default) declares, with where it came from.
@@ -76,7 +76,7 @@ export interface Declared {
   source: string;
   unit: string;
   value: number | null;
-  verified?: boolean;
+  verified: boolean;
 }
 /**
  * A number the designer (or a default) declares, with where it came from.
@@ -85,7 +85,7 @@ export interface Declared1 {
   source: string;
   unit: string;
   value: number | null;
-  verified?: boolean;
+  verified: boolean;
 }
 /**
  * A number the designer (or a default) declares, with where it came from.
@@ -94,7 +94,7 @@ export interface Declared2 {
   source: string;
   unit: string;
   value: number | null;
-  verified?: boolean;
+  verified: boolean;
 }
 /**
  * A number the designer (or a default) declares, with where it came from.
@@ -103,7 +103,7 @@ export interface Declared3 {
   source: string;
   unit: string;
   value: number | null;
-  verified?: boolean;
+  verified: boolean;
 }
 /**
  * A number the designer (or a default) declares, with where it came from.
@@ -112,7 +112,7 @@ export interface Declared4 {
   source: string;
   unit: string;
   value: number | null;
-  verified?: boolean;
+  verified: boolean;
 }
 /**
  * A number the designer (or a default) declares, with where it came from.
@@ -121,7 +121,7 @@ export interface Declared5 {
   source: string;
   unit: string;
   value: number | null;
-  verified?: boolean;
+  verified: boolean;
 }
 /**
  * A number the designer (or a default) declares, with where it came from.
@@ -130,7 +130,7 @@ export interface Declared6 {
   source: string;
   unit: string;
   value: number | null;
-  verified?: boolean;
+  verified: boolean;
 }
 /**
  * This interface was referenced by `Contracts`'s JSON-Schema
@@ -141,11 +141,11 @@ export interface DesignOption {
   generated: boolean;
   geometry_hash: string;
   id: string;
-  locks?: string[];
+  locks: string[];
   masses: Mass[];
   method_version: string;
   params: DesignParams;
-  parent_id?: string | null;
+  parent_id: string | null;
   site_bbl: string;
   trace: OperationRecord[];
 }
@@ -156,13 +156,13 @@ export interface DesignOption {
  * via the `definition` "Mass".
  */
 export interface Mass {
-  base_m?: number;
+  base_m: number;
   created_by: string;
   floors: number;
   footprint: [unknown, unknown][][];
   height_m: number;
   id: string;
-  locked?: boolean;
+  locked: boolean;
   role: "wing" | "bar" | "connector";
 }
 /**
@@ -170,16 +170,16 @@ export interface Mass {
  * via the `definition` "DesignParams".
  */
 export interface DesignParams {
-  bar_axis?: "east_west" | "north_south" | "site_long";
-  connector?: boolean;
-  depth_m?: number;
-  edge_offset_m?: number;
-  family?: "court" | "bars";
-  floors?: number;
-  passage_side?: ("N" | "E" | "S" | "W") | null;
-  passage_width_m?: number;
-  step_floors?: number;
-  step_side?: ("N" | "E" | "S" | "W") | null;
+  bar_axis: "east_west" | "north_south" | "site_long";
+  connector: boolean;
+  depth_m: number;
+  edge_offset_m: number;
+  family: "court" | "bars";
+  floors: number;
+  passage_side: ("N" | "E" | "S" | "W") | null;
+  passage_width_m: number;
+  step_floors: number;
+  step_side: ("N" | "E" | "S" | "W") | null;
 }
 /**
  * This interface was referenced by `Contracts`'s JSON-Schema
@@ -187,7 +187,7 @@ export interface DesignParams {
  */
 export interface OperationRecord {
   applied: boolean;
-  masses_out?: string[];
+  masses_out: string[];
   op: string;
   params: {
     [k: string]: unknown;
@@ -201,48 +201,48 @@ export interface OperationRecord {
  * via the `definition` "Project".
  */
 export interface Project {
-  brief?: Brief1;
-  compare?: string[];
+  brief: Brief1;
+  compare: string[];
   created_utc: string;
-  data_sources?: {
+  data_sources: {
     [k: string]: unknown;
   }[];
-  history?: StudyRun[];
+  history: StudyRun[];
   id: string;
-  log?: string[];
+  log: string[];
   name: string;
-  options?: {
+  options: {
     [k: string]: DesignOption;
   };
-  run_hashes?: {
+  run_hashes: {
     [k: string]: {
       [k: string]: {
         [k: string]: string;
       };
     };
   };
-  runs?: {
+  runs: {
     [k: string]: {
       [k: string]: StudyRun;
     };
   };
-  schema_version?: string;
-  selected?: string | null;
+  schema_version: string;
+  selected: string | null;
   site_bbl: string;
 }
 /**
  * Programme and planning assumptions. Everything here is declared, not computed.
  */
 export interface Brief1 {
-  avg_unit_gia_m2?: Declared;
-  floor_to_floor_m?: number;
-  max_floorplate_depth_m?: Declared1;
-  max_height_m?: Declared2;
-  min_bar_spacing_ratio?: Declared3;
-  min_court_width_m?: Declared4;
-  net_to_gross?: Declared5;
-  planning_far_cap?: Declared6;
-  use?: "residential";
+  avg_unit_gia_m2: Declared;
+  floor_to_floor_m: number;
+  max_floorplate_depth_m: Declared1;
+  max_height_m: Declared2;
+  min_bar_spacing_ratio: Declared3;
+  min_court_width_m: Declared4;
+  net_to_gross: Declared5;
+  planning_far_cap: Declared6;
+  use: "residential";
 }
 /**
  * This interface was referenced by `Contracts`'s JSON-Schema
@@ -250,17 +250,17 @@ export interface Brief1 {
  */
 export interface StudyRun {
   adapter_version: string;
-  assumptions?: string[];
-  checks?: Check[];
-  data?: {
+  assumptions: string[];
+  checks: Check[];
+  data: {
     [k: string]: unknown;
   };
-  error?: string | null;
+  error: string | null;
   exec_state: "ok" | "error";
-  findings?: Finding[];
-  freshness?: "current" | "stale";
+  findings: Finding[];
+  freshness: "current" | "stale";
   input_hash: string;
-  metrics?: Metric[];
+  metrics: Metric[];
   option_id: string;
   runtime_ms: number;
   study: "metrics" | "solar" | "strategies";
@@ -325,5 +325,5 @@ export interface Declared7 {
   source: string;
   unit: string;
   value: number | null;
-  verified?: boolean;
+  verified: boolean;
 }
