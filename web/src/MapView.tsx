@@ -1,6 +1,7 @@
 import maplibregl, { type GeoJSONSource, type Map as MlMap } from 'maplibre-gl'
 import { useEffect, useRef } from 'react'
 import type { Fc, StudyArea } from './api'
+import { SUN_SCALE } from './format'
 
 // Blank white style: no basemap tiles, only the project's own data.
 const STYLE: maplibregl.StyleSpecification = {
@@ -11,10 +12,6 @@ const STYLE: maplibregl.StyleSpecification = {
 
 const EMPTY: Fc = { type: 'FeatureCollection', features: [] }
 
-// One analytical scale: direct sun hours. Hue changes at the 2 h screening threshold.
-export const SUN_SCALE: [number, string][] = [
-  [0, '#dfe6f0'], [1.9, '#9db0cc'], [2, '#f3d27a'], [4, '#eba03c'], [6, '#d4581f'],
-]
 
 interface Props {
   area: StudyArea

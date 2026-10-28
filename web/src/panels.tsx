@@ -1,7 +1,6 @@
 import type { ExploreResult, OptionView, RepairResult } from './api'
 import type { Brief, Declared, DesignParams, Finding, RefreshInfo, SiteAppraisal, SiteSummary } from './contract/types'
-import { fmt, metric } from './format'
-import { SUN_SCALE } from './MapView'
+import { fmt, metric, SUN_SCALE } from './format'
 import { CheckRow, Chip, Field, MetricRow, Section, Seg } from './ui'
 
 // ---------------------------------------------------------------- site
@@ -157,10 +156,11 @@ export function DesignPanel({ params, onParams, mode, onMode, current, locks, on
 
 const HEAD = ['far', 'gfa', 'units_est', 'coverage', 'open_ground', 'max_height']
 
-export function OptionPanel({ view, solarDay, onSolarDay, onPin, pinned, onRhino, rhinoHost, repair, onRepair, onPickRepair, busy }: {
+export function OptionPanel({ view, solarDay, onSolarDay, onPin, pinned, onRhino, rhinoHost, repair, onRepair, onPickRepair, busy, onSheet }: {
   view: OptionView | null; solarDay: string; onSolarDay: (d: string) => void
   onPin: () => void; pinned: boolean; onRhino: () => void; rhinoHost: boolean
   repair: RepairResult | null; onRepair: () => void; onPickRepair: (p: DesignParams) => void; busy: boolean
+  onSheet: () => void
 }) {
   if (!view) return <Section title="Option"><p className="note">Generate an option to see its metrics and studies.</p></Section>
   const { option, runs, freshness } = view
@@ -176,6 +176,7 @@ export function OptionPanel({ view, solarDay, onSolarDay, onPin, pinned, onRhino
           <button type="button" onClick={onRhino} title={rhinoHost ? 'Bake into the Rhino document' : 'Download the Rhino payload (JSON)'}>
             {rhinoHost ? 'Bake to Rhino' : 'Rhino payload'}
           </button>
+          <button type="button" onClick={onSheet} title="Printable record of this option, its evidence and the alternatives">Decision sheet</button>
         </div>
         {freshness.geometry === 'stale' ? (
           <p className="warn">Geometry is stale: the brief changed a value the grammar uses (floor height, court width or bar spacing). Regenerate this option.</p>
