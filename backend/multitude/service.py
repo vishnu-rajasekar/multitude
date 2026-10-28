@@ -16,6 +16,7 @@ from pathlib import Path
 from shapely.geometry import LineString, Point
 
 from . import graph
+from . import verbs as verbs_mod
 from . import zoning as zoning_mod
 from .contracts import (
     Brief,
@@ -183,7 +184,8 @@ MANUAL_VERSION = "manual/0.1.0"
 
 
 def manual_option(pid: str, masses: list[Mass], parent_id: str | None = None,
-                  note: str = "") -> tuple[DesignOption, RefreshInfo]:
+                  note: str = "", op: OperationRecord | None = None
+                  ) -> tuple[DesignOption, RefreshInfo]:
     """Save masses drawn or edited by hand (the viewport) as an option and run every study.
 
     Heights follow storeys: each mass is floors x the brief's floor-to-floor height, except a
@@ -211,10 +213,10 @@ def manual_option(pid: str, masses: list[Mass], parent_id: str | None = None,
                        family="manual", params=DesignParams(family="manual"), locks=locks,
                        method_version=MANUAL_VERSION, masses=clean, geometry_hash=gh,
                        generated=bool(clean),
-                       trace=[OperationRecord(op="manual_edit", params={"masses": len(clean)},
-                                              applied=bool(clean),
-                                              reason=note or "Edited by hand in the viewport",
-                                              masses_out=[m.id for m in clean])])
+                       trace=[op or OperationRecord(op="manual_edit", params={"masses": len(clean)},
+                                                    applied=bool(clean),
+                                                    reason=note or "Edited by hand in the viewport",
+                                                    masses_out=[m.id for m in clean])])
     p.options[oid] = opt
     seed_runs = p.runs.get(oid) or (p.runs.get(parent.id, {}) if parent else {})
     seed_hashes = p.run_hashes.get(oid) or (p.run_hashes.get(parent.id, {}) if parent else {})
@@ -225,6 +227,20 @@ def manual_option(pid: str, masses: list[Mass], parent_id: str | None = None,
     p.log.append(f"Manual edit {oid} from {parent_id or 'scratch'}: {note}")
     save(p)
     return opt, RefreshInfo(option_id=oid, rerun=rep.rerun, reused=rep.reused)
+
+
+def apply_verb(pid: str, oid: str, verb: str, targets: list[str], params: dict
+               ) -> tuple[DesignOption, RefreshInfo]:
+    """Apply a spatial verb to some masses of an option; the result is a new option."""
+    p = get(pid)
+    base = p.options[oid]
+    masses, sentence = verbs_mod.apply(verb, base.masses, targets, params,
+                                       p.brief.floor_to_floor_m)
+    op = OperationRecord(op=f"verb:{verb}", params={"targets": targets, **params}, applied=True,
+                         reason=f"{sentence} ({verbs_mod.VERBS_VERSION})",
+                         masses_out=[m.id for m in masses])
+    # Masses the verb did not touch keep their lock; everything else is free.
+    return manual_option(pid, masses, oid, sentence, op)
 
 
 def local_context(bbl: str, radius: float = 200.0) -> dict:

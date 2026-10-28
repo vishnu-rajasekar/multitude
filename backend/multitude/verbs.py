@@ -1,0 +1,376 @@
+"""Spatial verbs: named operations on masses, after Di Mari and Yoo, Operative Design (2012).
+
+The book sorts verbs by what they do to volume: add, displace, subtract, and aggregations that
+repeat a unit. This pilot implements the verbs whose result is still made of straight extrusions
+(a plan pushed up between two heights), because every metric, check and sun study in Multitude is
+exact for those. Verbs that need sloped or twisted solids (Skew, Twist, Bend, Inflate, smooth
+Taper) wait for a solid geometry kernel; "taper" here is the stepped version and says so.
+
+Each verb takes the current masses, the ids it acts on, and its parameters, and returns new
+masses plus a plain sentence saying what it did. Verbs never fix the result: if a verb pushes a
+mass outside the lot or the zoning envelope, the checks say so.
+
+Plan directions are compass directions in the local frame: x east, y north.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+
+import shapely
+from shapely import affinity
+from shapely.geometry import Polygon, box
+
+from .contracts import Mass
+from .geometry import polygons, to_polygon, to_rings
+
+VERBS_VERSION = "verbs/0.1.0"
+DIRS = {"N": (0, 1), "E": (1, 0), "S": (0, -1), "W": (-1, 0)}
+MIN_AREA = 4.0
+
+
+@dataclass
+class VerbSpec:
+    name: str
+    group: str  # add | displace | subtract | aggregate
+    multi: bool  # acts on several masses together
+    params: dict  # name -> (default, help)
+    summary: str
+
+
+CATALOGUE = [
+    VerbSpec(
+        "extrude",
+        "add",
+        False,
+        {
+            "side": ("S", "N, E, S or W"),
+            "depth": (8.0, "m"),
+            "width": (0.5, "share of that side, 0 to 1"),
+            "floors": (0, "0 = same as the mass"),
+        },
+        "Push a new volume out from one side of a mass.",
+    ),
+    VerbSpec("merge", "add", True, {}, "Join touching or overlapping masses into one."),
+    VerbSpec(
+        "lift",
+        "displace",
+        False,
+        {
+            "storeys": (2, "storeys to raise"),
+            "support": (0.35, "share of the plan kept as a support"),
+        },
+        "Raise a mass and leave a smaller support under it.",
+    ),
+    VerbSpec(
+        "shift",
+        "displace",
+        False,
+        {"axis": ("long", "long or short axis"), "distance": (6.0, "m")},
+        "Split a mass in two along its length and slide one half.",
+    ),
+    VerbSpec(
+        "rotate",
+        "displace",
+        False,
+        {"angle": (15.0, "degrees, anticlockwise")},
+        "Turn a mass about its centre.",
+    ),
+    VerbSpec(
+        "notch",
+        "subtract",
+        False,
+        {
+            "corner": ("NE", "NE, NW, SE or SW"),
+            "width": (6.0, "m"),
+            "depth": (6.0, "m"),
+            "storeys": (0, "0 = full height"),
+        },
+        "Cut a rectangular bite out of one corner.",
+    ),
+    VerbSpec(
+        "carve",
+        "subtract",
+        False,
+        {"side": ("S", "N, E, S or W"), "depth": (4.0, "m"), "storeys": (2, "top storeys removed")},
+        "Cut the top storeys back along one side, making a terrace.",
+    ),
+    VerbSpec(
+        "puncture",
+        "subtract",
+        False,
+        {"width": (8.0, "m"), "depth": (8.0, "m")},
+        "Cut a light well through the full height at the centre.",
+    ),
+    VerbSpec(
+        "taper",
+        "subtract",
+        False,
+        {
+            "side": ("S", "N, E, S or W"),
+            "step": (2.0, "m per storey"),
+            "from_storey": (2, "first storey that steps"),
+        },
+        "Step each storey back from one side (a stepped taper, not a sloped one).",
+    ),
+    VerbSpec(
+        "array",
+        "aggregate",
+        False,
+        {
+            "count": (3, "copies including the original"),
+            "direction": ("E", "N, E, S or W"),
+            "gap": (12.0, "m between copies"),
+        },
+        "Repeat a mass in a row.",
+    ),
+]
+BY_NAME = {v.name: v for v in CATALOGUE}
+
+
+class VerbError(ValueError):
+    pass
+
+
+def _rect_dir(poly: Polygon, side: str) -> tuple[float, float]:
+    if side not in DIRS:
+        raise VerbError(f"side must be one of N, E, S, W, not {side!r}")
+    return DIRS[side]
+
+
+def _band(poly: Polygon, side: str, depth: float) -> Polygon:
+    """The strip of the plan within `depth` of its extreme edge on one side."""
+    x0, y0, x1, y1 = poly.bounds
+    return {
+        "N": box(x0 - 1, y1 - depth, x1 + 1, y1 + 1),
+        "S": box(x0 - 1, y0 - 1, x1 + 1, y0 + depth),
+        "E": box(x1 - depth, y0 - 1, x1 + 1, y1 + 1),
+        "W": box(x0 - 1, y0 - 1, x0 + depth, y1 + 1),
+    }[side]
+
+
+def _mass(
+    src: Mass, mid: str, poly: Polygon, floors: int, base: float, ftf: float, created_by: str
+) -> Mass:
+    return Mass(
+        id=mid,
+        role="manual",
+        footprint=to_rings(poly),
+        base_m=round(base, 6),
+        floors=floors,
+        height_m=round(floors * ftf, 6),
+        locked=False,
+        created_by=created_by,
+    )
+
+
+def _pieces(geom) -> list[Polygon]:
+    return [p for p in polygons(geom) if p.area >= MIN_AREA]
+
+
+def apply(
+    verb: str, masses: list[Mass], targets: list[str], params: dict, ftf: float
+) -> tuple[list[Mass], str]:
+    """Apply one verb. Returns the new list of masses and a sentence describing the change."""
+    spec = BY_NAME.get(verb)
+    if spec is None:
+        raise VerbError(f"unknown verb {verb!r}")
+    p = {k: params.get(k, d) for k, (d, _) in spec.params.items()}
+    by_id = {m.id: m for m in masses}
+    ts = [by_id[t] for t in targets if t in by_id]
+    if not ts:
+        raise VerbError("select at least one mass")
+    locked = [m.id for m in ts if m.locked]
+    if locked:
+        raise VerbError(f"locked masses cannot change: {', '.join(locked)}")
+    keep = [m for m in masses if m.id not in {t.id for t in ts}]
+    tag = f"{verb}"
+
+    if verb == "merge":
+        if len(ts) < 2:
+            raise VerbError("merge needs two or more masses")
+        u = shapely.union_all([to_polygon(m.footprint) for m in ts])
+        parts = _pieces(u)
+        if len(parts) != 1:
+            raise VerbError("these masses do not touch, so they cannot merge into one")
+        floors = max(m.floors for m in ts)
+        base = min(m.base_m for m in ts)
+        new = [_mass(ts[0], f"{ts[0].id}+", parts[0], floors, base, ftf, tag)]
+        return _unique_ids(
+            keep, new
+        ), f"Merged {', '.join(m.id for m in ts)} into one {floors}-storey mass."
+
+    out: list[Mass] = []
+    notes = []
+    for m in ts:
+        poly = to_polygon(m.footprint)
+        f = m.floors
+        if verb == "extrude":
+            dx, dy = _rect_dir(poly, p["side"])
+            depth, share = float(p["depth"]), min(1.0, max(0.05, float(p["width"])))
+            edge = _band(poly, p["side"], 0.01).intersection(poly)
+            ex0, ey0, ex1, ey1 = edge.bounds if not edge.is_empty else poly.bounds
+            cx, cy = (ex0 + ex1) / 2, (ey0 + ey1) / 2
+            if dx:  # east or west side: the new volume spans part of the y extent
+                half = (ey1 - ey0) * share / 2
+                x = ex1 if dx > 0 else ex0
+                piece = box(min(x, x + dx * depth), cy - half, max(x, x + dx * depth), cy + half)
+            else:
+                half = (ex1 - ex0) * share / 2
+                y = ey1 if dy > 0 else ey0
+                piece = box(cx - half, min(y, y + dy * depth), cx + half, max(y, y + dy * depth))
+            piece = piece.difference(poly)
+            nf = int(p["floors"]) or f
+            out += [m, _mass(m, f"{m.id}.x{p['side']}", piece, nf, m.base_m, ftf, tag)]
+            notes.append(
+                f"{m.id}: added {piece.area:.0f} m2, {nf} storeys, on the {p['side']} side"
+            )
+        elif verb == "lift":
+            k = int(p["storeys"])
+            if k < 1:
+                raise VerbError("lift needs at least one storey")
+            share = min(0.9, max(0.1, float(p["support"])))
+            core = affinity.scale(poly, math.sqrt(share), math.sqrt(share), origin="centroid")
+            core = core.intersection(poly)
+            out += [
+                _mass(m, f"{m.id}.support", core, k, m.base_m, ftf, tag),
+                _mass(m, m.id, poly, f, m.base_m + k * ftf, ftf, m.created_by),
+            ]
+            notes.append(f"{m.id}: raised {k} storeys on a support of {core.area:.0f} m2")
+        elif verb == "shift":
+            from .geometry import long_axis_deg
+
+            ang = long_axis_deg(poly) + (90 if p["axis"] == "short" else 0)
+            ux, uy = math.cos(math.radians(ang)), math.sin(math.radians(ang))
+            c = poly.centroid
+            # Cut across the length (perpendicular to the axis) through the centre.
+            L = 1000
+            cut = Polygon(
+                [
+                    (c.x - uy * L, c.y + ux * L),
+                    (c.x + uy * L, c.y - ux * L),
+                    (c.x + uy * L + ux * L, c.y - ux * L + uy * L),
+                    (c.x - uy * L + ux * L, c.y + ux * L + uy * L),
+                ]
+            )
+            a, b = poly.intersection(cut), poly.difference(cut)
+            # Slide the second half sideways (across the axis) so the halves offset.
+            d = float(p["distance"])
+            b = affinity.translate(b, -uy * d, ux * d)
+            pa, pb = _pieces(a), _pieces(b.difference(a))
+            out += [_mass(m, f"{m.id}.a{i}", q, f, m.base_m, ftf, tag) for i, q in enumerate(pa)]
+            out += [_mass(m, f"{m.id}.b{i}", q, f, m.base_m, ftf, tag) for i, q in enumerate(pb)]
+            notes.append(f"{m.id}: split across its length, one half slid {d:g} m")
+        elif verb == "rotate":
+            r = affinity.rotate(poly, float(p["angle"]), origin="centroid")
+            out.append(_mass(m, m.id, r, f, m.base_m, ftf, tag))
+            notes.append(f"{m.id}: turned {float(p['angle']):g} degrees")
+        elif verb == "notch":
+            corner = str(p["corner"])
+            if corner not in ("NE", "NW", "SE", "SW"):
+                raise VerbError("corner must be NE, NW, SE or SW")
+            x0, y0, x1, y1 = poly.bounds
+            w, d = float(p["width"]), float(p["depth"])
+            x = (x1 - w, x1 + 1) if "E" in corner else (x0 - 1, x0 + w)
+            y = (y1 - d, y1 + 1) if "N" in corner else (y0 - 1, y0 + d)
+            cutter = box(x[0], y[0], x[1], y[1])
+            out += _split_vertical(m, poly, poly.difference(cutter), int(p["storeys"]), ftf, tag)
+            notes.append(f"{m.id}: notched {w:g} x {d:g} m at the {corner} corner")
+        elif verb == "carve":
+            k = int(p["storeys"])
+            band = _band(poly, p["side"], float(p["depth"]))
+            out += _split_vertical(m, poly, poly.difference(band), max(1, k), ftf, tag)
+            notes.append(
+                f"{m.id}: top {k} storeys cut back {float(p['depth']):g} m on the {p['side']} side"
+            )
+        elif verb == "puncture":
+            c = poly.centroid
+            w, d = float(p["width"]), float(p["depth"])
+            hole = box(c.x - w / 2, c.y - d / 2, c.x + w / 2, c.y + d / 2)
+            if not poly.buffer(-1.0).contains(hole):
+                raise VerbError("the light well does not fit inside this mass with 1 m to spare")
+            out.append(_mass(m, m.id, poly.difference(hole), f, m.base_m, ftf, tag))
+            notes.append(f"{m.id}: light well {w:g} x {d:g} m through all storeys")
+        elif verb == "taper":
+            step, start = float(p["step"]), max(1, int(p["from_storey"]))
+            current = poly
+            k0 = 0
+            levels = []
+            for k in range(f):
+                if k >= start:
+                    current = current.difference(_band(poly, p["side"], step * (k - start + 1)))
+                levels.append(current)
+            # Group consecutive storeys with the same plan into one mass.
+            i = 0
+            while i < f:
+                j = i
+                while j + 1 < f and levels[j + 1].equals(levels[i]):
+                    j += 1
+                for q in _pieces(levels[i]):
+                    out.append(
+                        _mass(m, f"{m.id}.t{k0}", q, j - i + 1, m.base_m + i * ftf, ftf, tag)
+                    )
+                    k0 += 1
+                i = j + 1
+            notes.append(
+                f"{m.id}: stepped back {step:g} m per storey from storey {start + 1} on "
+                f"the {p['side']} side"
+            )
+        elif verb == "array":
+            n = max(1, int(p["count"]))
+            dx, dy = _rect_dir(poly, p["direction"])
+            x0, y0, x1, y1 = poly.bounds
+            pitch = (x1 - x0 if dx else y1 - y0) + float(p["gap"])
+            out.append(m)
+            for i in range(1, n):
+                q = affinity.translate(poly, dx * pitch * i, dy * pitch * i)
+                out.append(_mass(m, f"{m.id}.r{i}", q, f, m.base_m, ftf, tag))
+            notes.append(
+                f"{m.id}: {n} in a row to the {p['direction']}, {float(p['gap']):g} m apart"
+            )
+    return _unique_ids(keep, out), "; ".join(notes) + "."
+
+
+def _unique_ids(keep: list[Mass], new: list[Mass]) -> list[Mass]:
+    """New masses get ids that no other mass uses (a verb applied twice must not collide)."""
+    used = {m.id for m in keep}
+    out = list(keep)
+    for m in new:
+        mid, n = m.id, 1
+        while mid in used:
+            n += 1
+            mid = f"{m.id}~{n}"
+        used.add(mid)
+        out.append(m if mid == m.id else m.model_copy(update={"id": mid}))
+    return out
+
+
+def _split_vertical(
+    m: Mass, poly: Polygon, cut: Polygon, storeys: int, ftf: float, tag: str
+) -> list[Mass]:
+    """Keep the full plan for the lower storeys and the cut plan for the top `storeys`
+    (0 or all storeys means the cut runs the full height)."""
+    f = m.floors
+    k = f if storeys <= 0 or storeys >= f else storeys
+    out = []
+    if f - k > 0:
+        out.append(_mass(m, m.id, poly, f - k, m.base_m, ftf, m.created_by))
+    for i, q in enumerate(_pieces(cut)):
+        out.append(_mass(m, f"{m.id}.{tag[0]}{i}", q, k, m.base_m + (f - k) * ftf, ftf, tag))
+    if not out:
+        raise VerbError("the cut removes the whole mass")
+    return out
+
+
+def catalogue() -> list[dict]:
+    return [
+        {
+            "name": v.name,
+            "group": v.group,
+            "multi": v.multi,
+            "summary": v.summary,
+            "params": {k: {"default": d, "help": h} for k, (d, h) in v.params.items()},
+        }
+        for v in CATALOGUE
+    ]

@@ -35,6 +35,8 @@ export interface Callbacks {
   onPrompt: (text: string) => void
   onLog: (text: string) => void
   onCursor: (p: THREE.Vector3 | null) => void
+  /** Commands the viewport does not know (spatial verbs) go here; return true if handled. */
+  onUnknown?: (text: string, selected: string[]) => boolean
 }
 
 type ViewKind = 'top' | 'front' | 'right' | 'perspective'
@@ -830,6 +832,7 @@ export class Engine {
       case 'ortho': this.ortho = !this.ortho; this.cb.onLog(`Ortho ${this.ortho ? 'on' : 'off'}`); return true
       case 'osnap': this.osnap = !this.osnap; this.cb.onLog(`Object snap ${this.osnap ? 'on' : 'off'}`); return true
       default:
+        if (this.cb.onUnknown?.(text, [...this.selected])) return true
         this.cb.onLog(`Unknown command: ${word}`)
         return false
     }

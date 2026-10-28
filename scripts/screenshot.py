@@ -103,6 +103,22 @@ with sync_playwright() as p:
     page.locator("input.vp-cmd").fill("Undo")
     page.locator("input.vp-cmd").press("Enter")
     page.wait_for_timeout(2500)
+    # A spatial verb typed at the command line, on everything selected.
+    before_verb = page.locator(".panel h2").filter(has_text="OPT").first.inner_text()
+    for t in ["SelAll", "Notch NE 6 6 2"]:
+        cmd.fill(t)
+        cmd.press("Enter")
+        page.wait_for_timeout(200)
+    gone = f"() => !document.querySelector('.panel').innerText.includes('{before_verb}')"
+    page.wait_for_function(gone, timeout=30000)
+    page.locator("summary", has_text="Operations").click()
+    assert "verb:notch" in page.locator(".trace").inner_text(), "notch verb did not run"
+    page.wait_for_timeout(800)
+    page.screenshot(path=out / "04e-verb-notch.png")
+    page.locator("summary", has_text="Operations").click()
+    cmd.fill("Undo")
+    cmd.press("Enter")
+    page.wait_for_timeout(2500)
     page.locator("summary", has_text="Masses and locks").click()
     page.locator(".lock").first.click()
     page.get_by_role("button", name="parallel bars", exact=True).click()

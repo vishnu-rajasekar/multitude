@@ -34,6 +34,14 @@ export interface PreparedSite {
 
 export type Track = 'standard' | 'qualifying_affordable'
 
+export interface VerbSpec {
+  name: string
+  group: 'add' | 'displace' | 'subtract' | 'aggregate'
+  multi: boolean
+  summary: string
+  params: Record<string, { default: number | string; help: string }>
+}
+
 export interface LocalSite {
   site: [number, number][][]
   context: { footprint: [number, number][][]; height_m: number | null }[]
@@ -114,6 +122,9 @@ export const api = {
   studyArea: () => call<StudyArea>('GET', '/study-area'),
   city: () => call<Fc>('GET', '/city/candidates'),
   prepare: (bbl: string) => call<PreparedSite>('POST', `/sites/${bbl}/prepare`),
+  verbs: () => call<VerbSpec[]>('GET', '/verbs'),
+  applyVerb: (pid: string, oid: string, verb: string, targets: string[], params: Record<string, number | string>) =>
+    call<OptionView>('POST', `/projects/${pid}/options/${oid}/verb`, { verb, targets, params }),
   local: (bbl: string) => call<LocalSite>('GET', `/sites/${bbl}/local`),
   manual: (pid: string, masses: Mass[], parent_id: string | null, note: string) =>
     call<OptionView>('POST', `/projects/${pid}/options/manual`, { masses, parent_id, note }),

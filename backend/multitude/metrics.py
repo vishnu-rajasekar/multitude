@@ -26,19 +26,40 @@ from shapely.ops import unary_union
 from .contracts import Brief, Check, DesignOption, Metric, StudyRun, ZoningAnalysis
 from .geometry import facing_of, mass_depth, polygons, to_polygon, union_touching
 
-ADAPTER_VERSION = "metrics/0.4.0"
+ADAPTER_VERSION = "metrics/0.5.0"
 
 
 def level_unions(option: DesignOption) -> list[Polygon]:
-    """Union of footprints present at each storey, from ground upward."""
-    if not option.masses:
-        return []
-    top = max(m.floors for m in option.masses)
-    out = []
-    for lvl in range(top):
-        present = [to_polygon(m.footprint) for m in option.masses if m.floors > lvl]
-        out.append(unary_union(present))
-    return out
+    """Union of the floor plates at each floor elevation, from the lowest upward.
+
+    Each mass has a slab at its base and at every storey above it (storey height = mass height
+    / storeys). Plates at the same elevation are unioned, so a mass lifted or stacked on another
+    counts at its real level. (Version 0.4 grouped by storey index from the ground and so counted
+    a lifted mass as if it started at ground level.)
+    """
+    slabs: dict[float, list[Polygon]] = {}
+    for m in option.masses:
+        h = m.height_m / m.floors if m.floors else 0.0
+        poly = to_polygon(m.footprint)
+        for k in range(m.floors):
+            slabs.setdefault(round(m.base_m + k * h, 3), []).append(poly)
+    return [unary_union(slabs[z]) for z in sorted(slabs)]
+
+
+def overlap_area(option: DesignOption) -> float:
+    """Largest plan area shared by masses at the same elevation, over every elevation band.
+
+    Compared band by band, so a mass standing on another (same plan, different heights) is not
+    an overlap. (Version 0.4 compared plans only and failed every stacked arrangement.)
+    """
+    spans = [(to_polygon(m.footprint), m.base_m, m.base_m + m.height_m) for m in option.masses]
+    zs = sorted({z for _, b, t in spans for z in (b, t)})
+    worst = 0.0
+    for z0, z1 in zip(zs[:-1], zs[1:], strict=True):
+        present = [p for p, b, t in spans if b <= z0 + 1e-9 and t >= z1 - 1e-9]
+        if len(present) > 1:
+            worst = max(worst, sum(p.area for p in present) - unary_union(present).area)
+    return worst
 
 
 def height_bands(option: DesignOption) -> list[tuple[Polygon, float, float]]:
@@ -216,11 +237,13 @@ def run_metrics(option: DesignOption, site: Polygon, brief: Brief, input_hash: s
         assessment="pass" if footprint.difference(site).area < 0.01 else "fail",
         value=footprint.difference(site).area, threshold=0.01, unit="m2", kind="geometric",
         basis="Hard rule", explanation="Generated masses must not cross the lot line."))
-    overlap = sum(p.area for p in polys) - footprint.area
+    overlap = overlap_area(option)
     checks.append(Check(
         key="no_overlap", label="Masses do not overlap",
         assessment="pass" if overlap < 0.05 else "fail", value=overlap, threshold=0.05, unit="m2",
-        kind="geometric", basis="Hard rule", explanation="Overlapping masses would double count."))
+        kind="geometric", basis="Hard rule",
+        explanation="Largest plan area shared by two masses at the same height. Overlapping "
+                    "masses would double count. Masses stacked on each other do not overlap."))
 
     if option.family == "court":
         # Use the enclosed court if there is one. Only when a passage was opened, close a gap
