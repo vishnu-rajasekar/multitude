@@ -87,3 +87,81 @@ unknowns stay visibly unknown.
 behind one HTTP API. The React app and a small Rhino 8 Python client both call it.
 **Why:** One source of truth. If Rhino and the web app each computed geometry, they would drift apart.
 **Lesson:** Agree the *contract* (the shape of the data passed between parts) before building the parts.
+
+### 8. Contract first (MT-03)
+**Action:** Wrote `backend/multitude/contracts.py`: the exact shape of every object passed between
+backend, web app and Rhino (site, brief, design option, mass, study run, check, finding). Key rules
+are built into the types: a check is `pass | fail | unassessed | not_applicable`, never a number;
+whether code *ran* (`exec_state`) is kept separate from whether the design *passed*; every number
+carries a `kind` (geometric, declared, rule of thumb, calculated, source).
+**Why:** If the contract is vague, each part guesses, and the guesses drift apart.
+**Lesson:** For AI-written code, types are guard rails. The model cannot quietly turn "unknown" into
+0 if the type says `float | None` and the UI prints "unknown" for None.
+
+### 9. The design grammar (MT-05)
+**Action:** Wrote `grammar.py`: named architectural operations (offset_site, perimeter_court,
+open_passage, step_roof, parallel_bars, connect_bars, clip_to_lot, apply_locks). Each checks whether
+it applies, explains itself in a trace, and gives each mass a stable ID like `court.wing.N1`.
+**Why:** Stable IDs are what make "lock this wing, regenerate the rest" possible.
+**Found by running it:** On the L-shaped lot, wings overlapped at the inside corner (28 m²), and
+outline simplification pushed a bar 2 m² outside the lot. Both fixed, with a hard "clip to lot" step.
+**Lesson:** Run the code on real data early. Both bugs were invisible in the code and obvious in
+the numbers.
+
+### 10. Tests as control cases
+**Action:** Wrote tests where the answer is known by hand: a 10x10 m box on a 20x10 m site
+must give GFA 300 m², FAR 1.5; two overlapping boxes must give 500 m², not 600; a missing value must
+stay `None`; a court on the 28 m deep lot must fail *and say why*.
+**Found:** The lock test failed. A locked wing came back with the same shape but its coordinate list
+started at a different corner. Under a strict "identical" rule, that is a change. Fix: locked masses
+copy their stored coordinates verbatim.
+**Lesson:** A test is a precise statement of what you mean. "The lock survives" was vague; the test
+forced a decision about what "survives" means.
+
+### 11. Solar study with an independent reference
+**Action:** Wrote the NOAA sun-position equations and a shadow caster. Checked them three ways: a 10 m
+column's shadow length equals 10/tan(altitude); the equinox noon altitude is about 90 minus latitude;
+and over a year our angles match pvlib (a separate open-source library) within 0.05 degrees.
+**Then:** It took 13 s per option. Made it about 15 times faster (skip buildings whose shadow cannot
+reach the site, use a convex hull for convex footprints, use a spatial index). The results did not
+change, which is the check that the speed-up was safe.
+**Lesson:** Validate with something that does not share your code. If both your test and your code
+come from the same misunderstanding, they agree and are both wrong.
+
+### 12. The study graph (graph engineering)
+**Action:** `graph.py` declares what each study reads: metrics read geometry, site and brief;
+solar reads geometry, site, context and dates; strategies read geometry, climate and *only the few
+metric and solar values they use*. Each study's identity is a hash of exactly those inputs.
+**Result (tested):** Change the average home size and only metrics reruns. Solar and strategies are
+reused, and the app says so: "metrics rerun (brief); reused solar, strategies".
+**Lesson:** This is the same idea as a build system or a data pipeline (Make, Bazel, dbt). Declare
+dependencies explicitly and the system can tell you exactly what is stale, instead of recomputing
+everything or, worse, showing old results as current.
+
+### 13. One set of commands, many front ends
+**Action:** `service.py` holds the commands (create project, generate option, update brief, explore,
+appraise sites). The HTTP API is a thin wrapper. The web app, the Rhino panel and a future agent all
+call the same commands.
+**Lesson:** When an agent is added later, give it the same tools a person uses, with the same checks.
+Never a back door.
+
+### 14. The web app (React + TypeScript + MapLibre)
+**Action:** Built the UI: sites, brief, design controls, 3D map, option metrics, checks, sun study,
+strategies, operation trace and a compare tray. TypeScript types are *generated* from the Python
+contract (Python → JSON Schema → TypeScript), never written by hand.
+**Found by the type checker:** fields with defaults came out optional in TypeScript. Fixed at the
+source (the schema export), not by sprinkling `!` in the UI.
+**Lesson:** Fix problems where they start. Patching symptoms downstream is how AI-built code rots.
+
+### 15. Looking at the app for real
+**Action:** Drove the app in headless Chrome with a script (`scripts/screenshot.py`): start, generate
+a court, lock a wing, switch to bars, regenerate, compare. Saved screenshots to `docs/screens/`.
+Checked that the browser console had no errors.
+**Lesson:** "It builds" is not "it works". The verify step for UI is looking at it.
+
+### 16. A mistake, and a harness fix
+**Action:** I committed while the lint check was failing (I printed the check output but did not
+stop on it). Fixed the lint error, then added a git pre-commit hook that runs `scripts/check.sh
+--fast` and blocks the commit if anything fails.
+**Lesson:** This is the heart of harness engineering. Do not rely on the model remembering to be
+careful. Make the careless path impossible.
