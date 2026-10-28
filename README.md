@@ -5,7 +5,7 @@ options, with geometry metrics, a sun study and passive/external-wall strategy p
 says what kind of number it is, unknowns stay unknown, and changing an input marks exactly the
 affected studies stale. Pilot for a portfolio application (October 2026).
 
-Start with `START_HERE.md`, `AGENTS.md` and `docs/STATUS.md`. The build log, written for learning,
+Start with `START_HERE.md`, `AGENTS.md` and `docs/STATUS.md`. For a guided walkthrough see `docs/DEMO.md`. The build log, written for learning,
 is `NOTEBOOK.md`.
 
 ## Run
