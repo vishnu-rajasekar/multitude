@@ -23,10 +23,10 @@ from shapely.geometry import LineString, Polygon
 from shapely.geometry.polygon import orient
 from shapely.ops import unary_union
 
-from .contracts import Brief, Check, DesignOption, Metric, StudyRun
+from .contracts import Brief, Check, DesignOption, Metric, StudyRun, ZoningAnalysis
 from .geometry import facing_of, mass_depth, polygons, to_polygon, union_touching
 
-ADAPTER_VERSION = "metrics/0.3.0"
+ADAPTER_VERSION = "metrics/0.4.0"
 
 
 def level_unions(option: DesignOption) -> list[Polygon]:
@@ -111,8 +111,24 @@ def facade_by_facing(option: DesignOption, site: Polygon) -> tuple[dict, float]:
     return areas, on_lot_line
 
 
+def envelope_check(option: DesignOption, za: ZoningAnalysis) -> tuple[bool, list[str]]:
+    """Every elevation band of the option must lie inside the envelope plan at that height."""
+    from .zoning import envelope_at
+
+    bad = []
+    for plan, z0, z1 in height_bands(option):
+        for z in (z0 + 1e-3, (z0 + z1) / 2, z1 - 1e-3):
+            env = envelope_at(z, za)
+            outside = plan.difference(env.buffer(0.05, join_style="mitre")).area
+            if outside > 0.5:
+                bad.append(f"{outside:.0f} m2 outside at {z:.1f} m")
+                break
+    return not bad, bad
+
+
 def run_metrics(option: DesignOption, site: Polygon, brief: Brief, input_hash: str,
-                parent: DesignOption | None = None) -> StudyRun:
+                parent: DesignOption | None = None,
+                zoning: ZoningAnalysis | None = None) -> StudyRun:
     t0 = time.perf_counter()
     ftf = brief.floor_to_floor_m
     site_area = site.area
@@ -274,6 +290,23 @@ def run_metrics(option: DesignOption, site: Polygon, brief: Brief, input_hash: s
             explanation="Every locked mass is present with identical footprint, storeys, height "
                         "and base."
             if ok else "A locked mass is missing or changed."))
+
+    if zoning is not None and zoning.supported:
+        ok, bad = envelope_check(option, zoning)
+        checks.append(Check(
+            key="envelope", label="Inside the zoning envelope", assessment="pass" if ok else "fail",
+            kind="declared", basis=f"ZR 23-342, 23-432, 23-433 ({zoning.as_of}); not checked by a "
+                                   "zoning professional",
+            explanation="Every part of every storey is inside the envelope (yards, base height, "
+                        "setback, maximum height)." if ok else "; ".join(bad[:3])))
+        cov_limit = next((x.value for x in zoning.limits if x.key == "coverage"), None)
+        cov = next((x.value for x in metrics if x.key == "coverage"), None)
+        if cov_limit is not None and cov is not None:
+            checks.append(Check(
+                key="lot_coverage", label="Lot coverage within zoning limit",
+                assessment="pass" if cov <= cov_limit + 1e-6 else "fail", value=cov,
+                threshold=cov_limit, unit="ratio", kind="declared", basis="ZR 23-362",
+                explanation=f"{zoning.lot_kind.capitalize()} lot."))
 
     return StudyRun(
         study="metrics", adapter_version=ADAPTER_VERSION, option_id=option.id,

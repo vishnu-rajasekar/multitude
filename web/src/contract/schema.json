@@ -16,6 +16,14 @@
      "default": 3.0,
      "type": "number"
     },
+    "housing_track": {
+     "default": "standard",
+     "enum": [
+      "standard",
+      "qualifying_affordable"
+     ],
+     "type": "string"
+    },
     "max_floorplate_depth_m": {
      "$ref": "#/$defs/Declared",
      "default": {
@@ -70,6 +78,15 @@
       "verified": false
      }
     },
+    "target_floor_area_m2": {
+     "$ref": "#/$defs/Declared",
+     "default": {
+      "source": "Not set. Pick a target up to the zoning maximum.",
+      "unit": "m2",
+      "value": null,
+      "verified": false
+     }
+    },
     "use": {
      "const": "residential",
      "default": "residential",
@@ -81,6 +98,8 @@
     "planning_far_cap",
     "max_height_m",
     "floor_to_floor_m",
+    "housing_track",
+    "target_floor_area_m2",
     "avg_unit_gia_m2",
     "net_to_gross",
     "max_floorplate_depth_m",
@@ -374,6 +393,47 @@
    "title": "DesignParams",
    "type": "object"
   },
+  "EnvelopeTier": {
+   "description": "One prism of the zoning envelope: a plan extruded between two heights.",
+   "properties": {
+    "base_m": {
+     "type": "number"
+    },
+    "footprint": {
+     "items": {
+      "items": {
+       "maxItems": 2,
+       "minItems": 2,
+       "prefixItems": [
+        {
+         "type": "number"
+        },
+        {
+         "type": "number"
+        }
+       ],
+       "type": "array"
+      },
+      "type": "array"
+     },
+     "type": "array"
+    },
+    "rules": {
+     "type": "string"
+    },
+    "top_m": {
+     "type": "number"
+    }
+   },
+   "required": [
+    "footprint",
+    "base_m",
+    "top_m",
+    "rules"
+   ],
+   "title": "EnvelopeTier",
+   "type": "object"
+  },
   "Finding": {
    "description": "A passive design or external wall system strategy suggestion.\n\nExplanatory chain: conditions -> action -> mechanism -> required check.",
    "properties": {
@@ -600,6 +660,7 @@
        "verified": false
       },
       "floor_to_floor_m": 3.0,
+      "housing_track": "standard",
       "max_floorplate_depth_m": {
        "source": "Rule of thumb: dual-aspect naturally ventilated housing, about 12 to 14 m",
        "unit": "m",
@@ -634,6 +695,12 @@
        "source": "PLUTO 26v2 ResidFAR for R6 (not checked against current ZR)",
        "unit": "ratio",
        "value": 2.43,
+       "verified": false
+      },
+      "target_floor_area_m2": {
+       "source": "Not set. Pick a target up to the zoning maximum.",
+       "unit": "m2",
+       "value": null,
        "verified": false
       },
       "use": "residential"
@@ -724,6 +791,17 @@
     },
     "site_bbl": {
      "type": "string"
+    },
+    "zoning": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/ZoningAnalysis"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
     }
    },
    "required": [
@@ -739,6 +817,7 @@
     "history",
     "compare",
     "selected",
+    "zoning",
     "data_sources",
     "log"
    ],
@@ -925,6 +1004,83 @@
    "title": "SiteSummary",
    "type": "object"
   },
+  "StreetEdge": {
+   "description": "A lot edge that faces a street, measured from the lot polygons.",
+   "properties": {
+    "a": {
+     "maxItems": 2,
+     "minItems": 2,
+     "prefixItems": [
+      {
+       "type": "number"
+      },
+      {
+       "type": "number"
+      }
+     ],
+     "type": "array"
+    },
+    "b": {
+     "maxItems": 2,
+     "minItems": 2,
+     "prefixItems": [
+      {
+       "type": "number"
+      },
+      {
+       "type": "number"
+      }
+     ],
+     "type": "array"
+    },
+    "length_m": {
+     "type": "number"
+    },
+    "normal": {
+     "maxItems": 2,
+     "minItems": 2,
+     "prefixItems": [
+      {
+       "type": "number"
+      },
+      {
+       "type": "number"
+      }
+     ],
+     "type": "array"
+    },
+    "wide": {
+     "anyOf": [
+      {
+       "type": "boolean"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "width_m": {
+     "anyOf": [
+      {
+       "type": "number"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    }
+   },
+   "required": [
+    "a",
+    "b",
+    "length_m",
+    "normal",
+    "width_m",
+    "wide"
+   ],
+   "title": "StreetEdge",
+   "type": "object"
+  },
   "StudyRun": {
    "properties": {
     "adapter_version": {
@@ -1023,6 +1179,181 @@
     "data"
    ],
    "title": "StudyRun",
+   "type": "object"
+  },
+  "ZoningAnalysis": {
+   "properties": {
+    "adapter_version": {
+     "type": "string"
+    },
+    "as_of": {
+     "type": "string"
+    },
+    "bbl": {
+     "type": "string"
+    },
+    "district": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "envelope": {
+     "items": {
+      "$ref": "#/$defs/EnvelopeTier"
+     },
+     "type": "array"
+    },
+    "envelope_volume_m3": {
+     "anyOf": [
+      {
+       "type": "number"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "limits": {
+     "items": {
+      "$ref": "#/$defs/ZoningLimit"
+     },
+     "type": "array"
+    },
+    "lot_area_m2": {
+     "type": "number"
+    },
+    "lot_kind": {
+     "enum": [
+      "interior",
+      "corner",
+      "through",
+      "unknown"
+     ],
+     "type": "string"
+    },
+    "max_floor_area_m2": {
+     "anyOf": [
+      {
+       "type": "number"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "not_encoded": {
+     "default": [],
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    },
+    "notes": {
+     "default": [],
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    },
+    "portions": {
+     "items": {
+      "additionalProperties": true,
+      "type": "object"
+     },
+     "type": "array"
+    },
+    "streets": {
+     "items": {
+      "$ref": "#/$defs/StreetEdge"
+     },
+     "type": "array"
+    },
+    "supported": {
+     "type": "boolean"
+    },
+    "track": {
+     "enum": [
+      "standard",
+      "qualifying_affordable"
+     ],
+     "type": "string"
+    }
+   },
+   "required": [
+    "bbl",
+    "district",
+    "track",
+    "supported",
+    "lot_kind",
+    "lot_area_m2",
+    "streets",
+    "portions",
+    "limits",
+    "envelope",
+    "max_floor_area_m2",
+    "envelope_volume_m3",
+    "notes",
+    "not_encoded",
+    "adapter_version",
+    "as_of"
+   ],
+   "title": "ZoningAnalysis",
+   "type": "object"
+  },
+  "ZoningLimit": {
+   "properties": {
+    "applies": {
+     "default": "applied",
+     "enum": [
+      "applied",
+      "not_applicable",
+      "not_encoded"
+     ],
+     "type": "string"
+    },
+    "key": {
+     "type": "string"
+    },
+    "label": {
+     "type": "string"
+    },
+    "note": {
+     "default": "",
+     "type": "string"
+    },
+    "section": {
+     "type": "string"
+    },
+    "unit": {
+     "type": "string"
+    },
+    "value": {
+     "anyOf": [
+      {
+       "type": "number"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    }
+   },
+   "required": [
+    "key",
+    "label",
+    "value",
+    "unit",
+    "section",
+    "note",
+    "applies"
+   ],
+   "title": "ZoningLimit",
    "type": "object"
   }
  },

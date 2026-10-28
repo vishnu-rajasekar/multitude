@@ -1,0 +1,101 @@
+"""Zoning envelope control cases on simple lots, with answers worked out by hand from ZR text."""
+
+import pytest
+from shapely.geometry import box
+
+from multitude import zoning
+from multitude.contracts import DesignOption, Mass
+from multitude.geometry import to_rings
+from multitude.metrics import envelope_check
+
+FT = 0.3048
+
+
+def street_block(street_w: float, depth: float = 30.0):
+    """A 30 m wide lot facing a street to the south, with lots on the other three sides."""
+    lot = box(0, 0, 30, depth)
+    nbrs = [box(-30, 0, 0, depth), box(30, 0, 60, depth), box(0, depth, 30, depth + 30),
+            box(-30, -street_w - 30, 60, -street_w)]
+    return lot, nbrs
+
+
+def limit(za, key, rules=None):
+    return next(x.value for x in za.limits if x.key == key and (rules is None or rules in x.label))
+
+
+def test_interior_lot_on_narrow_street():
+    lot, nbrs = street_block(18.0)
+    za = zoning.analyse("x", "R6", lot, nbrs)
+    assert za.lot_kind == "interior"
+    assert len(za.streets) == 1 and za.streets[0].wide is False
+    assert za.streets[0].width_m == pytest.approx(18.0, abs=0.01)
+    assert za.max_floor_area_m2 == pytest.approx(2.20 * 900)
+    assert limit(za, "max_height") == pytest.approx(55 * FT)
+    assert limit(za, "max_base") == pytest.approx(45 * FT)
+    # Ground tier: lot minus a 20 ft rear yard. Upper tier: also minus a 15 ft setback.
+    ground = zoning.envelope_at(1.0, za)
+    assert ground.area == pytest.approx(30 * (30 - 20 * FT), rel=1e-6)
+    upper = zoning.envelope_at(15.0, za)
+    assert upper.area == pytest.approx(30 * (30 - 20 * FT - 15 * FT), rel=1e-6)
+    assert zoning.envelope_at(55 * FT + 0.1, za).is_empty
+
+
+def test_wide_street_whole_lot_within_100_ft():
+    lot, nbrs = street_block(25.0)
+    za = zoning.analyse("x", "R6", lot, nbrs)
+    assert za.streets[0].wide is True
+    assert za.max_floor_area_m2 == pytest.approx(3.00 * 900)
+    assert limit(za, "max_height") == pytest.approx(75 * FT)
+    assert limit(za, "setback") == pytest.approx(10 * FT)
+
+
+def test_deep_lot_splits_at_100_ft_from_wide_street():
+    lot, nbrs = street_block(25.0, depth=50.0)
+    za = zoning.analyse("x", "R6", lot, nbrs)
+    near = 30 * 100 * FT
+    assert za.max_floor_area_m2 == pytest.approx(3.00 * near + 2.20 * (1500 - near), rel=1e-6)
+    assert {p["rules"] for p in za.portions} == {"R6-wide", "R6-narrow"}
+
+
+def test_affordable_track_raises_far_and_height():
+    lot, nbrs = street_block(18.0)
+    za = zoning.analyse("x", "R6", lot, nbrs, "qualifying_affordable")
+    assert za.max_floor_area_m2 == pytest.approx(3.90 * 900)
+    assert limit(za, "max_height") == pytest.approx(85 * FT)
+    # Above 75 ft the rear yard deepens to 30 ft.
+    top = zoning.envelope_at(80 * FT, za)
+    assert top.area == pytest.approx(30 * (30 - 30 * FT - 15 * FT), rel=1e-6)
+
+
+def test_corner_lot_has_no_rear_yard_and_full_coverage():
+    lot = box(0, 0, 30, 30)
+    nbrs = [box(30, 0, 60, 30), box(0, 30, 30, 60), box(-48, -48, -18, 60), box(-48, -48, 60, -18)]
+    za = zoning.analyse("x", "R7A", lot, nbrs)
+    assert za.lot_kind == "corner"
+    assert limit(za, "coverage") == 1.0
+    assert zoning.envelope_at(1.0, za).area == pytest.approx(900, rel=1e-6)
+    assert za.max_floor_area_m2 == pytest.approx(4.00 * 900)
+
+
+def test_unsupported_district_is_not_guessed():
+    lot, nbrs = street_block(18.0)
+    za = zoning.analyse("x", "R3-2", lot, nbrs)
+    assert not za.supported and za.max_floor_area_m2 is None and not za.envelope
+
+
+def _option(fp, floors, ftf=3.0):
+    m = Mass(id="m1", role="wing", footprint=to_rings(fp), floors=floors, height_m=floors * ftf,
+             created_by="test")
+    return DesignOption(id="o", site_bbl="x", family="court", params={"family": "court"},
+                        masses=[m], trace=[], generated=True, geometry_hash="h", method_version="t")
+
+
+def test_envelope_check_catches_rear_yard_and_height():
+    lot, nbrs = street_block(18.0)
+    za = zoning.analyse("x", "R6", lot, nbrs)
+    ok, _ = envelope_check(_option(box(0, 0, 30, 10), 4), za)  # 12 m, front 10 m only
+    assert ok
+    ok, why = envelope_check(_option(box(0, 0, 30, 30), 2), za)  # fills the rear yard
+    assert not ok and "outside" in why[0]
+    ok, _ = envelope_check(_option(box(0, 0, 30, 10), 6), za)  # 18 m > 55 ft and no setback
+    assert not ok

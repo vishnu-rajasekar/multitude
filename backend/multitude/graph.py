@@ -1,6 +1,6 @@
 """Study dependency graph: which result depends on which input, and what is stale.
 
-    site, brief, params, locks ──► option geometry ──► metrics ─┐
+    site, brief, params, locks ──► option geometry ──► metrics ─┐   (metrics also read zoning)
     site, context, solar days ───────────┴───────────► solar ───┼──► strategies
     climate, rules version ─────────────────────────────────────┘
 
@@ -25,11 +25,11 @@ from shapely.geometry import Polygon
 from . import metrics as metrics_mod
 from . import solar as solar_mod
 from . import strategies as strat_mod
-from .contracts import Brief, DesignOption, StudyRun
+from .contracts import Brief, DesignOption, StudyRun, ZoningAnalysis
 
 STUDIES = ("metrics", "solar", "strategies")
 DEPENDS_ON = {
-    "metrics": ("geometry", "site", "brief", "locks"),
+    "metrics": ("geometry", "site", "brief", "locks", "zoning"),
     "solar": ("geometry", "site", "context", "solar_days"),
     "strategies": ("geometry", "climate", "metrics_used", "solar_used"),
 }
@@ -50,6 +50,7 @@ class StudyContext:
     lon: float
     solar_days: tuple[str, ...] = ("mar21", "dec21")
     parent: DesignOption | None = None
+    zoning: ZoningAnalysis | None = None
     baseline_cache: dict = field(default_factory=dict)
 
 
@@ -67,6 +68,7 @@ def _input_hashes(study: str, option: DesignOption, ctx: StudyContext,
         "site": h(ctx.site.wkb_hex),
         "brief": h(ctx.brief.model_dump()),
         "context": ctx.context_hash,
+        "zoning": h(ctx.zoning.model_dump() if ctx.zoning else None),
         "solar_days": h(ctx.solar_days),
         "climate": h({k: v.model_dump() for k, v in strat_mod.CLIMATE.items()}),
         # The lock check compares against the parent, so the lock list and the locked parent
@@ -97,7 +99,7 @@ def _compute(study: str, option: DesignOption, ctx: StudyContext, key: str,
              runs: dict[str, StudyRun]) -> StudyRun:
     try:
         if study == "metrics":
-            return metrics_mod.run_metrics(option, ctx.site, ctx.brief, key, ctx.parent)
+            return metrics_mod.run_metrics(option, ctx.site, ctx.brief, key, ctx.parent, ctx.zoning)
         if study == "solar":
             return solar_mod.run_solar(option, ctx.site, ctx.context, ctx.lat, ctx.lon, key,
                                        ctx.solar_days, ctx.baseline_cache)

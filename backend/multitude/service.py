@@ -13,24 +13,35 @@ from datetime import UTC, datetime
 from functools import lru_cache
 from pathlib import Path
 
-from shapely.geometry import Point
+from shapely.geometry import LineString, Point
 
 from . import graph
+from . import zoning as zoning_mod
 from .contracts import (
     Brief,
     Check,
+    Declared,
     DesignOption,
     DesignParams,
     Metric,
     Project,
     RefreshInfo,
     SiteAppraisal,
+    ZoningAnalysis,
 )
 from .data.nyc import ROOT
 from .geometry import from_geojson, to_polygon
 from .grammar import generate, option_id
 from .metrics import run_metrics, volume_difference
-from .sites import candidates, context_buildings, local_to_wgs84, site_polygon, study_area
+from .sites import (
+    candidates,
+    context_buildings,
+    local_to_wgs84,
+    lot_record,
+    neighbour_lots,
+    site_polygon,
+    study_area,
+)
 
 PROJECTS_DIR = ROOT / "data" / "projects"
 _PROJECTS: dict[str, Project] = {}
@@ -52,11 +63,49 @@ def _latlon(bbl: str) -> tuple[float, float]:
     return lat, lon
 
 
+@lru_cache(maxsize=32)
+def zoning_for(bbl: str, track: str = "standard") -> ZoningAnalysis:
+    return zoning_mod.analyse(bbl, lot_record(bbl)["zone_dist1"], site_polygon(bbl),
+                              neighbour_lots(bbl), track)
+
+
+def apply_zoning(brief: Brief, za: ZoningAnalysis) -> Brief:
+    """Set the brief's FAR cap and height limit from the zoning analysis."""
+    if not za.supported or za.max_floor_area_m2 is None:
+        return brief
+    rows = ", ".join(sorted({x["rules"] for x in za.portions}))
+    track = "standard residences" if za.track == "standard" else "qualifying affordable housing"
+    hmax = max(t.top_m for t in za.envelope) if za.envelope else None
+    src = "read from the text, not checked by a zoning professional"
+    return brief.model_copy(update={
+        "planning_far_cap": Declared(value=round(za.max_floor_area_m2 / za.lot_area_m2, 3),
+                                     unit="ratio", source=f"ZR 23-22, {rows}, {track} ({src})"),
+        "max_height_m": Declared(value=None if hmax is None else round(hmax, 2), unit="m",
+                                 source=f"ZR 23-432, {rows}, {track} ({src})"),
+    })
+
+
+def zoning_view(bbl: str, track: str = "standard") -> dict:
+    """Zoning analysis plus map layers: envelope tiers and street edges in WGS84."""
+    za = zoning_for(bbl, track)
+    tiers = [{"type": "Feature", "geometry": local_to_wgs84(from_geojson(
+        {"type": "Polygon", "coordinates": t.footprint})),
+        "properties": {"base_m": t.base_m, "top_m": t.top_m, "rules": t.rules}}
+        for t in za.envelope]
+    streets = [{"type": "Feature", "geometry": local_to_wgs84(LineString([s.a, s.b])),
+                "properties": {"width_m": s.width_m, "wide": s.wide, "length_m": s.length_m}}
+               for s in za.streets]
+    return {"analysis": za.model_dump(),
+            "envelope_geojson": {"type": "FeatureCollection", "features": tiers},
+            "streets_geojson": {"type": "FeatureCollection", "features": streets}}
+
+
 def study_ctx(p: Project, parent: DesignOption | None = None) -> graph.StudyContext:
     ctx, ch = _context(p.site_bbl)
     lat, lon = _latlon(p.site_bbl)
     return graph.StudyContext(site_bbl=p.site_bbl, site=site_polygon(p.site_bbl), brief=p.brief,
                               context=ctx, context_hash=ch, lat=lat, lon=lon, parent=parent,
+                              zoning=p.zoning,
                               baseline_cache=_BASELINE)
 
 
@@ -93,9 +142,13 @@ def list_saved() -> list[dict]:
 
 def create_project(name: str, site_bbl: str, brief: Brief | None = None) -> Project:
     site_polygon(site_bbl)  # raises KeyError for an unknown lot
+    b = brief or Brief()
+    za = zoning_for(site_bbl, b.housing_track)
+    if brief is None:  # a new study takes its limits from zoning; a given brief is kept as is
+        b = apply_zoning(b, za)
     p = Project(id="prj-" + uuid.uuid4().hex[:8], name=name,
                 created_utc=datetime.now(UTC).isoformat(timespec="seconds"),
-                site_bbl=site_bbl, brief=brief or Brief(),
+                site_bbl=site_bbl, brief=b, zoning=za,
                 data_sources=study_area()["sources"])
     p.log.append(f"Created for lot {site_bbl}")
     _PROJECTS[p.id] = p
@@ -126,6 +179,10 @@ def generate_option(pid: str, params: DesignParams, locks: list[str] | None = No
 def update_brief(pid: str, brief: Brief) -> list[RefreshInfo]:
     """Change the brief and bring every option's studies up to date, reporting what reran."""
     p = get(pid)
+    if p.zoning is None or brief.housing_track != p.zoning.track:
+        p.zoning = zoning_for(p.site_bbl, brief.housing_track)
+        if p.brief.housing_track != brief.housing_track:
+            brief = apply_zoning(brief, p.zoning)  # the track changes which limits apply
     p.brief = brief
     out = []
     for oid, opt in p.options.items():

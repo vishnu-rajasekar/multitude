@@ -1,0 +1,409 @@
+"""NYC zoning limits and the 3D zoning envelope for one lot (R6 and R7 districts).
+
+Source: NYC Zoning Resolution as amended by City of Yes for Housing Opportunity, sections last
+amended 5 Dec 2024, read from zr.planning.nyc.gov on 28 Oct 2026:
+  23-22   maximum floor area ratio, R6 to R12
+  23-322  front yards, R6 to R12 (none required)
+  23-335  side yards, R6 to R12 (none required for multi-family)
+  23-342  rear yards (interior lots)
+  23-362  maximum lot coverage, R6 to R12
+  23-432  base heights and maximum building heights, R6 to R12
+  23-433  setbacks above the base height
+Every limit carries its section. Values are read from the text by Claude and have not been checked
+by a zoning professional; the app labels them that way.
+
+What is deliberately not encoded (listed in every result): street wall location (23-431), eligible
+site and large site rules (23-434), towers, rear yard equivalents on through lots (23-343),
+shallow lot reductions, permitted obstructions, special districts, overlays, Mandatory Inclusionary
+Housing areas, and the dwelling unit factor.
+
+Street lines and street widths are not in the city lot data. They are measured from the lot
+polygons: a lot edge with no lot behind it faces a street, and the street width is the distance
+across to the next lot. That is the right-of-way between lot lines, which is what the Zoning
+Resolution means by street width, but it is a measurement from our data, not the official map.
+"""
+
+from __future__ import annotations
+
+import math
+
+import shapely
+from shapely.geometry import LineString, Point, Polygon
+
+from .contracts import EnvelopeTier, StreetEdge, ZoningAnalysis, ZoningLimit
+from .geometry import polygons, to_rings
+
+ADAPTER_VERSION = "zoning/0.1.0"
+ZR_AS_OF = "Zoning Resolution, sections last amended 5 Dec 2024 (City of Yes), read 28 Oct 2026"
+FT = 0.3048
+WIDE_STREET_FT = 75.0  # ZR 12-10: a wide street is 75 feet or more wide
+NEAR_WIDE_FT = 100.0  # "within 100 feet of a wide street"
+PROBE_M = 1.5  # how far outside an edge we look for a neighbouring lot
+MAX_STREET_M = 60.0  # longest street width we search for
+
+# 23-22 maximum residential FAR: (standard residences, qualifying affordable or senior housing)
+FAR = {
+    "R6A": (3.00, 3.90),
+    "R6-wide": (3.00, 3.90),
+    "R7B": (3.00, 3.90),
+    "R6-narrow": (2.20, 3.90),
+    "R6B": (2.00, 2.40),
+    "R6D": (2.50, 3.00),
+    "R7A": (4.00, 5.01),
+    "R7-wide": (3.44, 5.01),
+    "R7-narrow": (3.44, 5.01),
+    "R7D": (4.66, 5.60),
+    "R7X": (5.00, 6.00),
+}
+# 23-432 heights in feet: (min base, standard max base, standard max height,
+#                          affordable max base, affordable max height)
+HEIGHTS = {
+    "R6A": (40, 65, 75, 65, 95),
+    "R6-wide": (40, 65, 75, 65, 95),
+    "R6-narrow": (30, 45, 55, 65, 85),
+    "R6B": (30, 45, 55, 45, 65),
+    "R6D": (30, 45, 65, 55, 75),
+    "R7A": (40, 75, 85, 85, 115),
+    "R7-wide": (40, 75, 85, 85, 115),
+    "R7-narrow": (40, 65, 75, 85, 105),
+    "R7B": (40, 65, 75, 65, 95),
+    "R7D": (60, 85, 105, 95, 125),
+    "R7X": (60, 95, 125, 105, 145),
+}
+# District names as they appear in PLUTO, to the row keys above. R6 and R7-1/R7-2 depend on
+# whether the lot portion is within 100 ft of a wide street (23-22 and 23-432 footnotes).
+SPLIT_BY_STREET = {"R6": "R6", "R7-1": "R7", "R7-2": "R7"}
+FIXED = {
+    "R6A": "R6A",
+    "R6-1": "R6-wide",
+    "R6B": "R6B",
+    "R6D": "R6D",
+    "R6-2": "R6D",
+    "R7A": "R7A",
+    "R7B": "R7B",
+    "R7D": "R7D",
+    "R7X": "R7X",
+    "R7-3": "R7X",
+}
+
+NOT_ENCODED = [
+    "Street wall location (23-431)",
+    "Eligible and large site modifications (23-434) and towers (23-435)",
+    "Rear yard equivalents on through lots (23-343) and shallow lot reductions",
+    "Permitted obstructions in yards and setbacks (23-311, 23-41)",
+    "Special districts, commercial overlays and Mandatory Inclusionary Housing areas",
+    "Dwelling unit factor (23-52) and recreation space (23-63)",
+]
+
+
+def supported(district: str | None) -> bool:
+    return district in SPLIT_BY_STREET or district in FIXED
+
+
+def _edges(poly: Polygon) -> list[tuple[tuple[float, float], tuple[float, float]]]:
+    ring = shapely.geometry.polygon.orient(poly, 1.0).exterior.coords
+    return [(a, b) for a, b in zip(ring[:-1], ring[1:], strict=True) if math.dist(a, b) > 0.3]
+
+
+def _outward(a, b) -> tuple[float, float]:
+    L = math.dist(a, b)
+    return ((b[1] - a[1]) / L, -(b[0] - a[0]) / L)  # right-hand normal of a CCW ring
+
+
+def street_edges(lot: Polygon, neighbours: list[Polygon]) -> list[StreetEdge]:
+    """Lot edges with no lot directly behind them, with the measured distance across the street."""
+    tree = shapely.STRtree(neighbours) if neighbours else None
+    out = []
+    for a, b in _edges(lot):
+        nx, ny = _outward(a, b)
+        L = math.dist(a, b)
+        # Probe at several points so a short shared stretch does not hide a street frontage.
+        probes = [
+            (a[0] + (b[0] - a[0]) * t + nx * PROBE_M, a[1] + (b[1] - a[1]) * t + ny * PROBE_M)
+            for t in (0.25, 0.5, 0.75)
+        ]
+        hits = 0
+        if tree is not None:
+            for p in probes:
+                if len(tree.query(Point(p), predicate="intersects")):
+                    hits += 1
+        if hits >= 2:
+            continue  # another lot is directly behind this edge: side or rear lot line
+        mx, my = (a[0] + b[0]) / 2, (a[1] + b[1]) / 2
+        ray = LineString(
+            [(mx + nx * 0.2, my + ny * 0.2), (mx + nx * MAX_STREET_M, my + ny * MAX_STREET_M)]
+        )
+        width = None
+        if tree is not None:
+            ds = [
+                ray.intersection(neighbours[i]).distance(Point(mx, my))
+                for i in tree.query(ray, predicate="intersects")
+            ]
+            ds = [d for d in ds if d > 0.3]
+            width = min(ds) if ds else None
+        out.append(
+            StreetEdge(
+                a=a,
+                b=b,
+                length_m=L,
+                normal=(nx, ny),
+                width_m=width,
+                wide=None if width is None else width >= WIDE_STREET_FT * FT - 0.5,
+            )
+        )
+    return out
+
+
+def _group_fronts(streets: list[StreetEdge]) -> list[list[StreetEdge]]:
+    """Group street edges into frontages that face roughly the same way."""
+    groups: list[list[StreetEdge]] = []
+    for s in sorted(streets, key=lambda s: -s.length_m):
+        for g in groups:
+            n = g[0].normal
+            if n[0] * s.normal[0] + n[1] * s.normal[1] > math.cos(math.radians(35)):
+                g.append(s)
+                break
+        else:
+            groups.append([s])
+    return [g for g in groups if sum(s.length_m for s in g) >= 3.0]
+
+
+def lot_kind(fronts: list[list[StreetEdge]]) -> str:
+    if not fronts:
+        return "unknown"
+    if len(fronts) == 1:
+        return "interior"
+    n1, n2 = fronts[0][0].normal, fronts[1][0].normal
+    dot = n1[0] * n2[0] + n1[1] * n2[1]
+    return "through" if dot < -0.8 and len(fronts) == 2 else "corner"
+
+
+def _band(edges: list[StreetEdge], depth: float) -> Polygon:
+    """Area within `depth` of the given edges, on the lot side."""
+    parts = []
+    for e in edges:
+        nx, ny = e.normal
+        a, b = e.a, e.b
+        parts.append(
+            Polygon(
+                [
+                    a,
+                    b,
+                    (b[0] - nx * depth, b[1] - ny * depth),
+                    (a[0] - nx * depth, a[1] - ny * depth),
+                ]
+            )
+        )
+    return shapely.union_all(parts) if parts else Polygon()
+
+
+def _rear_edges(lot: Polygon, fronts: list[list[StreetEdge]]) -> list[StreetEdge]:
+    """Lot lines opposite the single frontage of an interior lot."""
+    n = fronts[0][0].normal
+    out = []
+    for a, b in _edges(lot):
+        o = _outward(a, b)
+        if o[0] * n[0] + o[1] * n[1] < -0.7:
+            out.append(
+                StreetEdge(a=a, b=b, length_m=math.dist(a, b), normal=o, width_m=None, wide=None)
+            )
+    return out
+
+
+def analyse(
+    bbl: str, district: str | None, lot: Polygon, neighbours: list[Polygon], track: str = "standard"
+) -> ZoningAnalysis:
+    aff = track == "qualifying_affordable"
+    streets = street_edges(lot, neighbours)
+    fronts = _group_fronts(streets)
+    kind = lot_kind(fronts)
+    base = dict(
+        bbl=bbl,
+        district=district,
+        track=track,
+        lot_kind=kind,
+        streets=streets,
+        adapter_version=ADAPTER_VERSION,
+        as_of=ZR_AS_OF,
+        not_encoded=NOT_ENCODED,
+        lot_area_m2=lot.area,
+    )
+    if not supported(district):
+        return ZoningAnalysis(
+            **base,
+            supported=False,
+            limits=[],
+            envelope=[],
+            portions=[],
+            max_floor_area_m2=None,
+            notes=[f"{district}: rules not encoded yet (pilot covers R6 and R7 districts)."],
+        )
+
+    notes = []
+    # Split the lot into portions within 100 ft of a wide street and beyond, where it matters.
+    wide_edges = [s for s in streets if s.wide]
+    unknown_w = [s for s in streets if s.wide is None]
+    if unknown_w:
+        notes.append(
+            f"{len(unknown_w)} street edge(s) with no lot across within {MAX_STREET_M:.0f} m; "
+            "treated as narrow streets (the lower limits)."
+        )
+    if district in SPLIT_BY_STREET:
+        stem = SPLIT_BY_STREET[district]
+        near = lot.intersection(_band(wide_edges, NEAR_WIDE_FT * FT)) if wide_edges else Polygon()
+        far_part = lot.difference(near)
+        portions = [(f"{stem}-wide", near), (f"{stem}-narrow", far_part)]
+    else:
+        portions = [(FIXED[district], lot)]
+    portions = [(k, p) for k, p in portions if p.area > 1.0]
+
+    # Rear yard (23-342): interior lots only, 20 ft up to 75 ft high and 30 ft above, for lots
+    # 40 ft wide or more. Narrower lots need 30 ft throughout.
+    rear_low = rear_high = Polygon()
+    rear_note = "Not required: " + kind + " lot (23-342 applies to interior lots)."
+    if kind == "interior":
+        rears = _rear_edges(lot, fronts)
+        width = sum(s.length_m for s in fronts[0])
+        d_low = 30 * FT if width < 40 * FT else 20 * FT
+        rear_low = lot.intersection(_band(rears, d_low))
+        rear_high = lot.intersection(_band(rears, 30 * FT))
+        rear_note = (
+            f"{d_low / FT:.0f} ft along {len(rears)} rear lot line(s) up to 75 ft, 30 ft above."
+        )
+    elif kind == "through":
+        notes.append(
+            "Through lot: rear yard equivalent (23-343) not encoded; no rear yard applied."
+        )
+    elif kind == "unknown":
+        notes.append(
+            "No street frontage found from the lot data, so yards and setbacks are not applied."
+        )
+
+    limits: list[ZoningLimit] = []
+    tiers: list[EnvelopeTier] = []
+    max_fa = 0.0
+    portion_out = []
+    for key, part in portions:
+        far = FAR[key][1 if aff else 0]
+        mb, sb, sh, ab, ah = HEIGHTS[key]
+        max_base = (ab if aff else sb) * FT
+        max_h = (ah if aff else sh) * FT
+        wide_here = key.endswith("wide") or any(s.wide for s in streets)
+        setback = (10 if wide_here else 15) * FT
+        max_fa += far * part.area
+        portion_out.append({"rules": key, "area_m2": part.area, "far": far})
+        lbl = key.replace("-wide", " within 100 ft of a wide street").replace(
+            "-narrow", " on a narrow street"
+        )
+        limits += [
+            ZoningLimit(
+                key="far", label=f"Maximum FAR · {lbl}", value=far, unit="ratio", section="23-22"
+            ),
+            ZoningLimit(
+                key="min_base",
+                label=f"Minimum base height · {lbl}",
+                value=mb * FT,
+                unit="m",
+                section="23-432",
+                note=f"{mb} ft",
+            ),
+            ZoningLimit(
+                key="max_base",
+                label=f"Maximum base height · {lbl}",
+                value=max_base,
+                unit="m",
+                section="23-432",
+                note=f"{(ab if aff else sb)} ft",
+            ),
+            ZoningLimit(
+                key="max_height",
+                label=f"Maximum building height · {lbl}",
+                value=max_h,
+                unit="m",
+                section="23-432",
+                note=f"{(ah if aff else sh)} ft",
+            ),
+            ZoningLimit(
+                key="setback",
+                label=f"Setback above base · {lbl}",
+                value=setback,
+                unit="m",
+                section="23-433",
+                note=f"{setback / FT:.0f} ft from street walls on "
+                f"{'wide' if wide_here else 'narrow'} streets",
+            ),
+        ]
+        # Envelope tiers for this portion. Breaks at the base height (setback starts) and at
+        # 75 ft (deeper rear yard starts). Each tier is the portion minus what applies there.
+        street_band = _band(streets, setback)
+        zs = sorted({0.0, max_base, 75 * FT, max_h})
+        zs = [z for z in zs if z <= max_h + 1e-9]
+        for z0, z1 in zip(zs[:-1], zs[1:], strict=True):
+            rear = rear_high if z0 >= 75 * FT - 1e-9 else rear_low
+            band = street_band if z0 >= max_base - 1e-9 else Polygon()
+            fp = part.difference(rear).difference(band)
+            for poly in polygons(fp):
+                if poly.area > 1.0:
+                    tiers.append(
+                        EnvelopeTier(footprint=to_rings(poly), base_m=z0, top_m=z1, rules=key)
+                    )
+
+    cov = 1.0 if kind == "corner" else 0.8
+    limits += [
+        ZoningLimit(
+            key="coverage",
+            label=f"Maximum lot coverage ({kind} lot)",
+            value=cov,
+            unit="ratio",
+            section="23-362",
+            note="80% interior and through lots, 100% corner lots",
+        ),
+        ZoningLimit(
+            key="rear_yard",
+            label="Rear yard",
+            value=None if kind != "interior" else 20 * FT,
+            unit="m",
+            section="23-342",
+            note=rear_note,
+            applies="applied" if kind == "interior" else "not_applicable",
+        ),
+        ZoningLimit(
+            key="front_yard",
+            label="Front yard",
+            value=None,
+            unit="m",
+            section="23-322",
+            note="None required in R6 to R12",
+            applies="not_applicable",
+        ),
+        ZoningLimit(
+            key="side_yard",
+            label="Side yards",
+            value=None,
+            unit="m",
+            section="23-335",
+            note="None required for multi-family; if provided, at least 5 ft wide",
+            applies="not_applicable",
+        ),
+    ]
+    vol = sum(Polygon(t.footprint[0], t.footprint[1:]).area * (t.top_m - t.base_m) for t in tiers)
+    return ZoningAnalysis(
+        **base,
+        supported=True,
+        limits=limits,
+        envelope=tiers,
+        portions=portion_out,
+        max_floor_area_m2=max_fa,
+        envelope_volume_m3=vol,
+        notes=notes,
+    )
+
+
+def envelope_at(z: float, za: ZoningAnalysis) -> Polygon:
+    """The envelope's plan at height z (union of the tiers that span it)."""
+    ps = [
+        Polygon(t.footprint[0], t.footprint[1:])
+        for t in za.envelope
+        if t.base_m - 1e-6 <= z < t.top_m - 1e-6
+    ]
+    return shapely.union_all(ps) if ps else Polygon()
