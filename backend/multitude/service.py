@@ -40,6 +40,7 @@ from .sites import (
     lot_record,
     neighbour_lots,
     site_polygon,
+    site_sources,
     study_area,
 )
 
@@ -149,7 +150,7 @@ def create_project(name: str, site_bbl: str, brief: Brief | None = None) -> Proj
     p = Project(id="prj-" + uuid.uuid4().hex[:8], name=name,
                 created_utc=datetime.now(UTC).isoformat(timespec="seconds"),
                 site_bbl=site_bbl, brief=b, zoning=za,
-                data_sources=study_area()["sources"])
+                data_sources=site_sources(site_bbl))
     p.log.append(f"Created for lot {site_bbl}")
     _PROJECTS[p.id] = p
     save(p)
@@ -374,8 +375,11 @@ def _rings(poly):
     return [list(poly.exterior.coords)] + [list(i.coords) for i in poly.interiors]
 
 
-def context_geojson() -> dict:
-    sa = study_area()
+def context_geojson(bbl: str | None = None) -> dict:
+    """Buildings and lots around a site (or the original study area) for the map."""
+    from .sites import _source
+
+    sa = _source(bbl) if bbl else study_area()
     feats = []
     for b in sa["buildings"]:
         feats.append({"type": "Feature", "geometry": local_to_wgs84(from_geojson(b["geometry"])),
@@ -383,7 +387,8 @@ def context_geojson() -> dict:
     lots = []
     for lot in sa["lots"]:
         lots.append({"type": "Feature", "geometry": local_to_wgs84(from_geojson(lot["geometry"])),
-                     "properties": {"bbl": lot["bbl"], "candidate": lot["is_candidate"],
+                     "properties": {"bbl": lot["bbl"], "candidate": lot["bbl"] == bbl
+                                    if bbl else lot["is_candidate"],
                                     "zone": lot["zone_dist1"], "land_use": lot["land_use"]}})
     return {"buildings": {"type": "FeatureCollection", "features": feats},
             "lots": {"type": "FeatureCollection", "features": lots}}

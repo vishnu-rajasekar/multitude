@@ -11,7 +11,8 @@ from datetime import UTC, datetime
 
 from . import service
 from .data.nyc import ROOT
-from .sites import candidates, study_area
+from .sites import study_area
+from .sites import summary as site_summary
 
 SHEET_VERSION = "sheet/0.1.0"
 
@@ -27,7 +28,7 @@ def sheet_payload(pid: str, oid: str) -> dict:
     opt = p.options[oid]
     runs = p.runs.get(oid, {})
     rh = service.rhino_payload(pid, oid)  # site, masses and nearby context in local metres
-    site = next(c for c in candidates() if c.bbl == p.site_bbl)
+    site = site_summary(p.site_bbl)
     solar = runs.get("solar")
     sun = solar.data.get("days", {}).get("mar21", {}).get("points", []) if solar else []
 
@@ -70,8 +71,9 @@ def sheet_payload(pid: str, oid: str) -> dict:
         "freshness": service.freshness(pid).get(oid, {}),
         "alternatives": [summary(o) for o in considered if o in p.options],
         "unknowns": [
-            "Zoning: FAR cap is the PLUTO ResidFAR field, declared, not checked against the "
-            "current Zoning Resolution. Height, setback, yard and parking rules are not encoded.",
+            "Zoning: FAR, heights, setbacks, rear yard and lot coverage are read from the Zoning "
+            "Resolution text (R6 and R7 only) and not checked by a zoning professional. "
+            + "; ".join(p.zoning.not_encoded if p.zoning else []) + " are not encoded.",
             "Site availability and any existing HPD project: not checked.",
             "Sun study is clear-sky geometric sun only; no weather file, daylight or energy model.",
             "Party walls are not deducted from facade areas.",
