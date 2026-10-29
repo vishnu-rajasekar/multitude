@@ -32,6 +32,8 @@ def _canonical(ring) -> list:
     the start point by one vertex on every pass, so the same shape gave different rings (and
     different option ids) each time it was saved (found in review round 4 follow-up)."""
     pts = list(ring.coords)[:-1]
+    if not pts:
+        return []
     k = min(range(len(pts)), key=lambda i: (pts[i][0], pts[i][1]))
     pts = pts[k:] + pts[:k]
     return pts + [pts[0]]

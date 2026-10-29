@@ -209,3 +209,10 @@ def test_failures_that_depend_only_on_uncertain_data_are_unassessed():
     run = zoning_checks(_solids((box(0, 0, 30, 10), 0.0, 30.0)), za)
     checks = {c.key: c.assessment for c in run}
     assert checks["envelope"] == "fail"
+
+
+def test_a_sliver_portion_does_not_crash_the_analysis():
+    """Regression: a lot portion under 1 m2 snapped to nothing and crashed the ring code."""
+    lot, nbrs = street_block(25.0, depth=30.0 + 100 * FT - 30.0 + 0.01)  # 1 cm past 100 ft
+    za = zoning.analyse("x", "R6", lot, nbrs)
+    assert all(p["parts"] for p in za.height_portions)

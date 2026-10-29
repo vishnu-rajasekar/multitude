@@ -21,7 +21,9 @@ export function DecidePage({ s }: { s: Study }) {
     setExportNote(`Writing .${kind}…`)
     try {
       await (kind === '3dm' ? export3dm(h) : exportGlb(h))
-      setExportNote(`Saved ${h.optionId}.${kind}: local metres (${h.crs} minus ${h.origin.x}, ${h.origin.y}), masses with storeys as user text, context and site on their own layers.`)
+      setExportNote(kind === '3dm'
+        ? `Saved ${h.optionId}.3dm: metres, local frame (${h.crs} minus ${h.origin.x}, ${h.origin.y}); masses as solids (courts as closed meshes) with storeys as user text; context and site on their own layers.`
+        : `Saved ${h.optionId}.glb: metres, Y up as glTF expects; groups Masses (storeys in extras), Context and Site.`)
     } catch (e) { setExportNote(`Export failed: ${(e as Error).message}`) }
   }
   const views = s.compare.length ? s.compare : s.view ? [s.view] : []

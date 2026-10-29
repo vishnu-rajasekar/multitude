@@ -35,16 +35,26 @@ export async function exportGlb(h: Handover) {
   scene.add(root)
   const massMat = new THREE.MeshStandardMaterial({ color: 0xf0f0f0 })
   const ctxMat = new THREE.MeshStandardMaterial({ color: 0xbdbdbd })
+  // Named groups play the part of layers.
+  const groups = Object.fromEntries(['Masses', 'Context', 'Site'].map((n) => {
+    const g = new THREE.Group(); g.name = n; root.add(g); return [n, g]
+  })) as Record<string, THREE.Group>
+  for (const r of h.local.site) {
+    const line = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(
+      r.slice(0, -1).map(([x, y]) => new THREE.Vector3(x, y, 0))), new THREE.LineBasicMaterial({ color: 0x000000 }))
+    line.name = 'site'
+    groups.Site.add(line)
+  }
   for (const m of h.masses) {
     const mesh = new THREE.Mesh(prism(m.footprint as Ring[], m.base_m, m.height_m), massMat)
     mesh.name = m.id
     mesh.userData = { floors: m.floors, height_m: m.height_m, base_m: m.base_m, locked: m.locked }
-    root.add(mesh)
+    groups.Masses.add(mesh)
   }
   for (const [i, c] of h.local.context.entries()) {
     const mesh = new THREE.Mesh(prism(c.footprint as Ring[], 0, c.height_m ?? 3), ctxMat)
     mesh.name = `context.${i}`
-    root.add(mesh)
+    groups.Context.add(mesh)
   }
   scene.userData = { option: h.optionId, units: 'm', crs: h.crs, local_origin: h.origin }
   const out = await new GLTFExporter().parseAsync(scene, { binary: true })
@@ -83,12 +93,27 @@ export async function export3dm(h: Handover) {
       const ext = rhino.Extrusion.create(new rhino.PolylineCurve(pts), height, true)
       if (ext) { doc.objects().addExtrusion(ext, a); return }
     }
-    // Plans with holes (a court): a closed mesh with the holes.
-    const g = prism(rings, base, height)
-    const bg = new THREE.BufferGeometry()
-    bg.setAttribute('position', g.getAttribute('position'))
-    if (g.getIndex()) bg.setIndex(g.getIndex())
-    doc.objects().addMesh(rhino.Mesh.createFromThreejsJSON(bg.toJSON()), a)
+    // Plans with holes (a court): a closed mesh, built vertex by vertex. Identical vertices are
+    // joined so the mesh is closed, and coordinates go in as they are (review round 5: the
+    // three.js converter turned Z up into Y up and left the mesh open).
+    const g = prism(rings, base, height).toNonIndexed()
+    const pos = g.getAttribute('position')
+    const mesh = new rhino.Mesh()
+    const index = new Map<string, number>()
+    const vert = (i: number) => {
+      const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i)
+      const key = `${x.toFixed(4)},${y.toFixed(4)},${z.toFixed(4)}`
+      let k = index.get(key)
+      if (k === undefined) { k = mesh.vertices().add(x, y, z); index.set(key, k) }
+      return k
+    }
+    for (let i = 0; i < pos.count; i += 3) {
+      const a0 = vert(i), b0 = vert(i + 1), c0 = vert(i + 2)
+      if (a0 !== b0 && b0 !== c0 && a0 !== c0) mesh.faces().addTriFace(a0, b0, c0)
+    }
+    mesh.normals().computeNormals()
+    mesh.compact()
+    doc.objects().addMesh(mesh, a)
   }
   for (const m of h.masses) {
     const a = attrs(m.locked ? L.locked : L.mass, m.id)
