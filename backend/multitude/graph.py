@@ -23,6 +23,7 @@ from dataclasses import dataclass, field
 
 from shapely.geometry import Polygon
 
+from . import codeprint
 from . import metrics as metrics_mod
 from . import solar as solar_mod
 from . import strategies as strat_mod
@@ -100,6 +101,9 @@ def _input_hashes(study: str, option: DesignOption, ctx: StudyContext,
                "structure": struct_mod.ADAPTER_VERSION}[study]
     out = {k: parts[k] for k in DEPENDS_ON[study]}
     out["adapter_version"] = h(version)
+    # The code itself (codeprint.py): a real change to any module the study runs makes its
+    # cached result stale, even if nobody bumped a version.
+    out["code"] = codeprint.of_study(study)
     return out
 
 

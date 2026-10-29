@@ -78,11 +78,11 @@ repair proposes the smallest change.
 
 ## If asked "how do you know it is right?"
 
-- 99 tests, many with answers worked out by hand; 9 evals (sun position within 0.013° of pvlib;
+- 100 tests, many with answers worked out by hand; 9 evals (sun position within 0.013° of pvlib;
   the study graph reruns exactly what changed in 6 of 6 cases); a browser check of all six pages.
-- Five rounds of review by a second model: round 4 found 22 defects in this work, most of them
-  defaults that quietly allowed a bigger building; round 5 found 6 of those fixes partial and 14
-  new problems. All were reproduced
+- Eight rounds of review by a second model, stopped when a round found nothing new and serious:
+  round 4 found 22 defects in this work, most of them defaults that quietly allowed a bigger
+  building; rounds 5 to 7 found partial fixes and edge cases; round 8 found none serious. All were reproduced
   and fixed; the response is in `docs/reviews/`.
 - Limits, said plainly: R6 and R7 only, not checked by a zoning professional; clear-sky sun and
   rules of thumb, not energy or structural analysis; nobody but the author has used it yet.

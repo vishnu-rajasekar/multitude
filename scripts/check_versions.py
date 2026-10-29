@@ -1,5 +1,9 @@
 """Version discipline: a study module's code must not change while its version stays the same.
 
+Since review round 8 the cached results do not depend on this: each study's key includes a
+fingerprint of the code it runs (backend/multitude/codeprint.py). This check keeps the
+human-readable versions honest, for the records and the decision sheet.
+
 Results are reused when their inputs and the adapter version are unchanged. If the method
 changes but the version does not, old results stay "current" although new code would give a
 different answer (review rounds 5 and 7 found this twice). This check fingerprints each
@@ -22,7 +26,8 @@ PKG = ROOT / "backend" / "multitude"
 RECORD = ROOT / "scripts" / "versions.json"
 MODULES = {  # module file -> the constant that names its method version
     "metrics.py": "ADAPTER_VERSION", "solar.py": "ADAPTER_VERSION",
-    "facade_sun.py": None, "strategies.py": "RULES_VERSION", "structure.py": "ADAPTER_VERSION",
+    "facade_sun.py": None, "strategies.py": ("ADAPTER_VERSION", "RULES_VERSION"),
+    "structure.py": "ADAPTER_VERSION",
     "zoning.py": "ADAPTER_VERSION", "climate.py": "ADAPTER_VERSION", "grammar.py": "METHOD_VERSION",
     "verbs.py": "VERBS_VERSION", "fill.py": "FILL_VERSION", "geometry.py": None,
 }
@@ -41,7 +46,10 @@ def fingerprint(src: str) -> str:
     return hashlib.sha256(ast.dump(tree).encode()).hexdigest()[:16]
 
 
-def version_of(src: str, const: str) -> str:
+def version_of(src: str, const) -> str:
+    """One version constant, or several joined (strategies: adapter and rules, as at runtime)."""
+    if isinstance(const, tuple):
+        return "+".join(version_of(src, c) for c in const)
     m = re.search(rf'^{const}\s*=\s*"([^"]+)"', src, re.M)
     return m.group(1) if m else "?"
 

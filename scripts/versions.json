@@ -13,7 +13,7 @@
  },
  "strategies.py": {
   "fingerprint": "fc10fe841fc48382",
-  "version": "rules/0.3.0"
+  "version": "strategies/0.3.0+rules/0.3.0"
  },
  "structure.py": {
   "fingerprint": "7cde681ab70fef2f",
