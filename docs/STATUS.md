@@ -17,7 +17,7 @@ spatial verbs, a weather file and a structure screen. Codex review round 4 found
 | Brief (MT-19) | Target floor area slider under the zoning maximum; programme values with where they came from. | browser check |
 | Design (MT-20, MT-21) | Rhino-like viewport (four views, navigation, window/crossing selection, gumball, snaps, command line); hand edits and 10 spatial verbs become options with every study; recipes, explore, repair, locks. | `test_manual.py`, `test_verbs.py`; browser check draws a box and runs a notch |
 | Evaluate (MT-23, MT-24) | Climate (TMY3 JFK: degree days, daily range, cool nights, ventilation hours, wind; sun on ground), facade (wall sun by facing, 4 rules), structure (spans, depth, clear height, cores, cantilevers). | `test_climate.py`, `test_structure.py`; eval E8 6/6 |
-| Decide | Comparison table, decision sheet, Rhino bake or download. | `test_sheet.py`; browser check |
+| Decide | Comparison table, decision sheet, Rhino bake, and .3dm / .glb written in the browser. | `test_sheet.py`; browser check downloads both files and reads the .3dm back with rhino3dm (metres, masses with storeys) |
 | Study graph | Four studies, each keyed on exactly what it reads. | E8 6/6 (incl. structural system change reruns only structure) |
 | Harness | `scripts/check.sh` (lint, 85 tests, contract drift, web build, 9 evals; `--ui` walks all six pages with hard assertions); pre-commit hook. | hook blocked a long-line commit this session |
 | Rhino (MT-11, MT-12) | Python client; C# dockable panel hosting the app. | rebuilt plugin still needs a live retest after a Rhino restart |
@@ -48,6 +48,5 @@ spatial verbs, a weather file and a structure screen. Codex review round 4 found
 ## Next actions
 
 1. Short Codex round 5 to confirm the round 4 fixes. Brief written (`docs/reviews/codex-review-5-prompt.md`); the first attempt stopped because the Codex account hit its usage limit (resets 29 Oct about 03:04). Retry then; no credits bought.
-2. Export .3dm and .glb (MT-27): written and building, buttons on Decide; NOT yet verified. Next: download in the browser check and read the .3dm back with Python rhino3dm (added as a dev dependency).
-3. Restart Rhino (user) and retest the panel; check one undo per bake.
+2. Retest the Rhino panel (user).
 4. Case study draft for the application; designers try the demo task.

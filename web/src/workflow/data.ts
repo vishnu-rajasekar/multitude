@@ -135,8 +135,8 @@ export const STAGES: Stage[] = [
       { id: 'rhino', label: 'Bake into Rhino (dockable panel)', mode: 'interactive', status: 'partial',
         detail: 'The same app inside Rhino 8; bake writes solids on named layers.',
         today: 'Rebuilt plugin needs a retest after a Rhino restart.' },
-      { id: 'export', label: 'Export .3dm and .glb', mode: 'automatic', status: 'planned',
-        detail: 'Files written in the browser, so no Rhino is needed to hand over.' },
+      { id: 'export', label: 'Export .3dm and .glb', mode: 'automatic', status: 'built',
+        detail: 'Written in the browser (rhino3dm.js, three.js): metres, layers, storeys as user text. No Rhino needed to hand over.' },
     ],
   },
 ]

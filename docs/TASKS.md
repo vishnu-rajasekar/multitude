@@ -32,7 +32,7 @@ reviewer for now (no live channel; reviews are run with the Codex CLI and record
 | MT-24 | Structure screen study | Claude | done | `structure.py`, `test_structure.py`; rules of thumb, labelled |
 | MT-25 | Codex review rounds 4 and 5 | Codex (run by Claude) | round 4 done and fixed; round 5 waiting for the Codex usage limit to reset | `docs/reviews/` |
 | MT-26 | Recipe from the envelope, aimed at the brief's target floor area | Claude | done | `fill.py`, `test_fill.py`; fill buttons on Brief and Design |
-| MT-27 | Export .3dm and .glb from the browser | Claude | proposed | rhino3dm.js (MIT) |
+| MT-27 | Export .3dm and .glb from the browser | Claude | done | `viewport/export.ts`; browser check reads the .3dm back with Python rhino3dm |
 
 ## Task record template
 

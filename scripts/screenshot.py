@@ -187,6 +187,32 @@ with sync_playwright() as p:
     page.get_by_role("button", name="Decide →").click()
     page.wait_for_selector("table.compare", timeout=10000)
     page.screenshot(path=out / "06-decide.png")
+    # Hand over as files written in the browser; read the .3dm back with McNeel's rhino3dm.
+    import rhino3dm
+
+    shown_id = page.locator(".handover h2").inner_text().split()[-1]
+    with page.expect_download(timeout=60000) as dl:
+        page.get_by_role("button", name="Download .3dm").click()
+    path3dm = out.parent / "export-check.3dm"
+    dl.value.save_as(path3dm)
+    model = rhino3dm.File3dm.Read(str(path3dm))
+    layers = {lay.Index: lay.Name for lay in model.Layers}
+    masses = [o for o in model.Objects
+              if layers[o.Attributes.LayerIndex] in ("Multitude Masses", "Multitude Locked")]
+    assert model.Settings.ModelUnitSystem == rhino3dm.UnitSystem.Meters, "3dm not in metres"
+    assert masses and all(o.Attributes.GetUserString("floors") for o in masses), "3dm masses"
+    # (Document strings are written too, but the Python reader has no getter for them; the
+    # per-object option id below proves the file belongs to the option shown.)
+    assert all(o.Attributes.GetUserString("option").lower() == shown_id.lower() for o in masses)
+    print("3dm:", len(masses), "masses,", len(model.Objects), "objects, metres")
+    with page.expect_download(timeout=60000) as dl:
+        page.get_by_role("button", name="Download .glb").click()
+    pathglb = out.parent / "export-check.glb"
+    dl.value.save_as(pathglb)
+    assert pathglb.read_bytes()[:4] == b"glTF", "not a binary glTF file"
+    print("glb:", pathglb.stat().st_size, "bytes")
+    path3dm.unlink()
+    pathglb.unlink()
     with page.context.expect_page() as info:
         page.get_by_role("button", name="Decision sheet").click()
     sheet = info.value
