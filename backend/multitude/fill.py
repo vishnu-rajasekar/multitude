@@ -76,7 +76,7 @@ def fill(za: ZoningAnalysis, brief: Brief) -> tuple[list[Mass], list[OperationRe
     upper_env0 = envelope_at(min(top0, max_base + 0.01), za)
 
     def too_much(pl) -> bool:
-        if cov_limit is not None and pl.area > cov_limit * za.lot_area_m2 + 1e-6:
+        if _over_coverage(pl, za):
             return True
         if max((mass_depth(q) for q in polygons(pl)), default=0) > max_depth + 1e-6:
             return True
@@ -92,8 +92,8 @@ def fill(za: ZoningAnalysis, brief: Brief) -> tuple[list[Mass], list[OperationRe
         plan = cut(depth)
     # Still over the coverage limit at the thinnest wings (a small lot): shorten the plan.
     cov_cut = False
-    if cov_limit is not None and plan.area > cov_limit * za.lot_area_m2:
-        plan = _part(plan, cov_limit * za.lot_area_m2 - 0.5)
+    if _over_coverage(plan, za):
+        plan = _fit_coverage(plan, za)
         cov_cut = True
     trace.append(
         OperationRecord(
@@ -239,9 +239,9 @@ def _result(masses, za, brief, target, max_depth) -> OperationRecord:
         unmet.append(f"floor area {built:.0f} m2 is over the target {target:.0f} m2")
     if deep > max_depth + 0.05:
         unmet.append(f"deepest plan {deep:.1f} m is over {max_depth:g} m")
-    lim = _limit(za, "coverage")
-    if lim is not None and cov > lim + 1e-6:
-        unmet.append(f"coverage {cov:.0%} is over {lim:.0%}")
+    from .metrics import coverage_issues
+
+    unmet += [f"coverage, {line}" for line in coverage_issues(opt, za)[1]]
     ok, why = envelope_check(opt, za) if masses else (False, ["nothing built"])
     if not ok:
         unmet.append("outside the envelope: " + "; ".join(why[:2]))
@@ -260,6 +260,30 @@ def _result(masses, za, brief, target, max_depth) -> OperationRecord:
             )
         ),
     )
+
+
+def _portions(za: ZoningAnalysis):
+    from shapely.ops import unary_union
+
+    for cp in za.coverage_portions:
+        yield unary_union([Polygon(r[0], r[1:]) for r in cp["parts"]]), cp["limit"]
+
+
+def _over_coverage(plan, za: ZoningAnalysis) -> bool:
+    """Coverage is checked portion by portion, as the zoning check does (review round 6)."""
+    return any(
+        part.area > 0 and plan.intersection(part).area > limit * part.area + 1e-6
+        for part, limit in _portions(za)
+    )
+
+
+def _fit_coverage(plan, za: ZoningAnalysis):
+    """Shorten the plan inside each portion that is over its own coverage limit."""
+    for part, limit in _portions(za):
+        inside = plan.intersection(part)
+        if part.area > 0 and inside.area > limit * part.area:
+            plan = plan.difference(part).union(_part(inside, limit * part.area - 0.5))
+    return plan
 
 
 def _part(plan: Polygon, want: float) -> Polygon:
