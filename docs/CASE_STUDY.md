@@ -54,7 +54,7 @@ A 2,757 m² city-owned corner lot zoned R6, on two narrow streets (measured 15 t
 
 ## How I know it works
 
-- **95 tests**, many with answers worked out by hand: zoning on made-up lots (an 18 m street is
+- **98 tests**, many with answers worked out by hand: zoning on made-up lots (an 18 m street is
   narrow, a 25 m one is wide; a 50 m deep lot splits at 100 ft), verbs on a plain block, structure
   spans and depths, sun position against an independent library.
 - **9 evals** that measure quality rather than pass or fail: sun position agrees with pvlib to

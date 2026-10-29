@@ -467,6 +467,16 @@ def analyse(
                 "It is treated as interior for coverage, but its rear yard rules (23-344) are not "
                 "encoded, so the envelope is only an outer bound there."
             )
+    if optimistic and unconfirmed:
+        # Which edges are streets decides where a corner portion lies, and any part of the lot
+        # could be one. The only bound that covers every reading is 100% (review round 6).
+        coverage_portions = [
+            {
+                "label": "any part (frontage unconfirmed)",
+                "limit": 1.0,
+                "parts": [to_rings(q) for q in polygons(lot)],
+            }
+        ]
     limits += [
         ZoningLimit(
             key="coverage",
@@ -572,8 +582,35 @@ def setback_issues(masses: list[tuple[Polygon, float, float]], za: ZoningAnalysi
         line = LineString([e.a, e.b])
         s_req = (SETBACK_WIDE_FT if e.wide else SETBACK_NARROW_FT) * FT
         nx, ny = -e.normal[0], -e.normal[1]  # into the lot
-        n = max(1, int(line.length))
-        t = (np.arange(n) + 0.5) / n
+        # Stations: every metre, plus every point where a wall corner projects onto the street
+        # line (just either side of it) and halfway between those points. Between two such
+        # points no wall begins or ends, so a wall narrower than a metre cannot slip between
+        # stations (review round 6).
+        L = line.length
+        n = max(1, int(L))
+        ux, uy = (e.b[0] - e.a[0]) / L, (e.b[1] - e.a[1]) / L
+        corners = np.vstack(
+            [np.asarray(p.exterior.coords) for p, _, _ in masses]
+            + [np.asarray(r.coords) for p, _, _ in masses for r in p.interiors]
+        )
+        proj = ((corners[:, 0] - e.a[0]) * ux + (corners[:, 1] - e.a[1]) * uy) / L
+        proj = np.unique(proj[(proj > 0) & (proj < 1)])
+        eps = 0.02 / L
+        t = np.unique(
+            np.clip(
+                np.concatenate(
+                    [
+                        (np.arange(n) + 0.5) / n,
+                        proj - eps,
+                        proj + eps,
+                        (proj[:-1] + proj[1:]) / 2 if len(proj) > 1 else np.zeros(0),
+                    ]
+                ),
+                1e-6,
+                1 - 1e-6,
+            )
+        )
+        n = len(t)
         px = e.a[0] + (e.b[0] - e.a[0]) * t
         py = e.a[1] + (e.b[1] - e.a[1]) * t
         pts = shapely.points(px, py)
