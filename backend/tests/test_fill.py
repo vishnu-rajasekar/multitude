@@ -93,3 +93,16 @@ def test_small_lot_coverage_tiny_target_and_thin_depth_are_met_or_reported():
     assert r2.params["floor_area_m2"] <= 100.0 or "over the target" in r2.reason
     _, r3 = _honest(za, Brief(max_floorplate_depth_m=Declared(value=4.0, unit="m", source="t")))
     assert r3.applied or "deepest plan" in r3.reason
+
+
+def test_fill_on_a_corner_lot_respects_coverage_portion_by_portion():
+    """Regression (review round 6): the fill used the lot-wide averaged coverage limit, so it
+    said all limits were met while the non-corner portion was 88% covered (limit 80%)."""
+    from multitude.metrics import zoning_checks
+
+    lot = box(0, 0, 20, 50)
+    nbrs = [box(20, 0, 50, 50), box(0, 50, 20, 80), box(-48, -48, -18, 80), box(-48, -48, 50, -18)]
+    za = zoning.analyse("x", "R6", lot, nbrs)
+    masses, trace = fill(za, Brief())
+    checks = {c.key: c.assessment for c in zoning_checks(opt(masses), za)}
+    assert trace[-1].applied and checks["lot_coverage"] == "pass"
