@@ -24,9 +24,9 @@ from shapely.geometry.polygon import orient
 from shapely.ops import unary_union
 
 from .contracts import Brief, Check, DesignOption, Metric, StudyRun, ZoningAnalysis
-from .geometry import facing_of, mass_depth, polygons, to_polygon, union_touching
+from .geometry import facing_of, mass_depth, polygons, same_footprint, to_polygon, union_touching
 
-ADAPTER_VERSION = "metrics/0.7.0"
+ADAPTER_VERSION = "metrics/0.8.0"
 
 
 def level_unions(option: DesignOption) -> list[Polygon]:
@@ -148,6 +148,61 @@ def envelope_check(option: DesignOption, za: ZoningAnalysis) -> tuple[bool, list
     solids = [(to_polygon(m.footprint), m.base_m, m.base_m + m.height_m) for m in option.masses]
     bad += setback_issues(solids, za)
     return not bad, bad
+
+
+def coverage_issues(option: DesignOption, za: ZoningAnalysis) -> tuple[float, list[str]]:
+    """Ground coverage checked portion by portion (corner portion 100%, the rest 80%): unused
+    corner coverage may not be spent elsewhere (review round 5). Returns the worst ratio of
+    coverage to its limit, and a line per portion over its limit."""
+    plan = unary_union([to_polygon(m.footprint) for m in option.masses]) if option.masses \
+        else Polygon()
+    worst, bad = 0.0, []
+    for cp in za.coverage_portions:
+        part = unary_union([Polygon(r[0], r[1:]) for r in cp["parts"]])
+        if part.area <= 0:
+            continue
+        ratio = plan.intersection(part).area / part.area
+        worst = max(worst, ratio / cp["limit"])
+        if ratio > cp["limit"] + 1e-6:
+            bad.append(f"{cp['label']}: {ratio:.0%} covered, limit {cp['limit']:.0%}")
+    return worst, bad
+
+
+def zoning_checks(option: DesignOption, za: ZoningAnalysis) -> list[Check]:
+    """Envelope and coverage checks, with a three-way verdict.
+
+    pass: inside every rule, and the analysis is complete.
+    fail: outside the rules even on the most permissive reading of the uncertain data.
+    unassessed: inside as far as is known, or outside only on the strict reading.
+    """
+    out = []
+    loose = za.permissive
+    ok, bad = envelope_check(option, za)
+    ok_loose = envelope_check(option, loose)[0] if (loose and not ok) else ok
+    verdict = ("pass" if za.complete else "unassessed") if ok else (
+        "unassessed" if ok_loose else "fail")
+    out.append(Check(
+        key="envelope", label="Inside the zoning envelope", assessment=verdict,
+        kind="declared", basis=f"ZR 23-342, 23-432, 23-433 ({za.as_of}); not checked by a "
+                               "zoning professional",
+        explanation=(
+            "Every part of every storey is inside the envelope (yards, base height, setback "
+            "from the base wall, maximum height)." if ok and za.complete else
+            "Inside the envelope as far as it is known, but some rules could not be applied on "
+            "this lot: " + " ".join(za.notes[:2]) if ok else
+            "Outside only on the strict reading of uncertain data: " + "; ".join(bad[:2])
+            if ok_loose else "; ".join(bad[:3]))))
+    worst, cbad = coverage_issues(option, za)
+    loose_bad = coverage_issues(option, loose)[1] if (loose and cbad) else cbad
+    # A pass on the strict reading is safe; a failure is definite only on the permissive one too.
+    cverdict = "pass" if not cbad else ("unassessed" if not loose_bad else "fail")
+    out.append(Check(
+        key="lot_coverage", label="Lot coverage within zoning limit", assessment=cverdict,
+        value=worst, threshold=1.0, unit="ratio", kind="declared", basis="ZR 23-362, 12-10",
+        explanation=(f"{za.lot_kind.capitalize()} lot; each portion within its own limit. "
+                     "Value is the worst portion's coverage as a share of its limit."
+                     if not cbad else "; ".join(cbad))))
+    return out
 
 
 def run_metrics(option: DesignOption, site: Polygon, brief: Brief, input_hash: str,
@@ -312,7 +367,7 @@ def run_metrics(option: DesignOption, site: Polygon, brief: Brief, input_hash: s
 
     if option.locks:
         ok = parent is not None and all(
-            any(pm.id == lid and pm.footprint == m.footprint and pm.floors == m.floors
+            any(pm.id == lid and same_footprint(pm.footprint, m.footprint) and pm.floors == m.floors
                 and pm.height_m == m.height_m and pm.base_m == m.base_m
                 for pm in parent.masses)
             for lid in option.locks for m in option.masses if m.id == lid
@@ -325,26 +380,7 @@ def run_metrics(option: DesignOption, site: Polygon, brief: Brief, input_hash: s
             if ok else "A locked mass is missing or changed."))
 
     if zoning is not None and zoning.supported:
-        ok, bad = envelope_check(option, zoning)
-        # A pass against an incomplete analysis (some rule not applied) is not conclusive.
-        verdict = "fail" if not ok else ("pass" if zoning.complete else "unassessed")
-        checks.append(Check(
-            key="envelope", label="Inside the zoning envelope", assessment=verdict,
-            kind="declared", basis=f"ZR 23-342, 23-432, 23-433 ({zoning.as_of}); not checked by a "
-                                   "zoning professional",
-            explanation=("; ".join(bad[:3]) if not ok else
-                         "Every part of every storey is inside the envelope (yards, base height, "
-                         "setback from the base wall, maximum height)." if zoning.complete else
-                         "Inside the envelope as far as it is known, but some rules could not be "
-                         "applied on this lot: " + " ".join(zoning.notes[:2]))))
-        cov_limit = next((x.value for x in zoning.limits if x.key == "coverage"), None)
-        cov = next((x.value for x in metrics if x.key == "coverage"), None)
-        if cov_limit is not None and cov is not None:
-            checks.append(Check(
-                key="lot_coverage", label="Lot coverage within zoning limit",
-                assessment="pass" if cov <= cov_limit + 1e-6 else "fail", value=cov,
-                threshold=cov_limit, unit="ratio", kind="declared", basis="ZR 23-362",
-                explanation=f"{zoning.lot_kind.capitalize()} lot."))
+        checks += zoning_checks(option, zoning)
 
     return StudyRun(
         study="metrics", adapter_version=ADAPTER_VERSION, option_id=option.id,

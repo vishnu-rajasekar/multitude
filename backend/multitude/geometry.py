@@ -37,6 +37,13 @@ def _canonical(ring) -> list:
     return pts + [pts[0]]
 
 
+def same_footprint(a: PolygonRings, b: PolygonRings, tol: float = 1e-6) -> bool:
+    """Same plan, whatever ring start point or direction (review round 5: saved projects from
+    before the canonical ring start must still pass their lock checks)."""
+    pa, pb = to_polygon(a), to_polygon(b)
+    return pa.normalize().equals_exact(pb.normalize(), tol)
+
+
 def to_rings(poly: Polygon) -> PolygonRings:
     poly = snap(poly)
     return [_canonical(poly.exterior)] + [_canonical(i) for i in poly.interiors]

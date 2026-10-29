@@ -150,3 +150,62 @@ def test_recessed_base_still_needs_an_upper_setback():
     o = _option(recessed, 6)
     o.masses = stepped
     assert envelope_check(o, za)[0]
+
+
+# ---- review round 5 regressions ------------------------------------------------------------
+
+
+def _solids(*specs):
+    from multitude.contracts import Mass
+    from multitude.geometry import to_rings as tr
+
+    ms = [Mass(id=f"m{i}", role="wing", footprint=tr(fp), floors=round(h / 3), height_m=h,
+               base_m=b, created_by="t") for i, (fp, b, h) in enumerate(specs)]
+    o = _option(box(0, 0, 1, 1), 1)
+    o.masses = ms
+    return o
+
+
+def test_a_flush_wing_does_not_excuse_a_recessed_wing_from_its_setback():
+    lot, nbrs = street_block(25.0)  # wide street, base up to 19.8 m
+    za = zoning.analyse("x", "R6", lot, nbrs)
+    flush = (box(0, 0, 15, 15), 0.0, 18.0)
+    recessed_tall = (box(15, 10 * FT, 30, 20), 0.0, 21.0)  # no step above the base
+    ok, why = envelope_check(_solids(flush, recessed_tall), za)
+    assert not ok and "7 ft" in " ".join(why)
+
+
+def test_each_zoning_portion_uses_its_own_base_height():
+    lot, nbrs = street_block(25.0, depth=50.0)  # wide portion near the street, narrow behind
+    za = zoning.analyse("x", "R6", lot, nbrs)
+    wing = (box(0, 0, 30, 10), 0.0, 18.0)  # flush, 18 m, wholly in the wide portion (65 ft base)
+    assert envelope_check(_solids(wing), za)[0]
+
+
+def test_unused_corner_coverage_cannot_be_spent_on_the_rest():
+    from multitude.metrics import coverage_issues
+
+    lot = box(0, 0, 50, 50)
+    nbrs = [box(50, 0, 80, 50), box(0, 50, 50, 80), box(-48, -48, -18, 80), box(-48, -48, 80, -18)]
+    za = zoning.analyse("x", "R6", lot, nbrs)
+    corner = box(0, 0, 100 * FT, 100 * FT)
+    plan = lot.difference(box(0, 0, 20, 20))  # empty square in the corner, the rest all built
+    worst, bad = coverage_issues(_solids((plan, 0.0, 9.0)), za)
+    assert bad and "rest of the lot" in bad[0]
+    assert corner.area > 400
+
+
+def test_failures_that_depend_only_on_uncertain_data_are_unassessed():
+    from multitude.metrics import zoning_checks
+
+    lot, nbrs = street_block(23.0)  # within 1 m of 75 ft: uncertain
+    za = zoning.analyse("x", "R6", lot, nbrs)
+    assert not za.complete and za.permissive is not None
+    # 18 m tall, flush: over the narrow base (13.7 m) but under the wide one (19.8 m).
+    run = zoning_checks(_solids((box(0, 0, 30, 10), 0.0, 18.0)), za)
+    checks = {c.key: c.assessment for c in run}
+    assert checks["envelope"] == "unassessed"
+    # 30 m tall fails on every reading.
+    run = zoning_checks(_solids((box(0, 0, 30, 10), 0.0, 30.0)), za)
+    checks = {c.key: c.assessment for c in run}
+    assert checks["envelope"] == "fail"

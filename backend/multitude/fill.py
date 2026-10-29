@@ -22,7 +22,7 @@ import math
 from shapely.geometry import Polygon, box
 
 from .contracts import Brief, Mass, OperationRecord, ZoningAnalysis
-from .geometry import mass_depth, polygons, to_rings
+from .geometry import mass_depth, polygons, to_polygon, to_rings
 from .zoning import envelope_at
 
 FILL_VERSION = "fill/0.1.0"
@@ -85,10 +85,16 @@ def fill(za: ZoningAnalysis, brief: Brief) -> tuple[list[Mass], list[OperationRe
 
     # Thin the wings (a bigger court) in 0.5 m steps until the plan is within the coverage limit
     # and the depth rule, and, at full height, no bigger than the target.
+    min_depth = min(MIN_DEPTH_M, max_depth)  # never thicker than the brief allows
     plan = cut(depth)
-    while too_much(plan) and depth > MIN_DEPTH_M:
-        depth -= 0.5
+    while too_much(plan) and depth > min_depth + 1e-9:
+        depth = max(min_depth, depth - 0.5)
         plan = cut(depth)
+    # Still over the coverage limit at the thinnest wings (a small lot): shorten the plan.
+    cov_cut = False
+    if cov_limit is not None and plan.area > cov_limit * za.lot_area_m2:
+        plan = _part(plan, cov_limit * za.lot_area_m2 - 0.5)
+        cov_cut = True
     trace.append(
         OperationRecord(
             op="fill:depth",
@@ -99,6 +105,7 @@ def fill(za: ZoningAnalysis, brief: Brief) -> tuple[list[Mass], list[OperationRe
                 if plan is not ground
                 else "Plan already shallow enough; no court"
             )
+            + ("; plan shortened to meet the coverage limit" if cov_cut else "")
             + (
                 f"; coverage {plan.area / za.lot_area_m2:.0%} of the lot (limit {cov_limit:.0%})"
                 if cov_limit
@@ -133,30 +140,30 @@ def fill(za: ZoningAnalysis, brief: Brief) -> tuple[list[Mass], list[OperationRe
     def area(kb: int, ku: int) -> float:
         return plan.area * kb + (upper.area * ku if ku else 0.0)
 
-    full = area(k_base, k_up)
+    def fit(pl, z0: float, z1: float):
+        """The part of a plan inside the envelope at every height from z0 to z1."""
+        for z in sorted(
+            {z0 + 0.01, z1 - 0.01, *[t.base_m + 0.01 for t in za.envelope if z0 < t.base_m < z1]}
+        ):
+            pl = pl.intersection(envelope_at(z, za))
+        return pl
+
     partial = Polygon()
     if target is not None:
         while k_up > 0 and area(k_base, k_up) > target + 1e-6:
             k_up -= 1
         while k_base > 1 and k_up == 0 and area(k_base, 0) > target + 1e-6:
             k_base -= 1
-        # Whole storeys overshoot by up to a storey; top up with part of one more storey,
-        # cut across the plan's long side, so the total lands just under the target.
+        if k_up == 0 and plan.area * k_base > target + 1e-6:
+            plan = _part(plan, target - 0.5)  # one storey is already too much: shorten it
+        # Whole storeys overshoot by up to a storey; add part of one more storey, inside the
+        # envelope over its whole height and never above the maximum height (review round 5).
         short = target - area(k_base, k_up)
-        top_plan = upper if k_up else plan
-        if k_up == 0 and k_base * ftf + ftf > max_base + 1e-6:
-            top_plan = plan.intersection(envelope_at(k_base * ftf + ftf - 0.01, za))
-        if short >= MIN_PIECE_M2 and top_plan.area > 0:
-            partial = _part(top_plan, min(short - 0.5, top_plan.area * 0.999))  # 0.5 m2 snap margin
-        trace.append(
-            OperationRecord(
-                op="fill:trim",
-                params={"target_m2": target},
-                applied=True,
-                reason=f"Trimmed from {full:.0f} m2 to {area(k_base, k_up) + partial.area:.0f} m2 "
-                f"for a target of {target:.0f} m2 (the zoning maximum caps the target)",
-            )
-        )
+        z = k_base * ftf + k_up * ftf
+        if short >= MIN_PIECE_M2 and z + ftf <= top + 1e-6:
+            top_plan = fit(upper if k_up else plan, z, z + ftf)
+            if top_plan.area >= MIN_PIECE_M2:
+                partial = _part(top_plan, min(short - 0.5, top_plan.area * 0.999))
 
     masses: list[Mass] = []
     for i, p in enumerate(q for q in polygons(plan) if q.area >= MIN_PIECE_M2):
@@ -197,7 +204,62 @@ def fill(za: ZoningAnalysis, brief: Brief) -> tuple[list[Mass], list[OperationRe
                     created_by="fill:trim",
                 )
             )
+    trace.append(_result(masses, za, brief, target, max_depth))
     return masses, trace
+
+
+def _result(masses, za, brief, target, max_depth) -> OperationRecord:
+    """Measure what was actually built (after filtering and snapping) and say what, if
+    anything, is not met (review round 5: the recipe used to report its plan, not its result)."""
+    from shapely.ops import unary_union
+
+    from .contracts import DesignOption
+    from .metrics import envelope_check, gfa
+
+    opt = DesignOption(
+        id="fill",
+        site_bbl=za.bbl,
+        family="manual",
+        params={"family": "manual"},
+        masses=masses,
+        trace=[],
+        generated=bool(masses),
+        geometry_hash="",
+        method_version=FILL_VERSION,
+    )
+    built = gfa(opt) if masses else 0.0
+    cov = (
+        unary_union([to_polygon(m.footprint) for m in masses]).area / za.lot_area_m2
+        if masses
+        else 0.0
+    )
+    deep = max((mass_depth(to_polygon(m.footprint)) for m in masses), default=0.0)
+    unmet = []
+    if target is not None and built > target + 1e-6:
+        unmet.append(f"floor area {built:.0f} m2 is over the target {target:.0f} m2")
+    if deep > max_depth + 0.05:
+        unmet.append(f"deepest plan {deep:.1f} m is over {max_depth:g} m")
+    lim = _limit(za, "coverage")
+    if lim is not None and cov > lim + 1e-6:
+        unmet.append(f"coverage {cov:.0%} is over {lim:.0%}")
+    ok, why = envelope_check(opt, za) if masses else (False, ["nothing built"])
+    if not ok:
+        unmet.append("outside the envelope: " + "; ".join(why[:2]))
+    return OperationRecord(
+        op="fill:result",
+        params={"floor_area_m2": round(built, 1), "coverage": round(cov, 4)},
+        applied=not unmet,
+        reason=(
+            f"Built {built:.0f} m2"
+            + (f" for a target of {target:.0f} m2" if target is not None else "")
+            + f", coverage {cov:.0%}, deepest plan {deep:.1f} m. "
+            + (
+                "All the recipe's limits are met."
+                if not unmet
+                else "Not met: " + "; ".join(unmet) + "."
+            )
+        ),
+    )
 
 
 def _part(plan: Polygon, want: float) -> Polygon:

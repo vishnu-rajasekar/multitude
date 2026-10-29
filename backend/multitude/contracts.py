@@ -277,7 +277,15 @@ class ZoningAnalysis(BaseModel):
     not_encoded: list[str] = []
     # False when some rule could not be applied (unconfirmed frontage, through lot, corner lot
     # remainder...). The envelope is then only an outer bound: a pass is not conclusive.
-    complete: bool = True
+    complete: bool = False  # saved before 29 Oct (no field): never assume complete
+    optimistic: bool = False  # True for the permissive reading of uncertain data
+    # Plans of the lot portions with their own base heights (for setbacks), and coverage
+    # portions each with its own limit (corner portion 100%, the rest 80%).
+    height_portions: list[dict] = []
+    coverage_portions: list[dict] = []
+    # The most permissive plausible reading, kept when this analysis is incomplete: a check
+    # that fails here too is a definite failure; one that fails only the strict reading is not.
+    permissive: ZoningAnalysis | None = None
     adapter_version: str
     as_of: str
 

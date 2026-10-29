@@ -85,3 +85,31 @@ def test_saving_the_same_shape_twice_gives_the_same_option(pid):
     again, _ = service.manual_option(pid, opt.masses)
     third, _ = service.manual_option(pid, again.masses)
     assert opt.id == again.id == third.id
+
+
+def test_old_projects_get_their_zoning_rerun(pid):
+    """Regression (review round 5): zoning saved by an older rules version stayed in use."""
+    p = service.get(pid)
+    p.zoning = p.zoning.model_copy(update={"adapter_version": "zoning/0.1.0", "complete": True})
+    service.save(p)
+    service._PROJECTS.clear()
+    again = service.get(pid)
+    from multitude import zoning
+
+    assert again.zoning.adapter_version == zoning.ADAPTER_VERSION
+    assert any("re-run" in line for line in again.log)
+
+
+def test_unlocking_in_the_panel_unlocks_for_verbs(pid):
+    opt, _ = service.manual_option(pid, [_box("m1", 4, locked=True, height=12.0)])
+    new, _ = service.apply_verb(pid, opt.id, "rotate", ["m1"], {"angle": 10}, locks=[])
+    assert not new.masses[0].locked
+
+
+def test_lock_check_ignores_ring_start_point():
+    from multitude.geometry import same_footprint
+
+    a = [[(0, 0), (10, 0), (10, 5), (0, 5), (0, 0)]]
+    b = [[(10, 5), (0, 5), (0, 0), (10, 0), (10, 5)]]
+    smaller = [[(0, 0), (9, 0), (9, 5), (0, 5), (0, 0)]]
+    assert same_footprint(a, b) and not same_footprint(a, smaller)
