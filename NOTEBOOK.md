@@ -434,7 +434,9 @@ reruns structure alone. Metrics no longer hash the structure-only brief fields.
 
 ### 38. Review round 4: 22 findings, and what kind they were
 **Action:** Codex reviewed everything built on 28 Oct (zoning, city data, viewport, verbs,
-climate, structure). 22 findings, 11 rated high. All reproduced, all fixed, most with a test.
+climate, structure). 22 findings: 10 high, 11 medium, 1 low. 20 were reproduced by running them
+and 2 confirmed by reading the code; all were addressed, most with a test. Round 5 later found 6
+of the fixes only partial (see entry 41).
 **Three kinds:**
 - *Permissive defaults in a rules engine.* A street 0.5 m under 75 ft counted as wide; a missing
   neighbour polygon looked like a street and removed a rear yard; a corner lot got corner
@@ -477,3 +479,23 @@ it checks the .glb starts with the glTF signature. "The download button works" i
 "another program can read the right thing out of the file" is.
 **Small lesson:** the first build failed because the bundler picked rhino3dm's Node build (it
 imports a WebSocket library). Importing the package's browser module build fixed it.
+
+### 41. Review round 5: six partial fixes and fourteen new findings
+**Action:** Codex checked the round 4 fixes: 16 fixed, 6 partial; and found 14 new problems, 6
+high. All were reproduced or confirmed and addressed (`docs/reviews/2026-10-28-response.md`).
+**What "partial" looked like:** each fix handled the case in the report but not its neighbours.
+The setback check used one base wall for the whole building, so a flush wing excused a recessed
+one. The corner coverage limit was an average, so unused corner coverage could be spent elsewhere.
+The brief guard sampled its ticket too late. The undo signature compared area and centroid, which
+a rotated rectangle shares with the original.
+**Fixes that change the method, not just the case:** setbacks are now checked at stations 1 m
+apart along every street line, each against its own base wall and zoning portion; coverage is
+checked portion by portion; a zoning failure is "definite" only if it also fails the most
+permissive reading of the uncertain data, otherwise "unassessed"; old saved zoning is re-run; the
+fill recipe measures what it actually built and says what it could not meet.
+**Overclaims corrected:** entry 38 said 11 high findings (it was 10) and "all reproduced" (two
+were confirmed by reading). Entry 39 said the fill always met the target and depth; on tiny
+targets, small lots and very thin depth limits it did not. Entry 40 said the export was checked;
+it checked labels and headers, not geometry, and the court mesh came out rotated and open. The
+browser check now asserts each exported solid's heights and that meshes are closed.
+**Lesson:** a fix for a reported case is a hypothesis about a class of cases. Test the class.

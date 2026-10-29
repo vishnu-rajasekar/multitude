@@ -1,6 +1,6 @@
 # Multitude status
 
-**Updated:** 28 October 2026, about 23:30 GMT (review round 4 fixed by about 23:20), by Claude (Claude Code, Opus 5.5).
+**Updated:** 29 October 2026, about 04:00 GMT (review round 5 addressed), by Claude (Claude Code, Opus 5.5).
 **Branch:** `main` in the project's own git repo (local only, nothing pushed).
 **Deadline:** application on 31 October 2026. Scope is a convincing pilot, not a complete product.
 **Phase:** the user reviewed the workflow chart and agreed the plan. The app is now six pages by
@@ -19,7 +19,7 @@ spatial verbs, a weather file and a structure screen. Codex review round 4 found
 | Evaluate (MT-23, MT-24) | Climate (TMY3 JFK: degree days, daily range, cool nights, ventilation hours, wind; sun on ground), facade (wall sun by facing, 4 rules), structure (spans, depth, clear height, cores, cantilevers). | `test_climate.py`, `test_structure.py`; eval E8 6/6 |
 | Decide | Comparison table, decision sheet, Rhino bake, and .3dm / .glb written in the browser. | `test_sheet.py`; browser check downloads both files and reads the .3dm back with rhino3dm (metres, masses with storeys) |
 | Study graph | Four studies, each keyed on exactly what it reads. | E8 6/6 (incl. structural system change reruns only structure) |
-| Harness | `scripts/check.sh` (lint, 85 tests, contract drift, web build, 9 evals; `--ui` walks all six pages with hard assertions); pre-commit hook. | hook blocked a long-line commit this session |
+| Harness | `scripts/check.sh` (lint, 95 tests, contract drift, web build, 9 evals; `--ui` walks all six pages with hard assertions); pre-commit hook. | hook blocked a long-line commit this session |
 | Rhino (MT-11, MT-12) | Python client; C# dockable panel hosting the app. | rebuilt plugin still needs a live retest after a Rhino restart |
 
 ## Bugs found and fixed this session
@@ -47,6 +47,6 @@ spatial verbs, a weather file and a structure screen. Codex review round 4 found
 
 ## Next actions
 
-1. Short Codex round 5 to confirm the round 4 fixes. Brief written (`docs/reviews/codex-review-5-prompt.md`); the first attempt stopped because the Codex account hit its usage limit (resets 29 Oct about 03:04). Retry then; no credits bought.
+1. Codex round 5 ran (29 Oct 03:17): 16 of 22 round-4 fixes confirmed, 6 partial, 14 new findings. All addressed (see `docs/reviews/2026-10-28-response.md`). A short round 6 to confirm.
 2. Retest the Rhino panel (user).
 4. Case study draft for the application; designers try the demo task.
