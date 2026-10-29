@@ -126,8 +126,22 @@ def get(pid: str) -> Project:
     if pid not in _PROJECTS:
         if not _path(pid).exists():
             raise KeyError(pid)
-        _PROJECTS[pid] = Project.model_validate_json(_path(pid).read_text())
+        p = Project.model_validate_json(_path(pid).read_text())
+        _refresh_zoning(p)
+        _PROJECTS[pid] = p
     return _PROJECTS[pid]
+
+
+def _refresh_zoning(p: Project) -> None:
+    """Re-run zoning saved by an older version of the rules (review round 5: old projects kept
+    permissive limits and looked complete). Brief limits taken from zoning follow it."""
+    if p.zoning is not None and p.zoning.adapter_version == zoning_mod.ADAPTER_VERSION:
+        return
+    old = p.zoning.adapter_version if p.zoning else "none"
+    p.zoning = zoning_for(p.site_bbl, p.brief.housing_track)
+    if p.brief.planning_far_cap.source.startswith("ZR"):
+        p.brief = apply_zoning(p.brief, p.zoning)
+    p.log.append(f"Zoning re-run: saved with {old}, now {zoning_mod.ADAPTER_VERSION}")
 
 
 def list_saved() -> list[dict]:
@@ -240,8 +254,10 @@ def apply_verb(pid: str, oid: str, verb: str, targets: list[str], params: dict,
     """
     p = get(pid)
     base = p.options[oid]
-    held = set(locks or [])
-    current = [m.model_copy(update={"locked": True}) if m.id in held else m for m in base.masses]
+    # An explicit lock list (the panel's) is the truth, including unlocking; None keeps the
+    # stored flags (review round 5: unlocking in the panel did not unlock for verbs).
+    current = (base.masses if locks is None else
+               [m.model_copy(update={"locked": m.id in set(locks)}) for m in base.masses])
     masses, sentence = verbs_mod.apply(verb, current, targets, params,
                                        p.brief.floor_to_floor_m)
     op = OperationRecord(op=f"verb:{verb}", params={"targets": targets, **params}, applied=True,

@@ -33,7 +33,7 @@ from shapely.geometry import LineString, Point, Polygon
 from .contracts import EnvelopeTier, StreetEdge, ZoningAnalysis, ZoningLimit
 from .geometry import polygons, to_rings
 
-ADAPTER_VERSION = "zoning/0.1.0"
+ADAPTER_VERSION = "zoning/0.2.0"
 ZR_AS_OF = "Zoning Resolution, sections last amended 5 Dec 2024 (City of Yes), read 28 Oct 2026"
 FT = 0.3048
 WIDE_STREET_FT = 75.0  # ZR 12-10: a wide street is 75 feet or more wide
@@ -230,14 +230,34 @@ def _rear_edges(lot: Polygon, fronts: list[list[StreetEdge]]) -> list[StreetEdge
 
 
 def analyse(
-    bbl: str, district: str | None, lot: Polygon, neighbours: list[Polygon], track: str = "standard"
+    bbl: str,
+    district: str | None,
+    lot: Polygon,
+    neighbours: list[Polygon],
+    track: str = "standard",
+    optimistic: bool = False,
 ) -> ZoningAnalysis:
+    """Zoning limits and envelope for one lot.
+
+    By default uncertain data takes the stricter reading. With `optimistic=True` it takes the
+    most permissive plausible one (uncertain widths are wide; an edge with nothing across is a
+    street for lot type and yards but gets no setback). The permissive analysis is kept beside
+    the strict one, so a check can tell a definite failure from one that depends only on the
+    uncertain data (review round 5).
+    """
     aff = track == "qualifying_affordable"
-    streets = street_edges(lot, neighbours)
-    # Only edges with a lot found across them count as confirmed streets. An edge with nothing
-    # across may be a street or missing data: it still gets street setbacks (the stricter
-    # reading) but it may not change the lot type or remove a yard (review round 4).
-    confirmed = [e for e in streets if e.width_m is not None]
+    all_edges = street_edges(lot, neighbours)
+    if optimistic:
+        all_edges = [e.model_copy(update={"wide": True}) if e.wide is None else e
+                     for e in all_edges]
+        confirmed = all_edges
+        streets = [e for e in all_edges if e.width_m is not None]  # setbacks
+    else:
+        # Only edges with a lot found across them count as confirmed streets. An edge with
+        # nothing across may be a street or missing data: it still gets street setbacks (the
+        # stricter reading) but it may not change the lot type or remove a yard (round 4).
+        confirmed = [e for e in all_edges if e.width_m is not None]
+        streets = all_edges
     fronts = _group_fronts(confirmed)
     kind = lot_kind(fronts)
     base = dict(
@@ -246,6 +266,7 @@ def analyse(
         track=track,
         lot_kind=kind,
         streets=streets,
+        optimistic=optimistic,
         adapter_version=ADAPTER_VERSION,
         as_of=ZR_AS_OF,
         not_encoded=NOT_ENCODED,
@@ -265,9 +286,9 @@ def analyse(
     notes = []
     complete = True
     # Split the lot into portions within 100 ft of a wide street and beyond, where it matters.
-    wide_edges = [s for s in streets if s.wide]
-    unconfirmed = [s for s in streets if s.width_m is None]
-    near = [s for s in streets if s.width_m is not None and s.wide is None]
+    wide_edges = [s for s in confirmed if s.wide]
+    unconfirmed = [s for s in all_edges if s.width_m is None]
+    near = [s for s in all_edges if s.width_m is not None and s.wide is None]
     if unconfirmed:
         complete = False
         notes.append(
@@ -316,6 +337,7 @@ def analyse(
 
     limits: list[ZoningLimit] = []
     tiers: list[EnvelopeTier] = []
+    height_portions: list[dict] = []
     max_fa = 0.0
     portion_out = []
     for key, part in portions:
@@ -325,6 +347,8 @@ def analyse(
         max_h = (ah if aff else sh) * FT
         max_fa += far * part.area
         portion_out.append({"rules": key, "area_m2": part.area, "far": far})
+        height_portions.append({"rules": key, "parts": [to_rings(q) for q in polygons(part)],
+                                "min_base_m": mb * FT, "max_base_m": max_base})
         ft = {"min_base": mb, "max_base": ab if aff else sb, "max_height": ah if aff else sh}
         limits += [
             ZoningLimit(
@@ -398,6 +422,8 @@ def analyse(
                 )
             )
     cov, cov_note = 0.8, "80% interior and through lots"
+    coverage_portions = [{"label": f"{kind} lot", "limit": 0.8,
+                          "parts": [to_rings(q) for q in polygons(lot)]}]
     if kind == "corner":
         # ZR 12-10: the corner lot portion is bounded by the two street lines and lines 100 ft
         # from them. Only that portion gets 100% coverage and no rear yard; the rest is
@@ -408,6 +434,13 @@ def analyse(
         )
         rest = lot.area - corner.area
         cov = (corner.area + 0.8 * rest) / lot.area
+        # Each portion is checked on its own: unused corner coverage may not be spent elsewhere.
+        coverage_portions = [
+            {"label": "corner portion", "limit": 1.0,
+             "parts": [to_rings(q) for q in polygons(corner)]},
+            {"label": "rest of the lot", "limit": 0.8,
+             "parts": [to_rings(q) for q in polygons(lot.difference(corner)) if q.area > 1.0]},
+        ]
         cov_note = (
             f"100% on the corner portion ({corner.area:.0f} m2, within 100 ft of both "
             f"streets), 80% on the rest ({rest:.0f} m2)"
@@ -467,6 +500,10 @@ def analyse(
         envelope_volume_m3=vol,
         notes=notes,
         complete=complete,
+        height_portions=height_portions,
+        coverage_portions=[c for c in coverage_portions if c["parts"]],
+        permissive=None if (complete or optimistic) else analyse(
+            bbl, district, lot, neighbours, track, optimistic=True),
     )
 
 
@@ -486,40 +523,51 @@ def _plan_at(masses: list[tuple[Polygon, float, float]], z: float) -> Polygon:
 
 
 def setback_issues(masses: list[tuple[Polygon, float, float]], za: ZoningAnalysis) -> list[str]:
-    """Upper storeys must step back from the base wall below them (23-433).
+    """Upper storeys must step back from the base wall below them (23-433), wall by wall.
 
-    Required distance of an upper wall from the street line: the setback (10 ft wide, 15 ft
-    narrow street), reduced by one foot for each foot the base wall stands back from the street
-    line, but never less than 7 ft from the base wall: max(setback, recess + 7 ft). Walls more
-    than 50 ft from the street line need no setback. The envelope alone cannot check this,
-    because a recessed base moves the line the setback is measured from (review round 4).
+    Along every street edge, at stations 1 m apart, look straight into the lot. The base wall is
+    the first wall met below the minimum base height of that part of the lot; the upper wall is
+    the first wall met above its maximum base height. The upper wall must stand at least
+    max(setback, base-wall recess + 7 ft) from the street line: 10 ft or 15 ft, reduced one foot
+    for each foot the base wall is recessed, never less than 7 ft from it. Walls more than 50 ft
+    from the street line need no setback. Done per station so separate walls and separate zoning
+    portions are judged on their own (review round 5).
     """
-    bases = [x.value for x in za.limits if x.key == "max_base" and x.value is not None]
-    if not bases or not masses:
+    if not masses or not za.height_portions:
         return []
-    zb = min(bases)  # the stricter portion's maximum base height
-    if max(t for _, _, t in masses) <= zb + 1e-6:
-        return []
-    # The base wall is the street wall below the minimum base height: every building must
-    # rise that far before it may step back, so that is where the recess is measured.
-    mins = [x.value for x in za.limits if x.key == "min_base" and x.value is not None]
-    base_plan = _plan_at(masses, min(mins) - 0.01 if mins else zb - 0.01)
-    levels = sorted({zb + 0.01, *[b + 0.01 for _, b, _ in masses if b > zb]})
+    portions = [(Polygon(r[0], r[1:]), hp["min_base_m"], hp["max_base_m"])
+                for hp in za.height_portions for r in hp["parts"]]
+    tops = max(t for _, _, t in masses)
     issues = []
     for e in za.streets:
         line = LineString([e.a, e.b])
         s_req = (SETBACK_WIDE_FT if e.wide else SETBACK_NARROW_FT) * FT
-        recess = line.distance(base_plan) if not base_plan.is_empty else 0.0
-        if recess > 50 * FT:
-            continue
-        need = max(s_req, recess + 7 * FT)
-        strip = _band([e], need)
-        for z in levels:
-            bad = _plan_at(masses, z).intersection(strip).area
-            if bad > 0.5:
-                issues.append(
-                    f"{bad:.0f} m2 above {zb:.1f} m within {need:.1f} m of a street line "
-                    f"(base wall {recess:.1f} m back; at least 7 ft step required)"
-                )
-                break
+        nx, ny = -e.normal[0], -e.normal[1]  # into the lot
+        n = max(1, int(line.length))
+        worst = None
+        for k in range(n):
+            pt = line.interpolate((k + 0.5) / n, normalized=True)
+            probe = Point(pt.x + nx * 0.3, pt.y + ny * 0.3)
+            here = next(((mn, mx) for poly, mn, mx in portions if poly.contains(probe)), None)
+            if here is None or tops <= here[1] + 1e-6:
+                continue
+            mn, mx = here
+            ray = LineString([(pt.x, pt.y), (pt.x + nx * 50 * FT, pt.y + ny * 50 * FT)])
+            base_hit = ray.intersection(_plan_at(masses, mn - 0.01))
+            recess = pt.distance(base_hit) if not base_hit.is_empty else None
+            need = s_req if recess is None else max(s_req, recess + 7 * FT)
+            for z in sorted({mx + 0.01, *[b + 0.01 for _, b, _ in masses if b > mx]}):
+                up = ray.intersection(_plan_at(masses, z))
+                if not up.is_empty and pt.distance(up) < need - 0.05:
+                    gap = pt.distance(up)
+                    if worst is None or need - gap > worst[0]:
+                        worst = (need - gap, gap, need, recess, mx)
+                    break
+        if worst:
+            _, gap, need, recess, mx = worst
+            issues.append(
+                f"upper wall {gap:.1f} m from a street line above {mx:.1f} m, needs {need:.1f} m"
+                + ("" if recess is None else f" (base wall {recess:.1f} m back; at least 7 ft "
+                                             "step required)")
+            )
     return issues

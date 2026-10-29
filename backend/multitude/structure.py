@@ -25,7 +25,7 @@ from shapely.geometry import Polygon
 from .contracts import Brief, Check, DesignOption, Finding, Metric, StudyRun
 from .geometry import mass_depth, to_polygon
 
-ADAPTER_VERSION = "structure/0.2.0"
+ADAPTER_VERSION = "structure/0.3.0"  # 0.3: plan depth as thickness
 SYSTEMS = {
     "concrete_flat_slab": {
         "label": "Concrete flat slab",

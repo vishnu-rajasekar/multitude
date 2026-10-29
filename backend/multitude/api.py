@@ -174,7 +174,7 @@ class VerbCall(BaseModel):
     verb: str
     targets: list[str]
     params: dict = {}
-    locks: list[str] = []  # masses locked in the panel: the verb must not change them
+    locks: list[str] | None = None  # the panel's lock list; None keeps stored flags
 
 
 @app.get("/api/climate")

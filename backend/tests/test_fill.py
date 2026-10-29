@@ -40,7 +40,7 @@ def test_fill_trims_to_the_target():
     masses, trace = fill(za, b)
     got = gfa(opt(masses))
     assert target * 0.97 < got <= target + 1e-6
-    assert trace[-1].op == "fill:trim"
+    assert trace[-1].op == "fill:result" and trace[-1].applied
 
 
 def test_fill_option_runs_every_study(tmp_path, monkeypatch):
@@ -52,3 +52,44 @@ def test_fill_option_runs_every_study(tmp_path, monkeypatch):
     assert checks["envelope"] != "fail" and checks["far_cap"] == "pass"
     assert checks["lot_coverage"] == "pass"
     assert o.trace[0].op == "recipe:fill_envelope"
+
+
+
+# ---- review round 5 counterexamples: the recipe meets its limits or says it did not ----------
+
+
+def _lot(w, d, street=18.0):
+    lot = box(0, 0, w, d)
+    nbrs = [box(-30, 0, 0, d), box(w, 0, w + 30, d), box(0, d, w, d + 30),
+            box(-30, -street - 30, w + 30, -street)]
+    return zoning.analyse("x", "R6", lot, nbrs)
+
+
+def _honest(za, brief):
+    """Either every limit is met (and the result says so), or the result names what is not."""
+    masses, trace = fill(za, brief)
+    res = trace[-1]
+    assert res.op == "fill:result"
+    ok = envelope_check(opt(masses), za)[0] if masses else False
+    if res.applied:
+        assert ok
+    else:
+        assert "Not met" in res.reason
+    return masses, res
+
+
+def test_no_top_up_above_the_maximum_height():
+    za = _lot(8, 20)
+    masses, res = _honest(za, Brief(floor_to_floor_m=4.0))
+    top = max(m.base_m + m.height_m for m in masses)
+    assert top <= max(t.top_m for t in za.envelope) + 1e-6
+
+
+def test_small_lot_coverage_tiny_target_and_thin_depth_are_met_or_reported():
+    _, r1 = _honest(_lot(8, 50), Brief())
+    assert r1.params["coverage"] <= 0.8 + 1e-6 or "coverage" in r1.reason
+    za = interior_lot()
+    _, r2 = _honest(za, Brief(target_floor_area_m2=Declared(value=100.0, unit="m2", source="t")))
+    assert r2.params["floor_area_m2"] <= 100.0 or "over the target" in r2.reason
+    _, r3 = _honest(za, Brief(max_floorplate_depth_m=Declared(value=4.0, unit="m", source="t")))
+    assert r3.applied or "deepest plan" in r3.reason

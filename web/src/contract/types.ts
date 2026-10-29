@@ -334,15 +334,23 @@ export interface ZoningAnalysis {
   as_of: string;
   bbl: string;
   complete: boolean;
+  coverage_portions: {
+    [k: string]: unknown;
+  }[];
   district: string | null;
   envelope: EnvelopeTier[];
   envelope_volume_m3: number | null;
+  height_portions: {
+    [k: string]: unknown;
+  }[];
   limits: ZoningLimit[];
   lot_area_m2: number;
   lot_kind: "interior" | "corner" | "through" | "unknown";
   max_floor_area_m2: number | null;
   not_encoded: string[];
   notes: string[];
+  optimistic: boolean;
+  permissive: ZoningAnalysis | null;
   portions: {
     [k: string]: unknown;
   }[];

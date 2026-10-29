@@ -1240,8 +1240,16 @@
      "type": "string"
     },
     "complete": {
-     "default": true,
+     "default": false,
      "type": "boolean"
+    },
+    "coverage_portions": {
+     "default": [],
+     "items": {
+      "additionalProperties": true,
+      "type": "object"
+     },
+     "type": "array"
     },
     "district": {
      "anyOf": [
@@ -1269,6 +1277,14 @@
       }
      ],
      "default": null
+    },
+    "height_portions": {
+     "default": [],
+     "items": {
+      "additionalProperties": true,
+      "type": "object"
+     },
+     "type": "array"
     },
     "limits": {
      "items": {
@@ -1312,6 +1328,21 @@
      },
      "type": "array"
     },
+    "optimistic": {
+     "default": false,
+     "type": "boolean"
+    },
+    "permissive": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/ZoningAnalysis"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
     "portions": {
      "items": {
       "additionalProperties": true,
@@ -1352,6 +1383,10 @@
     "notes",
     "not_encoded",
     "complete",
+    "optimistic",
+    "height_portions",
+    "coverage_portions",
+    "permissive",
     "adapter_version",
     "as_of"
    ],
