@@ -41,7 +41,7 @@ A 2,757 m² city-owned corner lot zoned R6, on two narrow streets (measured 15 t
   this tool used it, labelled "declared"; the label was honest, the number was out of date.
 - **A 5-storey courtyard block** gives 9,673 m² (FAR 3.51). Under standard rules it fails FAR and
   the envelope (it rises above the 45 ft base without setting back).
-- **Repair** searches 450 nearby variants in 3.8 s and finds 89 that pass. The least disruptive
+- **Repair** searches 450 nearby variants in about 7 s and finds 81 that pass. The least disruptive
   drops one storey, opens a passage to the south and lowers the north wing: FAR 2.19, and the
   share of open ground with two hours of sun on 21 March rises from 58% to 77%.
 - **Switching to the affordable track** makes the original 5-storey block pass FAR and fit the

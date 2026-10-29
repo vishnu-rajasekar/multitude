@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import math
 
+import numpy as np
 import shapely
 from shapely.geometry import LineString, Point, Polygon
 
@@ -556,35 +557,63 @@ def setback_issues(masses: list[tuple[Polygon, float, float]], za: ZoningAnalysi
         for r in hp["parts"]
     ]
     tops = max(t for _, _, t in masses)
+    if tops <= min(mx for _, _, mx in portions) + 1e-6:
+        return []  # nothing rises above any base height: no setback can be due
+    plans: dict[float, Polygon] = {}
+
+    def plan_at(z: float) -> Polygon:  # cached: the same few heights are asked at every station
+        if z not in plans:
+            plans[z] = _plan_at(masses, z)
+        return plans[z]
+
     issues = []
+    reach = 50 * FT
     for e in za.streets:
         line = LineString([e.a, e.b])
         s_req = (SETBACK_WIDE_FT if e.wide else SETBACK_NARROW_FT) * FT
         nx, ny = -e.normal[0], -e.normal[1]  # into the lot
         n = max(1, int(line.length))
+        t = (np.arange(n) + 0.5) / n
+        px = e.a[0] + (e.b[0] - e.a[0]) * t
+        py = e.a[1] + (e.b[1] - e.a[1]) * t
+        pts = shapely.points(px, py)
+        rays = shapely.linestrings(
+            np.stack(
+                [np.column_stack([px, py]), np.column_stack([px + nx * reach, py + ny * reach])],
+                axis=1,
+            )
+        )
+        # Which zoning portion each station looks into (its base heights).
+        mn = np.full(n, np.nan)
+        mx = np.full(n, np.nan)
+        for poly, lo, hi in portions:
+            inside = shapely.contains_xy(poly, px + nx * 0.3, py + ny * 0.3)
+            mn[inside], mx[inside] = lo, hi
         worst = None
-        for k in range(n):
-            pt = line.interpolate((k + 0.5) / n, normalized=True)
-            probe = Point(pt.x + nx * 0.3, pt.y + ny * 0.3)
-            here = next(((mn, mx) for poly, mn, mx in portions if poly.contains(probe)), None)
-            if here is None or tops <= here[1] + 1e-6:
+        for lo, hi in {(a, b) for a, b in zip(mn, mx, strict=True) if not np.isnan(a)}:
+            sel = (mn == lo) & (mx == hi)
+            if tops <= hi + 1e-6:
                 continue
-            mn, mx = here
-            ray = LineString([(pt.x, pt.y), (pt.x + nx * 50 * FT, pt.y + ny * 50 * FT)])
-            base_hit = ray.intersection(_plan_at(masses, mn - 0.01))
-            recess = pt.distance(base_hit) if not base_hit.is_empty else None
-            need = s_req if recess is None else max(s_req, recess + 7 * FT)
-            for z in sorted({mx + 0.01, *[b + 0.01 for _, b, _ in masses if b > mx]}):
-                up = ray.intersection(_plan_at(masses, z))
-                if not up.is_empty and pt.distance(up) < need - 0.05:
-                    gap = pt.distance(up)
-                    if worst is None or need - gap > worst[0]:
-                        worst = (need - gap, gap, need, recess, mx)
-                    break
+            base_hit = shapely.intersection(rays[sel], plan_at(lo - 0.01))
+            recess = np.where(
+                shapely.is_empty(base_hit), np.nan, shapely.distance(pts[sel], base_hit)
+            )
+            need = np.where(np.isnan(recess), s_req, np.maximum(s_req, recess + 7 * FT))
+            for z in sorted({hi + 0.01, *[b + 0.01 for _, b, _ in masses if b > hi]}):
+                up = plan_at(z)
+                if up.is_empty:
+                    continue
+                hit = shapely.intersection(rays[sel], up)
+                gap = np.where(shapely.is_empty(hit), np.inf, shapely.distance(pts[sel], hit))
+                short = need - gap
+                k = int(np.argmax(short))
+                if short[k] > 0.05 and (worst is None or short[k] > worst[0]):
+                    r = recess[k]
+                    worst = (short[k], gap[k], need[k], None if np.isnan(r) else r, hi)
         if worst:
-            _, gap, need, recess, mx = worst
+            _, gap, need, recess, hi = worst
             issues.append(
-                f"upper wall {gap:.1f} m from a street line above {mx:.1f} m, needs {need:.1f} m"
+                f"upper wall {gap:.1f} m from a street line above {hi:.1f} m, needs {need:.1f} m"
                 + (
                     ""
                     if recess is None
