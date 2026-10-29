@@ -11,5 +11,9 @@ Claude's response is the "Round 5" section of docs/reviews/2026-10-28-response.m
 3. Check the round-5 response table and NOTEBOOK entry 41 for overclaims.
 4. Only report findings you are confident about. If nothing new and serious remains, say so.
 
-Output Markdown: `## Verdicts` (table), `## New findings` (severity, File, Problem, Evidence,
-Suggested fix), `## Checks run`. Plain language, no em dashes.
+Note: a first attempt at this round ended before its report was written; its last check found
+that fill used the averaged corner coverage limit, now fixed in the latest commit.
+
+Keep the report compact (under about 1,500 words): one row per verdict, findings only where you
+have evidence. Output Markdown: `## Verdicts` (table), `## New findings` (severity, File,
+Problem, Evidence, Suggested fix), `## Checks run`. Plain language, no em dashes.
