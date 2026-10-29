@@ -248,8 +248,9 @@ def analyse(
     aff = track == "qualifying_affordable"
     all_edges = street_edges(lot, neighbours)
     if optimistic:
-        all_edges = [e.model_copy(update={"wide": True}) if e.wide is None else e
-                     for e in all_edges]
+        all_edges = [
+            e.model_copy(update={"wide": True}) if e.wide is None else e for e in all_edges
+        ]
         confirmed = all_edges
         streets = [e for e in all_edges if e.width_m is not None]  # setbacks
     else:
@@ -347,8 +348,14 @@ def analyse(
         max_h = (ah if aff else sh) * FT
         max_fa += far * part.area
         portion_out.append({"rules": key, "area_m2": part.area, "far": far})
-        height_portions.append({"rules": key, "parts": [to_rings(q) for q in polygons(part)],
-                                "min_base_m": mb * FT, "max_base_m": max_base})
+        height_portions.append(
+            {
+                "rules": key,
+                "parts": [to_rings(q) for q in polygons(part) if q.area > 1.0],
+                "min_base_m": mb * FT,
+                "max_base_m": max_base,
+            }
+        )
         ft = {"min_base": mb, "max_base": ab if aff else sb, "max_height": ah if aff else sh}
         limits += [
             ZoningLimit(
@@ -422,8 +429,9 @@ def analyse(
                 )
             )
     cov, cov_note = 0.8, "80% interior and through lots"
-    coverage_portions = [{"label": f"{kind} lot", "limit": 0.8,
-                          "parts": [to_rings(q) for q in polygons(lot)]}]
+    coverage_portions = [
+        {"label": f"{kind} lot", "limit": 0.8, "parts": [to_rings(q) for q in polygons(lot)]}
+    ]
     if kind == "corner":
         # ZR 12-10: the corner lot portion is bounded by the two street lines and lines 100 ft
         # from them. Only that portion gets 100% coverage and no rear yard; the rest is
@@ -436,10 +444,16 @@ def analyse(
         cov = (corner.area + 0.8 * rest) / lot.area
         # Each portion is checked on its own: unused corner coverage may not be spent elsewhere.
         coverage_portions = [
-            {"label": "corner portion", "limit": 1.0,
-             "parts": [to_rings(q) for q in polygons(corner)]},
-            {"label": "rest of the lot", "limit": 0.8,
-             "parts": [to_rings(q) for q in polygons(lot.difference(corner)) if q.area > 1.0]},
+            {
+                "label": "corner portion",
+                "limit": 1.0,
+                "parts": [to_rings(q) for q in polygons(corner) if q.area > 1.0],
+            },
+            {
+                "label": "rest of the lot",
+                "limit": 0.8,
+                "parts": [to_rings(q) for q in polygons(lot.difference(corner)) if q.area > 1.0],
+            },
         ]
         cov_note = (
             f"100% on the corner portion ({corner.area:.0f} m2, within 100 ft of both "
@@ -502,8 +516,9 @@ def analyse(
         complete=complete,
         height_portions=height_portions,
         coverage_portions=[c for c in coverage_portions if c["parts"]],
-        permissive=None if (complete or optimistic) else analyse(
-            bbl, district, lot, neighbours, track, optimistic=True),
+        permissive=None
+        if (complete or optimistic)
+        else analyse(bbl, district, lot, neighbours, track, optimistic=True),
     )
 
 
@@ -535,8 +550,11 @@ def setback_issues(masses: list[tuple[Polygon, float, float]], za: ZoningAnalysi
     """
     if not masses or not za.height_portions:
         return []
-    portions = [(Polygon(r[0], r[1:]), hp["min_base_m"], hp["max_base_m"])
-                for hp in za.height_portions for r in hp["parts"]]
+    portions = [
+        (Polygon(r[0], r[1:]), hp["min_base_m"], hp["max_base_m"])
+        for hp in za.height_portions
+        for r in hp["parts"]
+    ]
     tops = max(t for _, _, t in masses)
     issues = []
     for e in za.streets:
@@ -567,7 +585,10 @@ def setback_issues(masses: list[tuple[Polygon, float, float]], za: ZoningAnalysi
             _, gap, need, recess, mx = worst
             issues.append(
                 f"upper wall {gap:.1f} m from a street line above {mx:.1f} m, needs {need:.1f} m"
-                + ("" if recess is None else f" (base wall {recess:.1f} m back; at least 7 ft "
-                                             "step required)")
+                + (
+                    ""
+                    if recess is None
+                    else f" (base wall {recess:.1f} m back; at least 7 ft step required)"
+                )
             )
     return issues

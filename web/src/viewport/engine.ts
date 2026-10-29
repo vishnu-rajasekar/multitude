@@ -87,21 +87,22 @@ function onLayers(o: THREE.Object3D, ...layers: number[]) {
 
 const clone = (ms: VMass[]): VMass[] => JSON.parse(JSON.stringify(ms))
 
-/** Shape signature that ignores ring start point and direction: id, storeys, base, plan area
- * and centroid, rounded. Equal signatures mean "the same masses". */
+/** Shape signature: every ring in full (rounded to 1 cm, counter-clockwise, starting at its
+ * lowest-left point), base, height and storeys. Equal signatures mean the same masses whatever
+ * the server did to ring start or direction (review round 5: area and centroid were not enough). */
+function canonRing(r: Ring): string {
+  let pts = r.slice(0, -1).map(([x, y]) => [Math.round(x * 100), Math.round(y * 100)])
+  let a = 0
+  for (let i = 0; i < pts.length; i++) { const [x1, y1] = pts[i], [x2, y2] = pts[(i + 1) % pts.length]; a += x1 * y2 - x2 * y1 }
+  if (a < 0) pts = pts.reverse()
+  let k = 0
+  for (let i = 1; i < pts.length; i++) if (pts[i][0] < pts[k][0] || (pts[i][0] === pts[k][0] && pts[i][1] < pts[k][1])) k = i
+  return [...pts.slice(k), ...pts.slice(0, k)].map((p) => p.join(',')).join(';')
+}
+
 function signature(ms: VMass[]): string {
-  return ms.map((m) => {
-    const r = m.footprint[0]
-    let a = 0, cx = 0, cy = 0
-    for (let i = 0; i < r.length - 1; i++) {
-      const [x1, y1] = r[i], [x2, y2] = r[i + 1]
-      const k = x1 * y2 - x2 * y1
-      a += k; cx += (x1 + x2) * k; cy += (y1 + y2) * k
-    }
-    const area = Math.abs(a / 2)
-    const c = a ? [cx / (3 * a), cy / (3 * a)] : [0, 0]
-    return `${m.id}:${m.floors}:${m.base_m.toFixed(2)}:${area.toFixed(1)}:${c[0].toFixed(2)},${c[1].toFixed(2)}:${m.footprint.length}`
-  }).sort().join('|')
+  return ms.map((m) => [m.id, m.floors, m.base_m.toFixed(2), m.height_m.toFixed(2),
+    canonRing(m.footprint[0]), ...m.footprint.slice(1).map(canonRing).sort()].join('|')).sort().join('#')
 }
 
 export class Engine {

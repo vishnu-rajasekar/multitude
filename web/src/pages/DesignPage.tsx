@@ -22,7 +22,7 @@ export function DesignPage({ s }: { s: Study }) {
   } : null), [s.local, s.zoning])
   // One lock state: a mass locked in the panel is locked in the viewport too, so verbs and hand
   // edits cannot move it (review round 4).
-  const masses = useMemo(() => (s.view?.option.masses ?? []).map((m) => (s.locks.includes(m.id) ? { ...m, locked: true } : m)), [s.view, s.locks])
+  const masses = useMemo(() => (s.view?.option.masses ?? []).map((m) => ({ ...m, locked: s.locks.includes(m.id) })), [s.view, s.locks])
   const { manualEdit, setSelectedMass } = s
   const onCommit = useCallback((ms: Mass[], note: string) => manualEdit(ms, note), [manualEdit])
   const onSelect = useCallback((ids: string[]) => { setSel(ids); setSelectedMass(ids[0] ?? null) }, [setSelectedMass])

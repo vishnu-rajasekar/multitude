@@ -78,6 +78,7 @@ with sync_playwright() as p:
     page.wait_for_timeout(1500)
     page.screenshot(path=out / "04-fill.png")
     page.locator("summary", has_text="Operations").click()
+    page.get_by_role("button", name="Add to comparison").click()  # exported later: it has a court
     page.get_by_role("button", name="New option", exact=True).click()
     page.get_by_role("button", name="Generate", exact=True).click()
     page.wait_for_selector(".verdict", timeout=60000)
@@ -190,6 +191,8 @@ with sync_playwright() as p:
     # Hand over as files written in the browser; read the .3dm back with McNeel's rhino3dm.
     import rhino3dm
 
+    page.locator("table.compare th button.link").first.click()  # the fill option, with a court
+    page.wait_for_timeout(2500)
     shown_id = page.locator(".handover h2").inner_text().split()[-1]
     with page.expect_download(timeout=60000) as dl:
         page.get_by_role("button", name="Download .3dm").click()
@@ -204,12 +207,32 @@ with sync_playwright() as p:
     # (Document strings are written too, but the Python reader has no getter for them; the
     # per-object option id below proves the file belongs to the option shown.)
     assert all(o.Attributes.GetUserString("option").lower() == shown_id.lower() for o in masses)
+    # Geometry, not just labels: each solid spans its stored base to top, meshes are closed,
+    # and the court (a plan with a hole) is a mesh (review round 5).
+    kinds = set()
+    for o in masses:
+        g = o.Geometry
+        bb = g.GetBoundingBox()
+        base = float(o.Attributes.GetUserString("base_m"))
+        top = base + float(o.Attributes.GetUserString("height_m"))
+        assert abs(bb.Min.Z - base) < 1e-3 and abs(bb.Max.Z - top) < 1e-3, (bb.Min.Z, bb.Max.Z)
+        kinds.add(type(g).__name__)
+        if isinstance(g, rhino3dm.Mesh):
+            assert g.IsClosed, "court mesh is not closed"
+    assert "Mesh" in kinds, f"expected the court as a mesh, got {kinds}"
     print("3dm:", len(masses), "masses,", len(model.Objects), "objects, metres")
     with page.expect_download(timeout=60000) as dl:
         page.get_by_role("button", name="Download .glb").click()
     pathglb = out.parent / "export-check.glb"
     dl.value.save_as(pathglb)
-    assert pathglb.read_bytes()[:4] == b"glTF", "not a binary glTF file"
+    data = pathglb.read_bytes()
+    assert data[:4] == b"glTF", "not a binary glTF file"
+    import json as _json
+    import struct
+
+    n = struct.unpack("<I", data[12:16])[0]
+    names = {nd.get("name") for nd in _json.loads(data[20:20 + n])["nodes"]}
+    assert {"Masses", "Context", "Site"} <= names, f"glb groups missing: {names}"
     print("glb:", pathglb.stat().st_size, "bytes")
     path3dm.unlink()
     pathglb.unlink()

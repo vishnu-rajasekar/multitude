@@ -76,7 +76,16 @@ export function useStudy() {
   const pidRef = useRef<string | null>(null)
   useEffect(() => { pidRef.current = pid }, [pid])
   const viewRef = useRef<OptionView | null>(null)
-  useEffect(() => { viewRef.current = view }, [view])
+  // Revision of the shown option (bumped whenever it is replaced) and the number of option
+  // requests still in flight. A brief refresh installs its result only if neither changed
+  // (review round 5: a manual edit pending during a brief update could be replaced).
+  const rev = useRef(0)
+  const pending = useRef(0)
+  useEffect(() => { viewRef.current = view; rev.current++ }, [view])
+  const track = async <T,>(p: Promise<T>): Promise<T> => {
+    pending.current++
+    try { return await p } finally { pending.current-- }
+  }
 
   const go = useCallback((p: Page) => { setPageState(p); writeUrl(p, pidRef.current) }, [])
 
@@ -142,7 +151,7 @@ export function useStudy() {
   const generate = (p: DesignParams = params, intent: Intent = mode) => pid && run('generating', async () => {
     const ticket = ++choice.current
     const develop = intent === 'develop' && view
-    const v = await api.generate(pid, p, develop ? locks : [], develop ? view.option.id : null)
+    const v = await track(api.generate(pid, p, develop ? locks : [], develop ? view.option.id : null))
     if (!current(pid) || ticket !== choice.current) return
     setView(v); setSelectedMass(null); setRepair(null); setParams(p); setEpoch((n) => n + 1)
     setLocks(v.option.masses.filter((m) => m.locked).map((m) => m.id))
@@ -157,13 +166,14 @@ export function useStudy() {
     // a newer hand edit).
     const ticket = choice.current
     const shown = viewRef.current
+    const seen = rev.current
     const v = shown ? await api.option(pid, shown.option.id) : null
     const cs = await Promise.all(compare.map((c) => api.option(pid, c.option.id)))
     const z = site ? await api.zoning(site.site.bbl, pv.project.brief.housing_track) : null
     if (!current(pid)) return
     setBrief(pv.project.brief); setSavedBrief(JSON.stringify(pv.project.brief)); setBriefRefresh(info)
     if (z) setZoning(z)
-    if (ticket !== choice.current) return
+    if (ticket !== choice.current || pending.current > 0 || seen !== rev.current) return
     setView(v); setCompare(cs)
   })
 
@@ -183,9 +193,9 @@ export function useStudy() {
 
   const openOption = (id: string) => pid && run('opening option', async () => {
     const ticket = ++choice.current
-    const v = await api.option(pid, id)
+    const v = await track(api.option(pid, id))
     if (!current(pid) || ticket !== choice.current) return
-    await api.select(pid, id)
+    await track(api.select(pid, id))
     if (!current(pid) || ticket !== choice.current) return
     setView(v); setParams(v.option.params); setLocks(v.option.locks); setEpoch((n) => n + 1)
   })
@@ -193,7 +203,7 @@ export function useStudy() {
   /** Save masses edited by hand in the viewport as a new option (studies rerun on the server). */
   const manualEdit = (masses: Mass[], note: string) => pid && run('saving edit', async () => {
     const ticket = ++choice.current
-    const v = await api.manual(pid, masses, view?.option.id ?? null, note)
+    const v = await track(api.manual(pid, masses, view?.option.id ?? null, note))
     if (!current(pid) || ticket !== choice.current) return
     setView(v); setLocks(v.option.locks); setRepair(null); setMode('develop')
   })
@@ -201,7 +211,7 @@ export function useStudy() {
   /** Apply a spatial verb to masses of the shown option; the result is a new option. */
   const applyVerb = (verb: string, targets: string[], params: Record<string, number | string>) => pid && view && run(verb, async () => {
     const ticket = ++choice.current
-    const v = await api.applyVerb(pid, view.option.id, verb, targets, params, locks)
+    const v = await track(api.applyVerb(pid, view.option.id, verb, targets, params, locks))
     if (!current(pid) || ticket !== choice.current) return
     setView(v); setLocks(v.option.locks); setRepair(null); setMode('develop')
   })
@@ -209,7 +219,7 @@ export function useStudy() {
   /** Fill the zoning envelope to the brief's target floor area (server recipe). */
   const fillEnvelope = () => pid && run('filling the envelope', async () => {
     const ticket = ++choice.current
-    const v = await api.fill(pid)
+    const v = await track(api.fill(pid))
     if (!current(pid) || ticket !== choice.current) return
     setView(v); setLocks(v.option.locks); setRepair(null); setMode('develop'); setEpoch((n) => n + 1)
   })
