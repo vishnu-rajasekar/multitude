@@ -10,6 +10,10 @@ step() { printf '\n== %s\n' "$1"; }
 step "lint (ruff)"
 uv run ruff check backend scripts evals
 
+echo
+echo "== versions: changed study code has a new version"
+uv run python scripts/check_versions.py
+
 step "tests (pytest)"
 uv run pytest -q
 

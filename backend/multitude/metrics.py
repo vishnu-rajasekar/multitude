@@ -26,7 +26,7 @@ from shapely.ops import unary_union
 from .contracts import Brief, Check, DesignOption, Metric, StudyRun, ZoningAnalysis
 from .geometry import facing_of, mass_depth, polygons, same_footprint, to_polygon, union_touching
 
-ADAPTER_VERSION = "metrics/0.8.0"
+ADAPTER_VERSION = "metrics/0.9.0"  # 0.9: zoning checks read zoning 0.3
 
 
 def level_unions(option: DesignOption) -> list[Polygon]:

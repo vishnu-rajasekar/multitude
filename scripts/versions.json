@@ -1,0 +1,46 @@
+{
+ "metrics.py": {
+  "fingerprint": "699268ad8432db82",
+  "version": "metrics/0.9.0"
+ },
+ "solar.py": {
+  "fingerprint": "9f017e994f8e3484",
+  "version": "solar/0.5.0"
+ },
+ "facade_sun.py": {
+  "fingerprint": "385a26532dbcbdbb",
+  "version": "solar/0.5.0"
+ },
+ "strategies.py": {
+  "fingerprint": "fc10fe841fc48382",
+  "version": "rules/0.3.0"
+ },
+ "structure.py": {
+  "fingerprint": "7cde681ab70fef2f",
+  "version": "structure/0.3.0"
+ },
+ "zoning.py": {
+  "fingerprint": "f3de57da07c6d432",
+  "version": "zoning/0.3.0"
+ },
+ "climate.py": {
+  "fingerprint": "cabe6be566c6dd11",
+  "version": "climate/0.2.0"
+ },
+ "grammar.py": {
+  "fingerprint": "3dcfa0c1b6e94945",
+  "version": "grammar/0.2.0"
+ },
+ "verbs.py": {
+  "fingerprint": "cede6bc459a0e67d",
+  "version": "verbs/0.1.0"
+ },
+ "fill.py": {
+  "fingerprint": "241168cc27ebcfc1",
+  "version": "fill/0.1.0"
+ },
+ "geometry.py": {
+  "fingerprint": "9165c06180d9275a",
+  "version": "metrics/0.9.0"
+ }
+}

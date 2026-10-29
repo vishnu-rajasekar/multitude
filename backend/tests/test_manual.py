@@ -113,3 +113,24 @@ def test_lock_check_ignores_ring_start_point():
     b = [[(10, 5), (0, 5), (0, 0), (10, 0), (10, 5)]]
     smaller = [[(0, 0), (9, 0), (9, 5), (0, 5), (0, 0)]]
     assert same_footprint(a, b) and not same_footprint(a, smaller)
+
+
+def test_rules_change_makes_saved_verdicts_stale_and_refresh_recomputes_them(pid):
+    """Regression (review round 7): the setback and coverage logic changed without a version
+    bump, so saved projects kept old zoning and reused old verdicts as current."""
+    from multitude import zoning
+
+    opt, _ = service.manual_option(pid, [_box("m1", 4)])
+    p = service.get(pid)
+    # An old project: zoning from an older rules version, and results computed under it.
+    p.zoning = p.zoning.model_copy(update={"adapter_version": "zoning/0.2.0"})
+    service.update_brief(pid, p.brief)
+    assert service.freshness(pid)[opt.id]["metrics"] == "current"
+    service.save(p)
+    service._PROJECTS.clear()
+    again = service.get(pid)  # migration re-runs zoning
+    assert again.zoning.adapter_version == zoning.ADAPTER_VERSION
+    assert service.freshness(pid)[opt.id]["metrics"] == "stale"
+    info = {i.option_id: i for i in service.update_brief(pid, again.brief)}
+    assert "zoning" in info[opt.id].rerun["metrics"]
+    assert service.freshness(pid)[opt.id]["metrics"] == "current"

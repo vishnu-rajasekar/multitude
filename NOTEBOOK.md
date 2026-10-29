@@ -513,3 +513,18 @@ for coverage, because it moves the corner portion (the bound is now 100% anywher
 **Lesson:** sampling and "worst case" both need an argument, not a guess. "Every metre" is a
 guess; "between any two corners nothing starts or stops, so one sample per gap is enough" is an
 argument. Same for bounds: name the readings, then show the bound covers all of them.
+
+### 43. Turn a repeated mistake into a check
+**What happened:** round 7 confirmed the round 6 fixes on fresh analyses, but found that saved
+projects never saw them: I changed the setback and coverage logic without raising the zoning
+version, so old results stayed "current". Round 5 had found the same mistake for plan depth.
+**Action:** a version-discipline check. It fingerprints each study module's syntax tree (so
+comments and docstrings do not count) and fails the build when the code changed but the version
+string did not. It is in `check.sh` and the pre-commit hook. I tested it both ways: a real code
+change fails, a comment edit passes.
+**Also:** my first regression test for this passed for the wrong reason. It made the saved
+zoning old but left the results computed under new zoning, so nothing looked stale. The fixed
+test builds a real old project (results computed under old zoning), reloads it, and asserts the
+results turn stale and rerun because of zoning.
+**Lesson:** a mistake made twice is a missing check. And a test that passes on the first try
+deserves one question: would it have failed before the fix?
