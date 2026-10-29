@@ -81,7 +81,11 @@ export function useStudy() {
   // (review round 5: a manual edit pending during a brief update could be replaced).
   const rev = useRef(0)
   const pending = useRef(0)
-  useEffect(() => { viewRef.current = view; rev.current++ }, [view])
+  useEffect(() => { viewRef.current = view }, [view])
+  /** Show an option. The revision advances here, synchronously, not in an effect after React
+   * renders, so a brief refresh started earlier can always tell it has been overtaken
+   * (review round 6). */
+  const install = (v: OptionView | null) => { rev.current++; viewRef.current = v; setView(v) }
   const track = async <T,>(p: Promise<T>): Promise<T> => {
     pending.current++
     try { return await p } finally { pending.current-- }
@@ -95,7 +99,7 @@ export function useStudy() {
   }, [])
 
   const resetStudy = () => {
-    setView(null); setCompare([]); setLocks([]); setExplore(null); setRepair(null)
+    install(null); setCompare([]); setLocks([]); setExplore(null); setRepair(null)
     setMode('explore'); setBriefRefresh(null); setSelectedMass(null); setParams(DEFAULT_PARAMS)
   }
 
@@ -134,7 +138,7 @@ export function useStudy() {
     if (ticket !== latest.current) return
     live.current = id; setPid(id); setSite(s); setZoning(z); setLocal(loc); setEpoch((n) => n + 1)
     setBrief(p.brief); setSavedBrief(JSON.stringify(p.brief)); setCompare(views)
-    if (sel) { setView(sel); setParams(sel.option.params); setLocks(sel.option.locks) }
+    if (sel) { install(sel); setParams(sel.option.params); setLocks(sel.option.locks) }
     const pg = toPage ?? readUrl().page
     setPageState(pg); writeUrl(pg, id)
   }), [run])
@@ -153,7 +157,7 @@ export function useStudy() {
     const develop = intent === 'develop' && view
     const v = await track(api.generate(pid, p, develop ? locks : [], develop ? view.option.id : null))
     if (!current(pid) || ticket !== choice.current) return
-    setView(v); setSelectedMass(null); setRepair(null); setParams(p); setEpoch((n) => n + 1)
+    install(v); setSelectedMass(null); setRepair(null); setParams(p); setEpoch((n) => n + 1)
     setLocks(v.option.masses.filter((m) => m.locked).map((m) => m.id))
     setCompare((cs) => cs.map((c) => (c.option.id === v.option.id ? v : c)))
   })
@@ -174,7 +178,7 @@ export function useStudy() {
     setBrief(pv.project.brief); setSavedBrief(JSON.stringify(pv.project.brief)); setBriefRefresh(info)
     if (z) setZoning(z)
     if (ticket !== choice.current || pending.current > 0 || seen !== rev.current) return
-    setView(v); setCompare(cs)
+    install(v); setCompare(cs)
   })
 
   const setTrack = (t: Track) => brief && applyBrief({ ...brief, housing_track: t })
@@ -197,7 +201,7 @@ export function useStudy() {
     if (!current(pid) || ticket !== choice.current) return
     await track(api.select(pid, id))
     if (!current(pid) || ticket !== choice.current) return
-    setView(v); setParams(v.option.params); setLocks(v.option.locks); setEpoch((n) => n + 1)
+    install(v); setParams(v.option.params); setLocks(v.option.locks); setEpoch((n) => n + 1)
   })
 
   /** Save masses edited by hand in the viewport as a new option (studies rerun on the server). */
@@ -205,7 +209,7 @@ export function useStudy() {
     const ticket = ++choice.current
     const v = await track(api.manual(pid, masses, view?.option.id ?? null, note))
     if (!current(pid) || ticket !== choice.current) return
-    setView(v); setLocks(v.option.locks); setRepair(null); setMode('develop')
+    install(v); setLocks(v.option.locks); setRepair(null); setMode('develop')
   })
 
   /** Apply a spatial verb to masses of the shown option; the result is a new option. */
@@ -213,7 +217,7 @@ export function useStudy() {
     const ticket = ++choice.current
     const v = await track(api.applyVerb(pid, view.option.id, verb, targets, params, locks))
     if (!current(pid) || ticket !== choice.current) return
-    setView(v); setLocks(v.option.locks); setRepair(null); setMode('develop')
+    install(v); setLocks(v.option.locks); setRepair(null); setMode('develop')
   })
 
   /** Fill the zoning envelope to the brief's target floor area (server recipe). */
@@ -221,7 +225,7 @@ export function useStudy() {
     const ticket = ++choice.current
     const v = await track(api.fill(pid))
     if (!current(pid) || ticket !== choice.current) return
-    setView(v); setLocks(v.option.locks); setRepair(null); setMode('develop'); setEpoch((n) => n + 1)
+    install(v); setLocks(v.option.locks); setRepair(null); setMode('develop'); setEpoch((n) => n + 1)
   })
 
   const runExplore = () => pid && run('exploring', async () => {

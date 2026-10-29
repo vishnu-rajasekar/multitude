@@ -216,3 +216,25 @@ def test_a_sliver_portion_does_not_crash_the_analysis():
     lot, nbrs = street_block(25.0, depth=30.0 + 100 * FT - 30.0 + 0.01)  # 1 cm past 100 ft
     za = zoning.analyse("x", "R6", lot, nbrs)
     assert all(p["parts"] for p in za.height_portions)
+
+
+# ---- review round 6 regressions ------------------------------------------------------------
+
+
+def test_a_wall_narrower_than_a_metre_cannot_slip_between_stations():
+    lot, nbrs = street_block(25.0)
+    za = zoning.analyse("x", "R6", lot, nbrs)
+    thin = (box(0.6, 10 * FT, 1.4, 23.0), 0.0, 21.0)  # 0.8 m wide, recessed, no upper step
+    ok, why = envelope_check(_solids(thin), za)
+    assert not ok, "a thin wall between stations passed"
+
+
+def test_coverage_fails_definitely_only_if_no_reading_of_the_frontage_allows_it():
+    from multitude.metrics import zoning_checks
+
+    lot = box(0, 0, 50, 80)
+    nbrs = [box(50, 0, 80, 80), box(-30, -48, 80, -18)]  # east neighbour, south street only
+    za = zoning.analyse("x", "R6A", lot, nbrs)
+    assert not za.complete
+    run = zoning_checks(_solids((box(0, 0, 50, 67.7), 0.0, 9.0)), za)
+    assert {c.key: c.assessment for c in run}["lot_coverage"] in ("pass", "unassessed")

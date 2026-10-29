@@ -490,8 +490,9 @@ The brief guard sampled its ticket too late. The undo signature compared area an
 a rotated rectangle shares with the original.
 **Fixes that change the method, not just the case:** setbacks are now checked at stations 1 m
 apart along every street line, each against its own base wall and zoning portion; coverage is
-checked portion by portion; a zoning failure is "definite" only if it also fails the most
-permissive reading of the uncertain data, otherwise "unassessed"; old saved zoning is re-run; the
+checked portion by portion; a zoning failure is "definite" only if it also fails a permissive
+reading of the uncertain data, otherwise "unassessed" (round 6 showed that reading was not yet
+permissive enough for coverage; entry 42); old saved zoning is re-run; the
 fill recipe measures what it actually built and says what it could not meet.
 **Overclaims corrected:** entry 38 said 11 high findings (it was 10) and "all reproduced" (two
 were confirmed by reading). Entry 39 said the fill always met the target and depth; on tiny
@@ -499,3 +500,16 @@ targets, small lots and very thin depth limits it did not. Entry 40 said the exp
 it checked labels and headers, not geometry, and the court mesh came out rotated and open. The
 browser check now asserts each exported solid's heights and that meshes are closed.
 **Lesson:** a fix for a reported case is a hypothesis about a class of cases. Test the class.
+
+### 42. Review round 6: the edges of the edges
+**Action:** Round 6 confirmed 14 items, found 6 still partial, and three findings behind them.
+A first attempt stopped before writing; its last command had already found the fill using an
+averaged coverage limit, which I fixed before the rerun.
+**The three:** a React state update can land after a guard has checked (so the guard must move
+the revision when the response is accepted, not when React renders); a wall 0.8 m wide fit
+between 1 m stations (stations now also go wherever a wall corner falls, so nothing can hide
+between them); and "treat every uncertain edge as a street" is not the most permissive reading
+for coverage, because it moves the corner portion (the bound is now 100% anywhere).
+**Lesson:** sampling and "worst case" both need an argument, not a guess. "Every metre" is a
+guess; "between any two corners nothing starts or stops, so one sample per gap is enough" is an
+argument. Same for bounds: name the readings, then show the bound covers all of them.
