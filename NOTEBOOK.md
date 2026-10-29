@@ -466,3 +466,14 @@ for a ring around a court is the whole building's width. It is now the plan's th
 the largest inscribed circle): unchanged for rectangles, honest for rings and L-shapes.
 **Process note:** Codex round 5 could not run (the Codex account hit its usage limit until about
 03:04). No credits were bought; the review waits.
+
+### 40. Export, and checking a file by reading it back
+**Action:** The Decide page writes the option as .3dm (rhino3dm.js, McNeel, MIT) and .glb (three.js),
+in the browser, so a designer without Rhino can hand over. rhino3dm and its 2.7 MB WebAssembly
+load only when you press export.
+**Check:** the browser check downloads both files. It reads the .3dm back with the Python version
+of rhino3dm and asserts metres, the masses on their layers, storeys and the option id as user text;
+it checks the .glb starts with the glTF signature. "The download button works" is not the claim;
+"another program can read the right thing out of the file" is.
+**Small lesson:** the first build failed because the bundler picked rhino3dm's Node build (it
+imports a WebSocket library). Importing the package's browser module build fixed it.
