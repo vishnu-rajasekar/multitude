@@ -34,7 +34,7 @@ from shapely.geometry import LineString, Point, Polygon
 from .contracts import EnvelopeTier, StreetEdge, ZoningAnalysis, ZoningLimit
 from .geometry import polygons, to_rings
 
-ADAPTER_VERSION = "zoning/0.2.0"
+ADAPTER_VERSION = "zoning/0.3.0"  # 0.3: setback stations at wall corners, coverage bound
 ZR_AS_OF = "Zoning Resolution, sections last amended 5 Dec 2024 (City of Yes), read 28 Oct 2026"
 FT = 0.3048
 WIDE_STREET_FT = 75.0  # ZR 12-10: a wide street is 75 feet or more wide
