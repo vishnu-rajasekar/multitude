@@ -528,3 +528,16 @@ test builds a real old project (results computed under old zoning), reloads it, 
 results turn stale and rerun because of zoning.
 **Lesson:** a mistake made twice is a missing check. And a test that passes on the first try
 deserves one question: would it have failed before the fix?
+
+### 44. Stopping the review loop, and making cache keys trust code, not memory
+**Where it ended:** eight rounds. Findings per round: 15, 5, 2, 22, 14, 3, 1, and in round 8 no
+new serious runtime defect, which is the stopping rule agreed for the loop. Each later round
+looked at less code (only the latest diff), so the counts are not a quality curve, but the
+kinds of finding moved from "the court never opens" to "a 0.8 m wall between two stations".
+**Last fix:** round 8 showed my version check still had holes (shared modules, the study graph
+itself). Rather than list more files, each study's cached-result key now includes a fingerprint
+of the code it actually runs. Change real code, and exactly the studies that run it go stale on
+their own. The human-readable versions are still checked, but correctness no longer depends on
+remembering to bump them.
+**Lesson:** when a rule keeps being broken by hand, move it into the key. Caches should be keyed
+on what determines the answer, and the code is part of what determines the answer.

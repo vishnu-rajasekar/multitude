@@ -55,3 +55,16 @@ def test_explore_is_reproducible(tmp_path, monkeypatch):
     b = c.post(f"/api/projects/{pid}/explore", json={"budget": 20, "seed": 7}).json()
     assert [r["option_id"] for r in a["candidates"]] == [r["option_id"] for r in b["candidates"]]
     assert a["counts"]["sampled"] == 20
+
+
+def test_study_keys_include_the_code_they_run():
+    """Review round 8: a change to shared code (geometry.py) must make every study that uses it
+    stale, without anyone bumping a version."""
+    from multitude import codeprint
+
+    a = codeprint.fingerprint("def f(x):\n    '''doc'''\n    return x + 1\n")
+    assert a == codeprint.fingerprint("def f(x):\n    # comment\n    return x + 1\n")
+    assert a != codeprint.fingerprint("def f(x):\n    return x + 2\n")
+    for study in ("metrics", "solar", "structure"):
+        assert "geometry.py" in codeprint.STUDY_CODE[study]
+    assert all("graph.py" in files for files in codeprint.STUDY_CODE.values())
