@@ -170,5 +170,5 @@ def mass_depth(poly: Polygon) -> float:
     """
     import shapely
 
-    line = shapely.maximum_inscribed_circle(poly, tolerance=0.01)
+    line = shapely.maximum_inscribed_circle(poly, tolerance=0.05)  # 5 cm: enough for a screen
     return 2 * line.length

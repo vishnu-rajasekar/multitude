@@ -57,7 +57,7 @@ repair proposes the smallest change.
   lines, checked against the envelope.
 - The repair story (new option, court, 5 storeys, 10 m deep, **Generate**): FAR 3.51 fails, and it
   breaks the setback above the 45 ft base. **Find the smallest change that passes**: 450 variants in
-  about 4 s, 89 pass; the best drops a storey, opens a south passage and lowers the north wing:
+  about 7 s, 81 pass; the best drops a storey, opens a south passage and lowers the north wing:
   FAR 2.19, and open ground with 2 h of sun on 21 March goes from 58% to 77%.
 
 ## 5. Evaluate (60 s) — `05-evaluate-climate.png`, `05b-...facade.png`, `05c-...structure.png`
