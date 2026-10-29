@@ -1,12 +1,25 @@
 # Multitude
 
-A small feasibility and design tool: from a real NYC lot and a residential brief to authored massing
-options, with geometry metrics, a sun study and passive/external-wall strategy prompts. Every number
-says what kind of number it is, unknowns stay unknown, and changing an input marks exactly the
-affected studies stale. Pilot for a portfolio application (October 2026).
+A feasibility and design tool for housing in New York: pick a vacant lot anywhere in the city,
+see what the zoning allows, set a brief, shape options in a Rhino-like 3D viewport or with spatial
+verbs, and study each option for zoning, sun, climate, facade and structure. Every number says
+what kind of number it is and where it came from, unknowns stay unknown, and changing an input
+reruns exactly the studies that depend on it. Pilot for a portfolio application (October 2026).
 
-Start with `START_HERE.md`, `AGENTS.md` and `docs/STATUS.md`. For a guided walkthrough see `docs/DEMO.md`. The build log, written for learning,
-is `NOTEBOOK.md`.
+Start with `START_HERE.md`, `AGENTS.md` and `docs/STATUS.md`. For a guided walkthrough see
+`docs/DEMO.md`; the overview chart is at `/workflow.html`; the case study is `docs/CASE_STUDY.md`.
+The build log, written for learning, is `NOTEBOOK.md`.
+
+## The six pages
+
+1. **Site**: dark citywide map of 585 vacant R6/R7 lots; filter, search, pick.
+2. **Rules**: FAR, heights, setbacks, rear yard, coverage from the Zoning Resolution (City of Yes,
+   Dec 2024), with section numbers and a 3D envelope.
+3. **Brief**: target floor area under the zoning maximum, programme values.
+4. **Design**: Rhino-like viewport (four views, gumball, snaps, command line), ten spatial verbs
+   from Operative Design, recipes (fill the envelope, court, bars), explore and repair.
+5. **Evaluate**: climate (NREL TMY3 weather file), facade sun and strategies, structure screen.
+6. **Decide**: comparison, decision sheet, .3dm and .glb export, bake into Rhino.
 
 ## Run
 
@@ -20,13 +33,17 @@ uv run uvicorn multitude.api:app --port 8000
 ```
 
 Development with hot reload: run the API as above and `cd web && pnpm dev` (Vite proxies `/api`).
+The site map loads basemap tiles from OpenFreeMap, so it needs an internet connection; the first
+pick of a lot downloads its surroundings from NYC Open Data.
 
 ## Check
 
 ```sh
 scripts/check.sh          # lint, tests, contract drift, web build, evals
 scripts/check.sh --fast   # what the pre-commit hook runs
-scripts/check.sh --ui     # everything, plus drive the built app in headless Chrome (needs Chrome)
+scripts/check.sh --ui     # everything, plus walk all six pages in headless Chrome (needs Chrome):
+                          # draws a mass, runs a verb and undo, fills the envelope, exports and
+                          # reads back the .3dm, reloads, and fails on any console error
 uv run python evals/run_evals.py   # evals only; report in evals/report.md
 ```
 
@@ -34,25 +51,28 @@ Install the pre-commit hook once: `ln -sf ../../scripts/pre-commit .git/hooks/pr
 
 ## Rhino
 
-- Python client (Rhino 8): start the API, then run `rhino/multitude_rhino.py` in the ScriptEditor.
-  It bakes the selected option as extrusions on `Multitude::` layers.
-- Dockable panel (C#): in progress, see `docs/TASKS.md` MT-12.
+- Dockable panel (C#, Rhino 8): `rhino/MultitudePanel/`, see its README. It hosts the same app and
+  bakes options as solids on named layers.
+- Python client: start the API, then run `rhino/multitude_rhino.py` in the ScriptEditor.
+- Without Rhino: download the .3dm from the Decide page.
 
 ## Layout
 
 ```
-backend/multitude/   contracts, data adapter, grammar, metrics, solar, strategies, study graph,
-                     service commands, HTTP API
-backend/tests/       control cases and end-to-end API tests
+backend/multitude/   contracts, data adapters (nyc, city), zoning, grammar and fill recipes,
+                     verbs, metrics, solar, facade sun, climate, structure, strategies,
+                     study graph, service commands, HTTP API
+backend/tests/       control cases with hand-worked answers, regression tests, API tests
 evals/               measured quality, history in evals/history.jsonl
-web/                 React + TypeScript + MapLibre app; types generated from the contract
+web/                 React + TypeScript app: pages, MapLibre maps, three.js viewport, workflow chart
 rhino/               Rhino clients
-data/sample/         frozen raw NYC data and the processed study area
-docs/                handoff, status, tasks, decisions, data register, screenshots
+data/                frozen NYC sample, citywide candidates, weather file (each with sources)
+docs/                handoff, status, tasks, decisions, data register, reviews, demo, screenshots
 ```
 
 ## Data
 
-NYC Department of City Planning MapPLUTO 26v2 and NYC building footprints, via NYC Open Data and
-DCP's public ArcGIS service. Free public data; see `docs/DATA_REGISTER.md` for exact sources,
-retrieval times and limits.
+NYC DCP MapPLUTO 26v2 and NYC building footprints (NYC Open Data, DCP ArcGIS service); NREL TMY3
+weather for JFK (U.S. DOE EnergyPlus library); OpenFreeMap tiles (OpenStreetMap data); the NYC
+Zoning Resolution text. Free public data; see `docs/DATA_REGISTER.md` for exact sources, retrieval
+times, checksums and limits.
