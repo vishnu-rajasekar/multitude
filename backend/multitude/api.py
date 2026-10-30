@@ -64,10 +64,12 @@ def _project(pid: str):
 def _option_view(p, oid: str) -> dict:
     opt = p.options[oid]
     runs = p.runs.get(oid, {})
+    fresh = service.freshness_of(p, oid)
+    # Pending means anything not current: missing, or stale after a brief change (review round 9).
     view = {"option": opt.model_dump(), "geojson": service.option_geojson(opt),
             "runs": {k: r.model_dump(exclude={"data"}) for k, r in runs.items()},
-            "freshness": service.freshness_of(p, oid),
-            "pending": [s for s in service.graph.STUDIES if s not in runs]}
+            "freshness": fresh,
+            "pending": [s for s in service.graph.STUDIES if fresh.get(s) != "current"]}
     if "solar" in runs:
         view["solar_points"] = service.solar_points_geojson(runs["solar"])
     return view
@@ -311,7 +313,7 @@ def compare(pid: str, body: Compare):
 
 
 class Select(BaseModel):
-    option_id: str
+    option_id: str | None = None
 
 
 @app.put("/api/projects/{pid}/selected")

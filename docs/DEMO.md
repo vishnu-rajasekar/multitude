@@ -83,7 +83,7 @@ repair proposes the smallest change.
 
 ## If asked "how do you know it is right?"
 
-- 138 tests, many with answers worked out by hand; 11 evals (sun position within 0.013° of pvlib;
+- 146 tests, many with answers worked out by hand; 11 evals (sun position within 0.013° of pvlib;
   the study graph reruns exactly what changed in 6 of 6 cases; edits survive 12 of 12 rebuilds); a
   browser check of all six pages that also drags with the mouse.
 - Eight rounds of review by a second model, stopped when a round found nothing new and serious:

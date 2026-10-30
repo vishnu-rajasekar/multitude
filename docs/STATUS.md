@@ -21,7 +21,7 @@ Rhino-style commands, and the look follows Rayon, with folding trays.
 | Evaluate (MT-23, MT-24) | Climate (TMY3 JFK: degree days, daily range, cool nights, ventilation hours, wind; sun on ground), facade (wall sun by facing, 4 rules), structure (spans, depth, clear height, cores, cantilevers). | `test_climate.py`, `test_structure.py`; eval E8 6/6 |
 | Decide | Comparison table, decision sheet, Rhino bake, and .3dm / .glb written in the browser. | `test_sheet.py`; browser check downloads both files and reads the .3dm back with rhino3dm (metres, masses with storeys) |
 | Study graph | Four studies, each keyed on exactly what it reads. | E8 6/6 (incl. structural system change reruns only structure) |
-| Harness | `scripts/check.sh` (lint, version discipline, 138 tests, contract drift, web build, 11 evals; `--ui` walks all six pages with hard assertions); pre-commit hook. | hook blocked a long-line commit this session |
+| Harness | `scripts/check.sh` (lint, version discipline, 146 tests, contract drift, web build, 11 evals; `--ui` walks all six pages with hard assertions); pre-commit hook. | hook blocked a long-line commit this session |
 | Rhino (MT-11, MT-12) | Python client; C# dockable panel hosting the app. | rebuilt plugin still needs a live retest after a Rhino restart |
 
 ## Bugs found and fixed this session
@@ -46,11 +46,13 @@ Rhino-style commands, and the look follows Rayon, with folding trays.
 - Structure and climate rules are rules of thumb; no energy, daylight or wind comfort model.
 - Rhino: the rebuilt plugin (undo, document targeting, holes) is not yet tested live.
 - Scale along an axis in the browser check is by typing; dragging is tested for move and push wall.
+- While the sun study runs it competes with the next edit, so an edit can take up to about 650 ms
+  in the browser check instead of about 200 ms.
 - Mac trackpad gestures (two fingers orbit, pinch zooms) are written but untested on a real trackpad.
 - No user testing.
 
 ## Next actions
 
-1. Review of the 30 Oct modelling work (round 9).
+1. Review of the 30 Oct modelling work: round 9 found 12 problems, all fixed; round 10 confirms.
 2. Retest the Rhino panel (user): the page inside it changed too.
 3. Case study for the application; designers try the demo task.

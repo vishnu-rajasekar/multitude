@@ -189,8 +189,8 @@ with sync_playwright() as p:
     took = _time.perf_counter() - t0
     print(f"edit to answer: {took * 1000:.0f} ms")
     assert took < 1.0, f"an edit took {took:.2f} s"
-    assert "sun study" in page.locator(".vp-hud").inner_text() or not option()
-    page.wait_for_function("() => !document.querySelector('.vp-hud').innerText.includes('sun study')",
+    assert "studies" in page.locator(".vp-hud").inner_text(), "the slow studies did not follow"
+    page.wait_for_function("() => !document.querySelector('.vp-hud').innerText.includes('studies')",
                            timeout=30000)
     typed("Undo", "SelNone")
     page.wait_for_timeout(500)
@@ -226,6 +226,24 @@ with sync_playwright() as p:
     settled()
     assert page.locator(".edit[data-edit=carve]").count() == 0
     typed("SelNone")
+
+    # Review round 9: a history change queued behind an edit still on its way must keep that edit.
+    typed("SelAll", "Lift 1")
+    page.wait_for_function("() => document.querySelector('.edit[data-edit=move]')", timeout=30000)
+    settled()
+    page.route("**/edits?oid=*", lambda r: (page.wait_for_timeout(500), r.continue_()))
+    typed("Storeys 2")
+    page.get_by_role("button", name="Switch move off").click(force=True)
+    page.wait_for_function("() => document.querySelector('.edit.off')", timeout=30000)
+    settled()
+    page.unroute("**/edits?oid=*")
+    assert [(e["kind"], e["enabled"]) for e in option()["edits"]][-2:] == [("move", False), ("storeys", True)], \
+        f"an edit was lost: {option()['edits']}"
+    for _ in range(3):
+        typed("Undo")
+        page.wait_for_timeout(350)
+    typed("SelNone")
+    assert not page.locator(".edit[data-edit=move]").count(), "undo did not walk back the three steps"
 
     # The mouse, in the Top view on its own: a gumball drag moves by whole grid steps.
     engine = "window.__multitude"
@@ -552,6 +570,48 @@ with sync_playwright() as p:
     sheet.wait_for_selector(".plan", timeout=30000)
     sheet.wait_for_timeout(800)
     sheet.screenshot(path=out / "07-decision-sheet.png", full_page=True)
+    # Review round 9: on an empty lot, the first drawing can be undone; and leaving a project with
+    # edits on their way must not send them against the next project's option.
+    made = page.evaluate(
+        "async (lot) => { const j = (u, b) => fetch(u, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(b)}).then((r) => r.json());"
+        " const a = await j('/api/projects', {name: 'second A', site_bbl: lot});"
+        " const b = await j('/api/projects', {name: 'second B', site_bbl: lot});"
+        " await j(`/api/projects/${b.id}/options`, {params: {family: 'court', floors: 3, depth_m: 10}});"
+        " return [a.id, b.id] }", LOT)
+    page.goto(f"{url}?pid={made[0]}#design")
+    page.wait_for_selector(".vp-canvas", timeout=30000)
+    page.wait_for_timeout(1500)
+    cmd = page.locator("input.vp-cmd")
+    assert page.locator(".option-id").count() == 0, "a new study should show no option"
+    for t in ["Box", "2,2", "@8,8", "6"]:
+        cmd.fill(t)
+        cmd.press("Enter")
+        page.wait_for_timeout(120)
+    page.wait_for_selector(".option-id", timeout=30000)
+    undo = page.get_by_role("button", name="Undo", exact=True)
+    page.wait_for_function("() => !document.querySelector('[aria-label=Undo]').disabled", timeout=30000)
+    undo.click()
+    page.wait_for_function("() => !document.querySelector('.option-id')", timeout=30000)
+    page.get_by_role("button", name="Redo", exact=True).click()
+    page.wait_for_selector(".option-id", timeout=30000)
+    posts = []
+    page.on("request", lambda r: posts.append(r.url) if "/edits" in r.url and r.method == "POST" else None)
+    page.route("**/edits?oid=*", lambda r: (page.wait_for_timeout(700), r.continue_()))
+    for t in ["SelAll", "Lift 1", "Lift 1"]:
+        cmd.fill(t)
+        cmd.press("Enter")
+    page.locator(".top nav button", has_text="Site").click()
+    page.wait_for_selector(".lot-list button", timeout=10000)
+    page.locator(".float details.saved summary").click()
+    page.locator(".float details.saved .link-row", has_text="second B").first.click()
+    page.wait_for_function(f"() => location.search.includes('{made[1]}')", timeout=30000)
+    page.wait_for_timeout(2500)
+    page.unroute("**/edits?oid=*")
+    assert all(made[0] in u for u in posts), f"an edit went to the wrong project: {posts}"
+    b_opts = page.evaluate("(p) => fetch(`/api/projects/${p}`).then((r) => r.json()).then((j) => Object.keys(j.project.options))", made[1])
+    a_opts = set(page.evaluate("(p) => fetch(`/api/projects/${p}`).then((r) => r.json()).then((j) => Object.keys(j.project.options))", made[0]))
+    wrong = [u for u in posts if "oid=" in u and u.split("oid=")[1] not in a_opts]
+    assert not wrong, f"project A's edit used an option from elsewhere: {wrong}, B has {b_opts}"
     print("console errors:", errors or "none")
     assert not errors, errors
     b.close()

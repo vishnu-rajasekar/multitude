@@ -67,7 +67,7 @@ export function DesignPage({ s, theme }: { s: Study; theme: Theme }) {
       <span><span className="dim">Area</span> {hudGfa === null ? '–' : `${Math.round(hudGfa).toLocaleString('en-GB')} m²`}</span>
       <span><span className="dim">Top</span> {hudTop === null ? '–' : `${hudTop.toFixed(1)} m`}</span>
       {live ? null : fails.length ? <span className="bad">✕ {fails.length} fail</span> : v ? <span className="good">✓ pass</span> : null}
-      {s.saving ? <span className="dim">saving…</span> : pending.length ? <span className="dim" title={`Running after your edit: ${pending.join(', ')}`}>sun study…</span> : null}
+      {s.saving ? <span className="dim">saving…</span> : pending.length ? <span className="dim" title={`Bringing up to date: ${pending.join(', ')}`}>studies…</span> : null}
     </>
   )
 
@@ -173,7 +173,7 @@ export function DesignPage({ s, theme }: { s: Study; theme: Theme }) {
         </Tray>
 
         <Tray id="history" title="History" aside={v?.option.edits?.length ? (
-          <button type="button" className="link dim" onClick={() => s.setEdits([])}>clear</button>
+          <button type="button" className="link dim" onClick={() => s.setEdits(() => [])}>clear</button>
         ) : null}>
           <EditList view={v} verbs={s.verbs} onChange={s.setEdits} />
         </Tray>
