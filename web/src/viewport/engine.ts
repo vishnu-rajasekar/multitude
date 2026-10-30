@@ -42,8 +42,8 @@ export interface EngineState {
 }
 export interface Callbacks {
   onSelect: (ids: string[]) => void
-  /** A change to keep. The engine already shows it where it can. */
-  onEdit: (edit: Edit) => void
+  /** A change to keep. The engine already shows it where it can. `done` says if it was accepted. */
+  onEdit: (edit: Edit, done?: (accepted: boolean) => void) => void
   onLock: (ids: string[] | 'all', locked: boolean) => void
   onUndo: () => void
   onRedo: () => void
@@ -244,6 +244,7 @@ export class Engine {
   private ghostTimer = 0
   private shift = false
   private trackpad = false
+  private subWaiting = false
   gridSnap = true
   ortho = false
   osnap = true
@@ -783,7 +784,7 @@ export class Engine {
     disposeTree(this.gumball)
     this.gumball.clear()
     const sel = this.masses.filter((m) => this.selected.has(m.id) && !this.hidden.has(m.id))
-    this.gumball.visible = (sel.length > 0 || !!this.sub) && !this.flow
+    this.gumball.visible = (sel.length > 0 || !!this.sub) && !this.flow && !this.subWaiting
     this.gumball.rotation.z = 0
     if (!this.gumball.visible) return
     const mat = (c: number) => new THREE.MeshBasicMaterial({ color: c, depthTest: false, transparent: true })
@@ -1241,7 +1242,6 @@ export class Engine {
       if (d.edit && d.moved) {
         this.cb.onLog(String(d.note ?? ''))
         this.emitDone(d.edit as Edit)
-        this.followSub(d.edit as Edit)
       } else if (!d.moved) {
         this.startFlow(this.flowHandleValue(String(d.mode)), '')
       }
@@ -1451,7 +1451,18 @@ export class Engine {
   private emitDone(edit: Edit) {
     const made = (edit.params as { new_ids?: string[]; mass_id?: string })
     this.lastMade = made.new_ids ?? (made.mass_id ? [made.mass_id] : [])
-    this.cb.onEdit(edit)
+    // A picked face moves with its wall only once the server has accepted the push: a refused
+    // push leaves it where it was (review round 10). Its arrow waits for the answer.
+    const face = this.sub
+    if (face && (edit.kind === 'wall' || edit.kind === 'storeys')) {
+      this.subWaiting = true
+      this.gumball.visible = false
+      this.cb.onEdit(edit, (ok) => {
+        this.subWaiting = false
+        if (ok && this.sub === face) this.followSub(edit)
+        else this.buildGumball()
+      })
+    } else this.cb.onEdit(edit)
     if (!this.flow) this.cb.onPrompt({ text: 'Command', options: [], active: false })
   }
 

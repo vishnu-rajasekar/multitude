@@ -337,17 +337,38 @@ with sync_playwright() as p:
     page.screenshot(path=out / "04h-push-wall.png")
     hx, hy = page.evaluate(f"() => {engine}.probe('perspective', 'sub', 0.6)")
     ox, oy = page.evaluate(f"() => {engine}.probe('perspective', 'sub', 0.1)")
-    page.mouse.move(box["x"] + hx, box["y"] + hy)
-    page.mouse.down()
-    for i in range(1, 7):
-        page.mouse.move(box["x"] + hx + (hx - ox) * i * 0.4, box["y"] + hy + (hy - oy) * i * 0.4)
-        page.wait_for_timeout(16)
-    page.mouse.up()
+
+    def drag_wall():
+        page.mouse.move(box["x"] + hx, box["y"] + hy)
+        page.mouse.down()
+        for i in range(1, 7):
+            page.mouse.move(box["x"] + hx + (hx - ox) * i * 0.4, box["y"] + hy + (hy - oy) * i * 0.4)
+            page.wait_for_timeout(16)
+        page.mouse.up()
+
+    # Review round 10: if the server refuses a push, the picked face stays where it was.
+    face = page.evaluate(f"() => {engine}.probe('perspective', 'origin')")
+    page.route("**/edits?oid=*", lambda r: r.fulfill(status=422, content_type="application/json",
+                                                     body='{"detail":"refused for the test"}'))
+    drag_wall()
+    page.wait_for_selector(".error", timeout=10000)
+    assert "refused for the test" in page.locator(".error").inner_text()
+    page.locator(".error").click()
+    page.unroute("**/edits?oid=*")
+    errors[:] = [e for e in errors if "422" not in e]
+    page.wait_for_timeout(300)
+    assert shown() == was, "a refused push changed the option"
+    after_face = page.evaluate(f"() => {engine}.probe('perspective', 'origin')")
+    assert after_face == face, f"a refused push moved the picked face: {face} to {after_face}"
+    drag_wall()
     changed(was)
     settled()
     wall = option()["edits"][-1]
     assert wall["kind"] == "wall" and abs(wall["params"]["distance"]) >= 1, f"wall push: {wall}"
     print(f"wall pushed {wall['params']['distance']} m")
+    page.wait_for_timeout(300)
+    moved_face = page.evaluate(f"() => {engine}.probe('perspective', 'origin')")
+    assert moved_face != face, "the picked face did not follow an accepted push"
     page.keyboard.press("Escape")
     typed("Undo", "4View", "SelNone")
     page.wait_for_timeout(600)
@@ -608,6 +629,18 @@ with sync_playwright() as p:
     page.wait_for_timeout(2500)
     page.unroute("**/edits?oid=*")
     assert all(made[0] in u for u in posts), f"an edit went to the wrong project: {posts}"
+    # Reopening A must not revive the edit abandoned in its queue (review round 10).
+    sent = len(posts)
+    page.route("**/edits?oid=*", lambda r: r.continue_())
+    page.locator(".top nav button", has_text="Site").click()
+    page.wait_for_selector(".lot-list button", timeout=10000)
+    if not page.locator(".float details.saved .link-row").first.is_visible():
+        page.locator(".float details.saved summary").click()
+    page.locator(".float details.saved .link-row", has_text="second A").first.click()
+    page.wait_for_function(f"() => location.search.includes('{made[0]}')", timeout=30000)
+    page.wait_for_timeout(1500)
+    page.unroute("**/edits?oid=*")
+    assert len(posts) == sent, f"reopening revived abandoned edits: {posts[sent:]}"
     b_opts = page.evaluate("(p) => fetch(`/api/projects/${p}`).then((r) => r.json()).then((j) => Object.keys(j.project.options))", made[1])
     a_opts = set(page.evaluate("(p) => fetch(`/api/projects/${p}`).then((r) => r.json()).then((j) => Object.keys(j.project.options))", made[0]))
     wrong = [u for u in posts if "oid=" in u and u.split("oid=")[1] not in a_opts]
