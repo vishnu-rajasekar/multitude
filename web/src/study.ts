@@ -149,21 +149,26 @@ export function useStudy() {
     studyTimer.current = window.setTimeout(runStudies, delay)
   }
   const runStudies = async () => {
-    const p = pidRef.current, shown = viewRef.current
+    // Everything here reads refs, not this render's values: a timer or a late reply can outlive the
+    // project it was started for, and must neither answer for nor reschedule the next one
+    // (review round 11: a late reply from A cancelled B's studies, which then never ran).
+    const p = pidRef.current, shown = viewRef.current, opened = session.current, rev = briefRev.current
     if (!p || !shown?.pending?.length) return
     if (studyRunning.current || inQueue.current) { studySoon(300); return }
+    const stillOpen = () => session.current === opened && live.current === p
     studyRunning.current = true
-    const rev = briefRev.current
     try {
       const v = await api.studies(p, shown.option.id)
+      if (!stillOpen()) return
       if (rev !== briefRev.current) { studySoon(); return }
-      if (viewRef.current?.option.id === shown.option.id && current(p)) {
+      if (viewRef.current?.option.id === shown.option.id) {
         viewRef.current = v
         setView(v)
       }
-      if (current(p)) setCompare((cs) => cs.map((c) => (c.option.id === v.option.id ? v : c)))
+      setCompare((cs) => cs.map((c) => (c.option.id === v.option.id ? v : c)))
     } catch (e) {
-      if (current(p)) setError(`studies: ${(e as Error).message}`)
+      if (stillOpen()) setError(`studies: ${(e as Error).message}`)
+      return
     } finally {
       studyRunning.current = false
     }

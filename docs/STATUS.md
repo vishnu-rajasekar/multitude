@@ -53,6 +53,6 @@ Rhino-style commands, and the look follows Rayon, with folding trays.
 
 ## Next actions
 
-1. Review of the 30 Oct modelling work: round 9 found 12 problems, all fixed; round 10 confirms.
+1. Review of the 30 Oct modelling work stopped at round 11 (12, 3, then 1 finding that was not serious; all fixed). Records in `docs/reviews/`.
 2. Retest the Rhino panel (user): the page inside it changed too.
 3. Case study for the application; designers try the demo task.
