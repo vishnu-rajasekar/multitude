@@ -174,7 +174,10 @@ def check_freshness(option: DesignOption, ctx: StudyContext, runs: dict[str, Stu
         if study not in runs:
             out[study] = "missing"
             continue
-        if study == "strategies" and not {"metrics", "solar"} <= tmp.keys():
+        # Strategies read metrics and solar: if those are out of date, so are they, whatever their
+        # own hash says (review round 9: they read as current over stale metrics).
+        if study == "strategies" and (out.get("metrics") != "current"
+                                      or out.get("solar") != "current"):
             out[study] = "stale"
             continue
         key = study_key(_input_hashes(study, option, ctx, runs))

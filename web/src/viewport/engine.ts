@@ -946,11 +946,26 @@ export class Engine {
     this.dirty = true
   }
 
+  /** After pushing a wall or raising a roof, the picked face is where it now is, ready for more. */
+  private followSub(e: Edit) {
+    const s = this.sub
+    if (!s) return
+    if (e.kind === 'wall') {
+      const d = s.normal.clone().multiplyScalar(Number((e.params as { distance: number }).distance))
+      s.mid.add(d); s.a.add(d); s.b.add(d)
+    } else if (e.kind === 'storeys') {
+      s.mid.z += Number((e.params as { delta: number }).delta) * this.ftf
+    }
+    this.drawSub()
+    this.buildGumball()
+  }
+
   private clearSub() {
     if (!this.sub) return
     this.sub = null
     disposeTree(this.subGroup)
     this.subGroup.clear()
+    this.buildGumball()
     this.pushState()
     if (!this.flow) this.cb.onPrompt({ text: 'Command', options: [], active: false })
   }
@@ -1226,6 +1241,7 @@ export class Engine {
       if (d.edit && d.moved) {
         this.cb.onLog(String(d.note ?? ''))
         this.emitDone(d.edit as Edit)
+        this.followSub(d.edit as Edit)
       } else if (!d.moved) {
         this.startFlow(this.flowHandleValue(String(d.mode)), '')
       }
@@ -1351,6 +1367,7 @@ export class Engine {
       edit = this.makeEdit('rotate', this.ids(), { angle: ang, ox: origin.x, oy: origin.y })
       d.note = `Rotate ${ang} degrees`
     } else {
+      if ((name === 'wall' || name === 'topz') && !this.sub) return
       const axis = name === 'x' ? this.cpX : name === 'y' ? this.cpY : name === 'wall' ? this.sub!.normal.clone() : new THREE.Vector3(0, 0, 1)
       const camDir = v.camera.getWorldDirection(new THREE.Vector3())
       const n = axis.clone().cross(camDir).cross(axis).normalize()

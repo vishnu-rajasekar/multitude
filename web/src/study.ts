@@ -39,6 +39,9 @@ function writeUrl(page: Page, pid: string | null) {
   window.history.replaceState(null, '', `${window.location.pathname}?${q.toString()}#${page}`)
 }
 
+/** In the undo history: no option at all, so the first drawing can be undone too (review round 9). */
+const EMPTY_LOT = ''
+
 /** The server's reason, without the request details around it. */
 function friendly(e: unknown): string {
   const m = (e as Error).message
@@ -114,10 +117,14 @@ export function useStudy() {
   // both start from the same option and the second would lose the first.
   const queue = useRef<Promise<unknown>>(Promise.resolve())
   const inQueue = useRef(0)
-  const enqueue = <T,>(fn: () => Promise<T>): Promise<T> => {
+  const enqueue = (fn: () => Promise<void>): Promise<void> => {
     inQueue.current++
     setSaving(true)
-    const next = queue.current.then(fn, fn)
+    // Work queued for a project the designer has since left is dropped, not run against the new
+    // one (review round 9: it sent project A's edit with project B's option).
+    const owner = live.current
+    const guarded = () => (live.current === owner ? fn() : Promise.resolve())
+    const next = queue.current.then(guarded, guarded)
     const done = () => { inQueue.current--; if (!inQueue.current) setSaving(false) }
     queue.current = next.then(done, done)
     return next
@@ -126,6 +133,9 @@ export function useStudy() {
   // The slow studies follow an edit: they start once the designer pauses, one run at a time, for
   // the option then on show. Modelling never waits for them.
   const studyTimer = useRef(0)
+  const previewWanted = useRef<DesignParams | null>(null)
+  const previewRunning = useRef(false)
+  const previewTicket = useRef(0)
   const studyRunning = useRef(false)
   const studySoon = (delay = 500) => {
     window.clearTimeout(studyTimer.current)
@@ -144,7 +154,7 @@ export function useStudy() {
       }
       setCompare((cs) => cs.map((c) => (c.option.id === v.option.id ? v : c)))
     } catch (e) {
-      setError(`studies: ${(e as Error).message}`)
+      if (current(p)) setError(`studies: ${(e as Error).message}`)
     } finally {
       studyRunning.current = false
     }
@@ -153,8 +163,8 @@ export function useStudy() {
 
   /** Show the result of a change: it joins the undo history and its slow studies get scheduled. */
   const adopt = (v: OptionView, history = true) => {
-    const prev = viewRef.current?.option.id
-    if (history && prev && prev !== v.option.id) { past.current.push(prev); future.current = []; syncUndo() }
+    const prev = viewRef.current?.option.id ?? EMPTY_LOT
+    if (history && prev !== v.option.id) { past.current.push(prev); future.current = []; syncUndo() }
     install(v); setDraft(null); setLocks(v.option.locks); setRepair(null); setParams(v.option.params)
     setCompare((cs) => cs.map((c) => (c.option.id === v.option.id ? v : c)))
     studySoon()
@@ -171,6 +181,9 @@ export function useStudy() {
     install(null); setCompare([]); setLocks([]); setExplore(null); setRepair(null); setDraft(null)
     setBriefRefresh(null); setSelectedMass(null); setParams(DEFAULT_PARAMS)
     past.current = []; future.current = []; syncUndo()
+    window.clearTimeout(studyTimer.current)
+    previewTicket.current++
+    previewWanted.current = null
   }
 
   /** Look at a lot before starting a study on it: fetches its surroundings and zoning. */
@@ -233,13 +246,10 @@ export function useStudy() {
       if (!current(pid) || ticket !== choice.current) return
       setSelectedMass(null)
       adopt(v)
-    } catch (e) { setError(`building: ${(e as Error).message}`); setDraft(null) }
+    } catch (e) { if (current(pid)) { setError(`building: ${(e as Error).message}`); setDraft(null) } }
   })
 
   // Sliders: the masses and quick numbers follow the hand, nothing is saved until it lets go.
-  const previewWanted = useRef<DesignParams | null>(null)
-  const previewRunning = useRef(false)
-  const previewTicket = useRef(0)
   const previewParams = (p: DesignParams) => {
     setParams(p)
     if (!pid) return
@@ -249,14 +259,14 @@ export function useStudy() {
     const ticket = previewTicket.current
     const loop = async () => {
       try {
-        while (previewWanted.current) {
+        while (previewWanted.current && current(pid)) {
           const next = previewWanted.current
           previewWanted.current = null
           const shown = viewRef.current
           const r = await api.preview(pid, next, shown ? locks : [], shown?.option.id ?? null, shown?.option.edits ?? [])
-          if (ticket === previewTicket.current) setDraft({ masses: r.masses, metrics: r.metrics, checks: r.checks })
+          if (ticket === previewTicket.current && current(pid)) setDraft({ masses: r.masses, metrics: r.metrics, checks: r.checks })
         }
-      } catch (e) { setError(`preview: ${(e as Error).message}`) } finally { previewRunning.current = false }
+      } catch (e) { if (current(pid)) setError(`preview: ${(e as Error).message}`) } finally { previewRunning.current = false }
     }
     void loop()
   }
@@ -275,26 +285,35 @@ export function useStudy() {
       if (!current(pid) || ticket !== choice.current) return
       adopt(v)
     } catch (e) {
+      if (!current(pid)) return
       setError(friendly(e))
       setResync((n) => n + 1)
     }
   })
 
-  /** Change the list of edits itself: switch one off, change a value, take one out, reorder. */
-  const setEdits = (edits: Edit[]) => pid && enqueue(async () => {
+  /** Change the list of edits itself: switch one off, change a value, take one out, reorder.
+   * Given as a change, not a finished list, and applied when its turn in the queue comes, so an
+   * edit still on its way is kept (review round 9: a queued list replaced it). */
+  const setEdits = (change: (edits: Edit[]) => Edit[]) => pid && enqueue(async () => {
     const shown = viewRef.current
     if (!shown) return
     const ticket = ++choice.current
     try {
-      const v = await track(api.generate(pid, shown.option.params, locksRef.current, shown.option.id, edits))
+      const v = await track(api.generate(pid, shown.option.params, locksRef.current, shown.option.id, change(shown.option.edits ?? [])))
       if (!current(pid) || ticket !== choice.current) return
       adopt(v)
-    } catch (e) { setError(friendly(e)); setResync((n) => n + 1) }
+    } catch (e) { if (current(pid)) { setError(friendly(e)); setResync((n) => n + 1) } }
   })
 
   const stepTo = async (oid: string) => {
     if (!pid) return
     const ticket = ++choice.current
+    if (oid === EMPTY_LOT) {
+      await api.select(pid, null)
+      if (!current(pid) || ticket !== choice.current) return
+      install(null); setDraft(null); setLocks([]); setRepair(null)
+      return
+    }
     const v = await track(api.optionNow(pid, oid))
     await api.select(pid, oid)
     if (!current(pid) || ticket !== choice.current) return
@@ -302,15 +321,15 @@ export function useStudy() {
   }
   const undo = () => pid && enqueue(async () => {
     const prev = past.current.pop()
-    if (!prev || !viewRef.current) { setError('Nothing to undo'); return }
-    future.current.push(viewRef.current.option.id)
+    if (prev === undefined) { setError('Nothing to undo'); return }
+    future.current.push(viewRef.current?.option.id ?? EMPTY_LOT)
     syncUndo()
     await stepTo(prev)
   })
   const redo = () => pid && enqueue(async () => {
     const next = future.current.pop()
-    if (!next || !viewRef.current) { setError('Nothing to redo'); return }
-    past.current.push(viewRef.current.option.id)
+    if (next === undefined) { setError('Nothing to redo'); return }
+    past.current.push(viewRef.current?.option.id ?? EMPTY_LOT)
     syncUndo()
     await stepTo(next)
   })
@@ -364,7 +383,7 @@ export function useStudy() {
         const v = await track(api.generate(pid, shown.option.params, next, shown.option.id, shown.option.edits ?? []))
         if (!current(pid) || ticket !== choice.current) return
         adopt(v)
-      } catch (e) { setError(friendly(e)); setResync((n) => n + 1) }
+      } catch (e) { if (current(pid)) { setError(friendly(e)); setResync((n) => n + 1) } }
     })
   }
   const toggleLock = (id: string) => {

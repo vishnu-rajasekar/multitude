@@ -280,11 +280,33 @@ def test_difference_that_misses_in_height_changes_nothing_but_removes_the_cutter
     assert set(out) == {"m"} and out["m"].floors == 4 and area(out["m"]) == pytest.approx(200)
 
 
+def test_difference_at_a_height_off_the_storey_lines_is_refused_not_rounded():
+    """Round 9: a cut from z=4 on 3 m storeys was rounded to z=3 and removed the wrong volume."""
+    target = mass("m", x1=10, y1=10, floors=2)
+    cut = mass("c", x1=5, y1=10, floors=1, base=4.0)
+    _, log = E.replay([target, cut], [edit("difference", ["m"], cutters=["c"])], FTF)
+    assert not log[0].applied and "storey lines" in log[0].reason
+
+
+def test_difference_keeps_a_mass_it_misses_exactly_as_it_was():
+    """Round 9: a distant cutter shortened a 7 m two-storey mass to 6 m."""
+    tall = mass("m", x1=10, y1=10, floors=2).model_copy(update={"height_m": 7.0})
+    far = mass("c", x0=50, x1=60, y1=10, floors=2)
+    out = play([tall, far], edit("difference", ["m"], cutters=["c"]))
+    assert out["m"].height_m == 7.0 and out["m"].floors == 2
+
+
+def test_difference_uses_the_masss_own_storey_height():
+    tall = mass("m", x1=10, y1=10, floors=2).model_copy(update={"height_m": 8.0})
+    cut = mass("c", x1=5, y1=10, floors=1, base=4.0).model_copy(update={"height_m": 4.0})
+    out = play([tall, cut], edit("difference", ["m"], cutters=["c"]))
+    assert out["m"].height_m == 4.0 and out["m.d1"].base_m == 4.0 and out["m.d1"].height_m == 4.0
+    assert area(out["m.d1"]) == pytest.approx(50)
+
+
 def test_saved_masses_rescale_by_storeys():
     out = E.rescale(mass(floors=4, base=6.0), 4.0)
     assert out.height_m == 16.0 and out.base_m == 8.0
-    locked = mass(floors=4).model_copy(update={"locked": True})
-    assert E.rescale(locked, 4.0).height_m == 12.0
 
 
 # ---- drawing from nothing, and options saved before edits existed ----------------------------
@@ -434,3 +456,87 @@ def test_an_empty_drawing_has_every_study_and_no_crash(pid):
     runs = service.get(pid).runs[empty.id]
     assert {k: r.exec_state for k, r in runs.items()} == {s: "ok" for s in (
         "metrics", "solar", "strategies", "structure")}, {k: r.error for k, r in runs.items()}
+
+
+# ---- review round 9 ---------------------------------------------------------------------------
+
+
+def test_edits_whose_id_names_a_mass_are_different_options(pid):
+    """Round 9: the id of an add names its mass when no name is given. Ignoring it let two
+    different buildings share one option id, and one overwrote the other."""
+    def build(name):
+        add = Edit(id=name, kind="add", params={"footprint": to_rings(box(0, 0, 10, 10)),
+                                                "floors": 2})
+        return service.generate_option(pid, DesignParams(family="manual"), [], None,
+                                       [add, edit("move", ["A"], dx=20.0)])[0]
+
+    a, b = build("A"), build("B")
+    assert a.id != b.id
+    assert to_polygon(service.get(pid).options[a.id].masses[0].footprint).bounds[0] == 20
+    assert to_polygon(service.get(pid).options[b.id].masses[0].footprint).bounds[0] == 0
+
+
+def test_late_study_answer_does_not_overwrite_results_for_a_newer_brief(pid, monkeypatch):
+    """Round 9: a study started under 3 m floors finished after the brief went to 4 m, and put
+    its old results over the new ones."""
+    a, _ = service.generate_option(pid, COURT)
+    b, _ = service.add_edit(pid, a.id, edit("move", [a.masses[0].id], dx=1.0), defer=True)
+    real, changed = service.graph.refresh, []
+
+    def slow(*args, **kw):
+        out = real(*args, **kw)
+        if not changed:
+            changed.append(1)  # the brief changes while this first run is under way
+            service.update_brief(pid, service.get(pid).brief.model_copy(
+                update={"floor_to_floor_m": 4.0}))
+        return out
+
+    monkeypatch.setattr(service.graph, "refresh", slow)
+    service.ensure_studies(pid, b.id)
+    monkeypatch.undo()
+    f = service.freshness(pid)[b.id]
+    assert {f[s] for s in ("metrics", "solar", "strategies", "structure")} == {"current"}, f
+
+
+def test_locked_cutter_survives_having_its_difference_switched_on(pid):
+    """Round 9: the difference used up the cutter, and a locked cutter vanished."""
+    a, _ = service.generate_option(pid, COURT)
+    w0, w1 = a.masses[0].id, a.masses[1].id
+    off = edit("difference", [w0], cutters=[w1]).model_copy(update={"enabled": False})
+    b, _ = service.generate_option(pid, COURT, [], a.id, [off])
+    locked, _ = service.generate_option(pid, COURT, [w1], b.id, [off])
+    on = off.model_copy(update={"enabled": True})
+    c, _ = service.generate_option(pid, COURT, [w1], locked.id, [on])
+    assert w1 in {m.id for m in c.masses}
+    assert {x.key: x.assessment for x in service.get(pid).runs[c.id]["metrics"].checks}[
+        "locks"] == "pass"
+
+
+def test_stale_studies_are_pending_and_strategies_do_not_read_as_current_over_them(pid):
+    """Round 9: only missing studies counted as pending, so a stale one was never refreshed."""
+    from multitude.api import _option_view
+
+    a, _ = service.generate_option(pid, COURT)
+    service.generate_option(pid, COURT.model_copy(update={"floors": 4}))
+    p = service.get(pid)
+    tight = Declared(value=8.0, unit="m", source="t")
+    service.update_brief(pid, p.brief.model_copy(update={"max_floorplate_depth_m": tight}))
+    view = _option_view(p, a.id)
+    assert view["freshness"]["metrics"] == "stale" and view["freshness"]["strategies"] == "stale"
+    assert {"metrics", "strategies"} <= set(view["pending"])
+    service.ensure_studies(pid, a.id)
+    assert _option_view(p, a.id)["pending"] == []
+
+
+def test_unlocked_manual_mass_follows_the_floor_height(pid):
+    """Round 9: a lock flag saved on the base kept controlling its height after unlocking."""
+    saved, _ = service.manual_option(pid, [mass("m1", floors=5).model_copy(
+        update={"locked": True, "height_m": 15.0})])
+    p = service.get(pid)
+    service.update_brief(pid, p.brief.model_copy(update={"floor_to_floor_m": 4.0}))
+    b, _ = service.add_edit(pid, saved.id, edit("move", ["m1"], dx=1.0), locks=[])
+    assert b.masses[0].height_m == pytest.approx(20.0)
+    assert not b.masses[0].locked
+    # And locked, it stays as it was.
+    c, _ = service.generate_option(pid, DesignParams(family="manual"), ["m1"], saved.id, [])
+    assert c.masses[0].height_m == pytest.approx(15.0)

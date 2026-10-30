@@ -172,7 +172,7 @@ export const api = {
   generate: (pid: string, params: DesignParams, locks: string[], parent_id: string | null, edits: Edit[] = []) =>
     call<OptionView>('POST', `/projects/${pid}/options`, { params, locks, parent_id, edits, defer: true }),
   updateBrief: (pid: string, brief: Brief) => call<RefreshInfo[]>('PUT', `/projects/${pid}/brief`, brief),
-  select: (pid: string, oid: string) => call<string>('PUT', `/projects/${pid}/selected`, { option_id: oid }),
+  select: (pid: string, oid: string | null) => call<string | null>('PUT', `/projects/${pid}/selected`, { option_id: oid }),
   compare: (pid: string, ids: string[]) => call<string[]>('PUT', `/projects/${pid}/compare`, { option_ids: ids }),
   explore: (pid: string, budget: number, seed: number) =>
     call<ExploreResult>('POST', `/projects/${pid}/explore`, { budget, seed }),

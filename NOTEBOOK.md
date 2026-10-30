@@ -582,3 +582,16 @@ viewport shows before the server answers with what the server then builds, for t
 That is the kind of bug that shows only as a small jump on release, and nobody files a report for it.
 **Lesson:** if two places compute the same thing for speed, make a check that they agree.
 
+### 49. A second reader finds what your own tests cannot
+I had just written 38 tests and a browser check that dragged real handles, and everything passed.
+Round 9 of the Codex review then found 12 problems, 4 serious, each with a counterexample it ran.
+Why my tests missed them: they tested the orders of events I had in mind. Codex held one reply back
+and sent another past it: an edit waiting while a history change queued, a study finishing after the
+brief had moved on, a project closed with work still on its way. Bugs in concurrent code live in
+orderings, and you do not imagine the orderings you did not design for.
+**Fix patterns worth keeping:** an answer computed from old inputs is checked before it is stored; a
+queued action is a change applied when its turn comes, not a finished result decided earlier; queued
+work remembers who it belongs to. A hash used as an identity must cover everything that decides
+the result (it left out an id that names a mass).
+**Lesson:** after a big change, ask the reviewer to break the order of events, not only the sums.
+

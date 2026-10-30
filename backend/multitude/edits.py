@@ -38,7 +38,7 @@ from .fill import FILL_VERSION, fill
 from .geometry import polygons, to_polygon, to_rings
 from .grammar import METHOD_VERSION, generate, geometry_hash, option_id
 
-EDITS_VERSION = "edits/0.1.0"
+EDITS_VERSION = "edits/0.2.0"
 MANUAL_VERSION = "manual/0.1.0"
 MIN_AREA = 1.0
 
@@ -92,17 +92,28 @@ def _push_wall(poly: Polygon, p: dict) -> Polygon:
     return Polygon(rings[0], rings[1:])
 
 
-def _difference(m: Mass, cutters: list[Mass], ftf: float) -> list[Mass]:
-    """A mass minus others, storey by storey where their heights overlap. Plans come from
-    Shapely; this only decides which storeys each plan applies to, so the result is still made
-    of straight extrusions and every metric stays exact."""
-    plans = [to_polygon(m.footprint)] * m.floors
+def _difference(m: Mass, cutters: list[Mass]) -> list[Mass]:
+    """A mass minus others, storey by storey where they really overlap. Plans come from Shapely;
+    this only decides which storeys each plan applies to, so the result is still made of straight
+    extrusions and every metric stays exact. A cut must therefore start and stop on this mass's
+    own storey lines; one that does not is refused rather than rounded (review round 9: rounding
+    removed the wrong volume). A mass the cutters miss comes back untouched."""
+    storey = m.height_m / m.floors
+    poly = to_polygon(m.footprint)
+    plans = [poly] * m.floors
     for c in cutters:
-        lo = round((c.base_m - m.base_m) / ftf)
-        hi = round((c.base_m + c.height_m - m.base_m) / ftf)
         cut = to_polygon(c.footprint)
-        for k in range(max(0, lo), min(m.floors, hi)):
+        lo = (c.base_m - m.base_m) / storey
+        hi = (c.base_m + c.height_m - m.base_m) / storey
+        if hi <= 1e-6 or lo >= m.floors - 1e-6 or not poly.intersection(cut).area > 1e-9:
+            continue
+        for edge in (lo, hi):
+            if 1e-6 < edge < m.floors - 1e-6 and abs(edge - round(edge)) > 1e-3:
+                raise EditError(f"{c.id} does not start and stop on the storey lines of {m.id}")
+        for k in range(max(0, round(lo)), min(m.floors, round(hi))):
             plans[k] = plans[k].difference(cut)
+    if all(q is poly for q in plans):
+        return [m]
     out: list[Mass] = []
     k = 0
     n = 0
@@ -116,8 +127,8 @@ def _difference(m: Mass, cutters: list[Mass], ftf: float) -> list[Mass]:
             mid = m.id if not out else f"{m.id}.d{n}"
             n += 1
             out.append(_plan(m, q).model_copy(update={
-                "id": mid, "floors": j - k + 1, "height_m": round((j - k + 1) * ftf, 6),
-                "base_m": round(m.base_m + k * ftf, 6)}))
+                "id": mid, "floors": j - k + 1, "height_m": round((j - k + 1) * storey, 6),
+                "base_m": round(m.base_m + k * storey, 6)}))
         k = j + 1
     return out
 
@@ -245,7 +256,7 @@ def apply_edit(masses: list[Mass], e: Edit, ftf: float) -> tuple[list[Mass], str
                 out.append(m)
         for m in ts:
             if m.id not in cut_ids:
-                out = verbs_mod._unique_ids(out, _difference(m, cutters, ftf))
+                out = verbs_mod._unique_ids(out, _difference(m, cutters))
         return out, f"Cut {', '.join(cut_ids)} out of {_describe_targets(ts)}."
     raise EditError(f"unknown kind of edit {e.kind!r}")
 
@@ -273,8 +284,9 @@ def replay(base: list[Mass], edits: list[Edit], ftf: float
 
 
 def rescale(m: Mass, ftf: float) -> Mass:
-    """A saved mass at a new floor height: same storeys, same level, new metres."""
-    if m.locked or m.floors < 1 or m.height_m <= 0:
+    """A saved mass at a new floor height: same storeys, same level, new metres. Whether it is
+    locked is decided by the current lock list, later, not by what was stored with it."""
+    if m.floors < 1 or m.height_m <= 0:
         return m
     old = m.height_m / m.floors
     return m.model_copy(update={"height_m": round(m.floors * ftf, 6),
@@ -305,8 +317,19 @@ def _fill_base(za: ZoningAnalysis | None, brief: Brief):
     return _FILL_CACHE[key]
 
 
+def _names_from_id(e: Edit) -> bool:
+    """Does this edit name new masses after its own id? Then the id shapes the model: later edits
+    can target those names (review round 9). Otherwise the same step with another id is the same."""
+    if e.kind == "add":
+        return not e.params.get("mass_id")
+    if e.kind == "copy" or (e.kind == "mirror" and e.params.get("copy")):
+        return len(e.params.get("new_ids") or []) < len(e.targets)
+    return False
+
+
 def _edits_payload(edits: list[Edit]) -> list:
-    return [[e.kind, e.targets, e.params, e.enabled] for e in edits]
+    return [[e.kind, e.targets, e.params, e.enabled, e.id if _names_from_id(e) else None]
+            for e in edits]
 
 
 def option_key(site_bbl: str, params: DesignParams, brief: Brief, zoning: ZoningAnalysis | None,
@@ -366,6 +389,7 @@ def compose(site_bbl: str, site: Polygon, brief: Brief, zoning: ZoningAnalysis |
         before = {m.id: (m.footprint, m.floors, m.base_m) for m in raw}
         touched = {m.id for m in played if before.get(m.id) != (m.footprint, m.floors, m.base_m)}
         touched |= {t for e in edits if e.enabled for t in e.targets}
+        touched |= {m.id for m in raw} - {m.id for m in played}  # deleted or used up as a cutter
         early = [x for x in locks if x not in touched]
     base, trace, method = recipe(early)
     masses, log = replay(base, edits, ftf)

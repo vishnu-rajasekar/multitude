@@ -27,18 +27,21 @@ function recipeLine(v: OptionView) {
   return 'Drawn by hand'
 }
 
-export function EditList({ view, verbs, onChange }: { view: OptionView | null; verbs: VerbSpec[]; onChange: (e: Edit[]) => void }) {
+export function EditList({ view, verbs, onChange }: { view: OptionView | null; verbs: VerbSpec[]; onChange: (change: (edits: Edit[]) => Edit[]) => void }) {
   const [open, setOpen] = useState<string | null>(null)
   if (!view) return <p className="note">Your edits will be listed here. Changing the recipe plays them again.</p>
   const edits = view.option.edits ?? []
   const status = new Map(view.option.trace.filter((t) => (t.params as { edit?: string }).edit).map((t) => [(t.params as { edit: string }).edit, t]))
-  const replace = (i: number, e: Edit) => onChange(edits.map((x, k) => (k === i ? e : x)))
-  const move = (i: number, by: number) => {
-    const next = [...edits]
+  // Each change names its edit by id and runs on the list as it is when its turn comes.
+  const patch = (id: string, f: (e: Edit) => Edit) => onChange((list) => list.map((x) => (x.id === id ? f(x) : x)))
+  const move = (id: string, by: number) => onChange((list) => {
+    const next = [...list]
+    const i = next.findIndex((x) => x.id === id)
+    if (i < 0 || i + by < 0 || i + by >= next.length) return list
     const [x] = next.splice(i, 1)
     next.splice(i + by, 0, x)
-    onChange(next)
-  }
+    return next
+  })
   return (
     <ol className="edits">
       <li className="edit base"><span className="edit-name">{recipeLine(view)}</span></li>
@@ -54,10 +57,10 @@ export function EditList({ view, verbs, onChange }: { view: OptionView | null; v
                 {title(label(e))} <span className="dim">{short(e.targets)}</span>
               </button>
               <span className="edit-tools">
-                <button type="button" disabled={i === 0} title="Earlier" aria-label={`Move ${label(e)} earlier`} onClick={() => move(i, -1)}>↑</button>
-                <button type="button" disabled={i === edits.length - 1} title="Later" aria-label={`Move ${label(e)} later`} onClick={() => move(i, 1)}>↓</button>
-                <button type="button" title={e.enabled === false ? 'Switch on' : 'Switch off'} aria-label={`Switch ${label(e)} ${e.enabled === false ? 'on' : 'off'}`} onClick={() => replace(i, { ...e, enabled: e.enabled === false })}>{e.enabled === false ? '○' : '●'}</button>
-                <button type="button" title="Take out" aria-label={`Take out ${label(e)}`} onClick={() => onChange(edits.filter((_, k) => k !== i))}>×</button>
+                <button type="button" disabled={i === 0} title="Earlier" aria-label={`Move ${label(e)} earlier`} onClick={() => move(e.id, -1)}>↑</button>
+                <button type="button" disabled={i === edits.length - 1} title="Later" aria-label={`Move ${label(e)} later`} onClick={() => move(e.id, 1)}>↓</button>
+                <button type="button" title={e.enabled === false ? 'Switch on' : 'Switch off'} aria-label={`Switch ${label(e)} ${e.enabled === false ? 'on' : 'off'}`} onClick={() => patch(e.id, (x) => ({ ...x, enabled: x.enabled === false }))}>{e.enabled === false ? '○' : '●'}</button>
+                <button type="button" title="Take out" aria-label={`Take out ${label(e)}`} onClick={() => onChange((list) => list.filter((x) => x.id !== e.id))}>×</button>
               </span>
             </div>
             {skipped ? <p className="edit-why">{st.reason}</p> : null}
@@ -71,7 +74,7 @@ export function EditList({ view, verbs, onChange }: { view: OptionView | null; v
                       onBlur={(ev) => {
                         const raw = ev.target.value
                         const val = typeof x === 'number' && !Number.isNaN(Number(raw)) ? Number(raw) : raw
-                        if (val !== x) replace(i, { ...e, params: { ...(e.params as object), [k]: val } })
+                        if (val !== x) patch(e.id, (z) => ({ ...z, params: { ...(z.params as object), [k]: val } }))
                       }} />
                   </label>
                 )) : <p className="note">{st?.reason}</p>}

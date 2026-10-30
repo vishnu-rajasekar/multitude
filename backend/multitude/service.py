@@ -294,29 +294,36 @@ def rebuild_option(pid: str, oid: str, defer: bool = False) -> tuple[DesignOptio
 
 def ensure_studies(pid: str, oid: str) -> RefreshInfo:
     """Run whatever this option's studies still need. The long part runs outside the lock, so
-    edits made meanwhile do not wait for it."""
-    with _lock(pid):
-        p = get(pid)
-        opt = p.options[oid]
-        parent = p.options.get(opt.parent_id) if opt.parent_id else None
-        own = dict(p.runs.get(oid, {}))
-        hashes = dict(p.run_hashes.get(oid, {}))
-        seed = dict(own)
-        for study in graph.STUDIES:  # a study can be reused from the parent if its inputs match
-            if study not in seed and parent and study in p.runs.get(parent.id, {}):
-                seed[study] = p.runs[parent.id][study]
-                hashes.setdefault(study, p.run_hashes.get(parent.id, {}).get(study, {}))
-        ctx = study_ctx(p, parent)
-    stale: list = []
-    runs, new_hashes, rep = graph.refresh(opt, ctx, seed, hashes, stale)
-    with _lock(pid):
-        changed = bool(rep.rerun) or set(runs) != set(own)
-        p.runs[oid], p.run_hashes[oid] = runs, new_hashes
-        if changed:
-            p.history.extend(r for r in stale if r.option_id == oid)
-            del p.history[:-HISTORY_LIMIT]
-            save(p)
-    return RefreshInfo(option_id=oid, rerun=rep.rerun, reused=rep.reused)
+    edits made meanwhile do not wait for it. If the brief or zoning changed while it ran, the
+    answer is out of date and is thrown away, not stored (review round 9: it overwrote newer
+    results); the work is done again against the current brief."""
+    for _ in range(4):
+        with _lock(pid):
+            p = get(pid)
+            opt = p.options[oid]
+            parent = p.options.get(opt.parent_id) if opt.parent_id else None
+            own = dict(p.runs.get(oid, {}))
+            hashes = dict(p.run_hashes.get(oid, {}))
+            seed = dict(own)
+            for study in graph.STUDIES:  # reusable from the parent if its inputs match
+                if study not in seed and parent and study in p.runs.get(parent.id, {}):
+                    seed[study] = p.runs[parent.id][study]
+                    hashes.setdefault(study, p.run_hashes.get(parent.id, {}).get(study, {}))
+            ctx = study_ctx(p, parent)
+            brief, zoning = p.brief, p.zoning
+        stale: list = []
+        runs, new_hashes, rep = graph.refresh(opt, ctx, seed, hashes, stale)
+        with _lock(pid):
+            if p.brief is not brief or p.zoning is not zoning:
+                continue
+            changed = bool(rep.rerun) or set(runs) != set(own)
+            p.runs[oid], p.run_hashes[oid] = runs, new_hashes
+            if changed:
+                p.history.extend(r for r in stale if r.option_id == oid)
+                del p.history[:-HISTORY_LIMIT]
+                save(p)
+            return RefreshInfo(option_id=oid, rerun=rep.rerun, reused=rep.reused)
+    raise RuntimeError("the brief kept changing while the studies ran")
 
 
 MANUAL_VERSION = edits_mod.MANUAL_VERSION
@@ -463,10 +470,11 @@ def set_compare(pid: str, option_ids: list[str]) -> Project:
     return p
 
 
-def select(pid: str, oid: str) -> Project:
-    """Record which option the designer is looking at, so a reload restores it."""
+def select(pid: str, oid: str | None) -> Project:
+    """Record which option the designer is looking at, so a reload restores it. None means none:
+    the empty lot, after undoing the first drawing."""
     p = get(pid)
-    if oid not in p.options:
+    if oid is not None and oid not in p.options:
         raise KeyError(oid)
     p.selected = oid
     save(p)

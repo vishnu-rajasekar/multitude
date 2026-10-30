@@ -34,6 +34,21 @@ export function ringArea(r: Ring): number {
 export const planArea = (m: { footprint: Ring[] }) =>
   Math.abs(ringArea(m.footprint[0])) - m.footprint.slice(1).reduce((s, h) => s + Math.abs(ringArea(h)), 0)
 
+/** Area centroid, holes included: where the server turns and scales a mass if not told otherwise. */
+function centroid(m: VMass): [number, number] {
+  let A = 0, cx = 0, cy = 0
+  m.footprint.forEach((r, ri) => {
+    let a = 0, x = 0, y = 0
+    for (let i = 0; i < r.length - 1; i++) {
+      const k = r[i][0] * r[i + 1][1] - r[i + 1][0] * r[i][1]
+      a += k; x += (r[i][0] + r[i + 1][0]) * k; y += (r[i][1] + r[i + 1][1]) * k
+    }
+    const s = (a > 0 ? 1 : -1) * (ri === 0 ? 1 : -1) // solid adds, holes take away
+    A += s * a; cx += s * x; cy += s * y
+  })
+  return A ? [cx / (3 * A), cy / (3 * A)] : m.footprint[0][0]
+}
+
 export function pushWall(m: VMass, mx: number, my: number, nx: number, ny: number, d: number): VMass | null {
   const rings = clone(m.footprint)
   let best: { dist: number; ri: number; i: number; ex: number; ey: number } | null = null
@@ -66,6 +81,8 @@ export function applyLocal(masses: VMass[], e: Edit, ftf: number): VMass[] | nul
   const p = e.params as Record<string, unknown>
   const ids = new Set(e.targets ?? [])
   const each = (f: (m: VMass) => VMass) => masses.map((m) => (ids.has(m.id) ? f(m) : m))
+  // New ids go with targets in the order given, as on the server, not in the order of the masses.
+  const sources = () => (e.targets ?? []).flatMap((t) => masses.filter((m) => m.id === t))
   switch (e.kind) {
     case 'add': {
       const floors = num(p, 'floors', 1)
@@ -82,25 +99,29 @@ export function applyLocal(masses: VMass[], e: Edit, ftf: number): VMass[] | nul
     case 'copy': {
       const dx = num(p, 'dx'), dy = num(p, 'dy'), dk = num(p, 'dstoreys')
       const names = (p.new_ids as string[]) ?? []
-      const src = masses.filter((m) => ids.has(m.id))
-      return [...masses, ...src.map((m, i) => ({
+      return [...masses, ...sources().map((m, i) => ({
         ...mapRings(m, (x, y) => [x + dx, y + dy]), id: names[i] ?? `${e.id}.${i}`,
         base_m: Math.max(0, m.base_m + dk * ftf), locked: false, created_by: 'copy',
       }))]
     }
     case 'rotate': {
       const a = (num(p, 'angle') * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a)
-      const ox = num(p, 'ox'), oy = num(p, 'oy')
-      return each((m) => mapRings(m, (x, y) => [ox + (x - ox) * c - (y - oy) * s, oy + (x - ox) * s + (y - oy) * c]))
+      return each((m) => {
+        const [ox, oy] = p.ox === undefined ? centroid(m) : [num(p, 'ox'), num(p, 'oy')]
+        return mapRings(m, (x, y) => [ox + (x - ox) * c - (y - oy) * s, oy + (x - ox) * s + (y - oy) * c])
+      })
     }
     case 'scale': {
       const a = (num(p, 'angle') * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a)
-      const ox = num(p, 'ox'), oy = num(p, 'oy'), fu = num(p, 'fu', 1), fv = num(p, 'fv', 1)
-      return each((m) => mapRings(m, (x, y) => {
-        const dx = x - ox, dy = y - oy
-        const u = (dx * c + dy * s) * fu, v = (-dx * s + dy * c) * fv
-        return [ox + u * c - v * s, oy + u * s + v * c]
-      }))
+      const fu = num(p, 'fu', 1), fv = num(p, 'fv', 1)
+      return each((m) => {
+        const [ox, oy] = p.ox === undefined ? centroid(m) : [num(p, 'ox'), num(p, 'oy')]
+        return mapRings(m, (x, y) => {
+          const dx = x - ox, dy = y - oy
+          const u = (dx * c + dy * s) * fu, v = (-dx * s + dy * c) * fv
+          return [ox + u * c - v * s, oy + u * s + v * c]
+        })
+      })
     }
     case 'mirror': {
       const ax = num(p, 'ax'), ay = num(p, 'ay'), bx = num(p, 'bx'), by = num(p, 'by')
@@ -112,8 +133,7 @@ export function applyLocal(masses: VMass[], e: Edit, ftf: number): VMass[] | nul
       }
       if (p.copy) {
         const names = (p.new_ids as string[]) ?? []
-        const src = masses.filter((m) => ids.has(m.id))
-        return [...masses, ...src.map((m, i) => ({ ...mapRings(m, flip), id: names[i] ?? `${e.id}.${i}`, locked: false, created_by: 'mirror' }))]
+        return [...masses, ...sources().map((m, i) => ({ ...mapRings(m, flip), id: names[i] ?? `${e.id}.${i}`, locked: false, created_by: 'mirror' }))]
       }
       return each((m) => mapRings(m, flip))
     }
