@@ -3,6 +3,7 @@
 import type { Brief, Declared } from '../contract/types'
 import { fmt } from '../format'
 import type { Study } from '../study'
+import { SidePanel } from '../ui'
 import { Empty } from './RulesPage'
 
 function Num({ label, d, step, onChange }: { label: string; d: Declared; step: number; onChange: (d: Declared) => void }) {
@@ -42,13 +43,13 @@ export function BriefPage({ s }: { s: Study }) {
         <div className="capacity">
           <h2>Floor area on this lot</h2>
           <svg viewBox={`-10 -40 ${W + 20} 120`} width="100%" role="img" aria-label="Target floor area against the zoning maximum">
-            <rect x={0} y={0} width={W} height={28} fill="#eef2f8" stroke="#1f5fbf" />
-            {target ? <rect x={0} y={0} width={Math.min(W, x(target))} height={28} fill="#1f5fbf" opacity={0.85} /> : null}
-            {option !== null ? <line x1={x(option)} x2={x(option)} y1={-8} y2={36} stroke="#ff5a1f" strokeWidth={2} /> : null}
+            <rect x={0} y={0} width={W} height={28} fill="var(--hover)" stroke="var(--zoning)" />
+            {target ? <rect x={0} y={0} width={Math.min(W, x(target))} height={28} fill="var(--zoning)" opacity={0.85} /> : null}
+            {option !== null ? <line x1={x(option)} x2={x(option)} y1={-8} y2={36} stroke="var(--accent)" strokeWidth={2} /> : null}
             <text x={0} y={-12}>0</text>
             <text x={W} y={-12} textAnchor="end">zoning maximum {fmt(max, 'm2')}</text>
             {target ? <text x={Math.min(W, x(target))} y={54} textAnchor="middle">target {fmt(target, 'm2')}</text> : null}
-            {option !== null ? <text x={x(option)} y={72} textAnchor="middle" fill="#ff5a1f">current option {fmt(option, 'm2')}</text> : null}
+            {option !== null ? <text x={x(option)} y={72} textAnchor="middle" fill="var(--accent)">current option {fmt(option, 'm2')}</text> : null}
           </svg>
           <input className="target" type="range" min={0} max={Math.round(max)} step={50} value={target ?? 0}
             onChange={(e) => setTarget(Number(e.target.value))} aria-label="Target floor area" />
@@ -59,7 +60,7 @@ export function BriefPage({ s }: { s: Study }) {
           </div>
         </div>
       </div>
-      <aside className="panel">
+      <SidePanel id="brief" label="brief">
         <h1>What you want</h1>
         <p className="lead">These values drive the design rules and checks. Each keeps a note of where it came from.</p>
         <Num label="Average home" d={b.avg_unit_gia_m2} step={5} onChange={set('avg_unit_gia_m2')} />
@@ -82,7 +83,7 @@ export function BriefPage({ s }: { s: Study }) {
         {s.briefRefresh?.length ? (
           <p className="note">{s.briefRefresh.map((r) => `${r.option_id}: ${Object.keys(r.rerun).join(', ') || 'nothing'} rerun`).join(' · ')}</p>
         ) : null}
-      </aside>
+      </SidePanel>
     </div>
   )
 }

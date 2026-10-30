@@ -99,7 +99,7 @@ export const STAGES: Stage[] = [
       { id: 'verbs', label: 'Spatial verbs: add, displace, subtract, aggregate', mode: 'interactive', status: 'built',
         detail: 'Ten verbs from Operative Design that keep straight extrusions: extrude, merge, lift, shift, rotate, notch, carve, puncture, stepped taper, array.' },
       { id: 'recipes', label: 'Recipes and search', mode: 'automatic', status: 'partial',
-        detail: 'Court and bar recipes, seeded exploration and repair. Recipes are not yet written as verb sequences.' },
+        detail: 'Court, bar and fill recipes, seeded exploration and repair. Edits are kept as steps and play again on any recipe change.' },
       { id: 'hard', label: 'Envelope, lot, overlap and lock checks', mode: 'check', status: 'built',
         detail: 'Checked band by band in height, so stacked and lifted masses are measured correctly.' },
     ],

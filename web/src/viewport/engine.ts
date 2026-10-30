@@ -1,45 +1,63 @@
-// A small Rhino-like modelling viewport on three.js.
+// A Rhino-style modelling viewport on three.js. There is no geometry kernel here: masses are plans
+// pushed up between two heights, and Shapely on the server does the plan sums.
 //
 // What makes it feel like Rhino rather than a three.js demo:
 //   - four views (Top, Front, Right, Perspective); double-click a title to maximise or restore;
 //   - parallel views are wireframe, Perspective is shaded with edges;
 //   - right-drag rotates in Perspective and pans in parallel views, Shift+right pans,
-//     Ctrl+right zooms, the wheel zooms at the cursor;
+//     Ctrl+right zooms, the wheel zooms at the cursor; a right-click without dragging is Enter;
 //   - left-click selects, Shift adds, Ctrl removes; dragging left-to-right is a window
 //     selection, right-to-left a crossing selection; selected objects turn yellow;
-//   - a gumball on the selection: arrows move, boxes scale, the arc rotates;
-//   - grid snap, ortho (hold Shift), and object snaps to ends and midpoints while drawing;
-//   - commands typed at a command line (Box, Mass, Delete, Lock, Undo ...) with prompts.
-// Units are metres, Z is up, X is east, Y is north: the same local frame as the backend.
+//   - a gumball: arrows move, boxes scale, the arc rotates; click a handle instead of dragging it
+//     to type an exact value; Alt+drag copies; Ctrl+Shift+click picks one wall to push or pull;
+//   - commands that ask for one thing at a time, in the command line, with clickable options;
+//     Enter or Space or right-click repeats the last command;
+//   - points by click or typed: x,y  @dx,dy  a distance (locks the distance, then pick direction)
+//     <angle (locks the angle); w before coordinates means world, not the construction plane;
+//   - a construction plane lined up with the lot, a grid to snap to, Ortho, and named object snaps.
+// Units are metres, Z is up. World x is east and y is north, the same frame as the backend.
 import * as THREE from 'three'
+import type { Edit } from '../contract/types'
+import { applyLocal, clone, newEditId, planArea, type Ring, type VMass } from './edit-local'
 
-export type Ring = [number, number][]
-export interface VMass {
-  id: string
-  role: string
-  footprint: Ring[]
-  base_m: number
-  floors: number
-  height_m: number
-  locked: boolean
-  created_by: string
-}
+export type { Ring, VMass } from './edit-local'
+
 export interface SceneData {
   site: Ring[]
   context: { footprint: Ring[]; height_m: number | null }[]
   envelope: { footprint: Ring[]; base_m: number; top_m: number }[]
 }
+export interface VerbInfo {
+  name: string
+  multi: boolean
+  summary: string
+  params: Record<string, { default: number | string; help: string }>
+}
+export interface PromptOption { name: string; value: string }
+export interface PromptView { text: string; options: PromptOption[]; active: boolean }
+export type SnapName = 'End' | 'Mid' | 'Cen' | 'Int' | 'Perp' | 'Near'
+export interface EngineState {
+  grid: boolean; ortho: boolean; osnap: boolean; snaps: SnapName[]; snapSize: number
+  cplane: 'lot' | 'world'; maxed: ViewKind | null; walls: boolean
+}
 export interface Callbacks {
   onSelect: (ids: string[]) => void
-  onCommit: (masses: VMass[], note: string) => void
-  onPrompt: (text: string) => void
+  /** A change to keep. The engine already shows it where it can. */
+  onEdit: (edit: Edit) => void
+  onLock: (ids: string[] | 'all', locked: boolean) => void
+  onUndo: () => void
+  onRedo: () => void
+  onPrompt: (p: PromptView) => void
   onLog: (text: string) => void
-  onCursor: (p: THREE.Vector3 | null) => void
-  /** Commands the viewport does not know (spatial verbs) go here; return true if handled. */
-  onUnknown?: (text: string, selected: string[]) => boolean
+  onCursor: (p: [number, number, number] | null) => void
+  onState: (s: EngineState) => void
+  /** Masses while a drag is under way, so numbers can follow the hand. Null when it ends. */
+  onLive: (masses: VMass[] | null) => void
+  /** What a verb would do, from the server, for the ghost shown while it is being set up. */
+  previewVerb: (verb: string, targets: string[], params: Record<string, number | string>) => Promise<VMass[] | null>
 }
 
-type ViewKind = 'top' | 'front' | 'right' | 'perspective'
+export type ViewKind = 'top' | 'front' | 'right' | 'perspective'
 interface View {
   kind: ViewKind
   title: string
@@ -48,17 +66,74 @@ interface View {
   target: THREE.Vector3
 }
 
-const COL = {
-  bg: 0xc4c4c4, grid: 0xb2b2b2, major: 0x9c9c9c, xAxis: 0x9a4b4b, yAxis: 0x4b9a4b,
-  edge: 0x111111, sel: 0xffe600, locked: 0x777777, ctx: 0x8f8f8f, ctxFill: 0xe2e2e2,
-  fill: 0xf2f2f2, lockedFill: 0xb9b9b9, site: 0x000000, env: 0x1f5fbf, floor: 0xa8a8a8,
-  draft: 0xff5a1f,
+// What a command asks for next, and what it gets back.
+interface Ask {
+  prompt: string
+  want: 'point' | 'height' | 'pick' | 'enter'
+  from?: THREE.Vector3 // rubber band start, Ortho and typed @ are relative to this
+  elev?: number // height of the plane points are picked on
+  options?: PromptOption[]
+  optionKinds?: Record<string, 'number' | string[]>
+  accept?: 'number' | 'text' // what bare typing means; otherwise a number locks the distance
+  allowEnter?: boolean
+  bare?: boolean // no grid or object snap: the point only says which way
+  base?: THREE.Vector3
+  hover?: (p: THREE.Vector3 | null, h?: number) => void
 }
-const LAYER_WIRE = 0 // edges: every view
-const LAYER_SHADED = 1 // faces: Perspective only
+type Answer =
+  | { t: 'point'; p: THREE.Vector3 }
+  | { t: 'number'; v: number }
+  | { t: 'text'; s: string }
+  | { t: 'option'; name: string; value: string }
+  | { t: 'enter' }
+type Flow = Generator<Ask, void, Answer>
+
+const THEMES = {
+  dark: {
+    bg: 0x17171b, gap: 0x0b0b0d, grid: 0x212127, major: 0x2e2e36, xAxis: 0x8f4646, yAxis: 0x46875c,
+    wire: 0xe6e6ea, shadedEdge: 0x18181c, fill: 0xe2e2e6, floor: 0xb4b4bc, sel: 0xffd400, selFill: 0xfff0a0,
+    hover: 0xffffff, locked: 0x8c8c96, lockedFill: 0x75757e, ctx: 0x3b3b44, ctxFill: 0x2a2a30, site: 0xf2f2f4,
+    env: 0x6a97ff, draft: 0xff6a2b, face: 0xff6a2b, hemi: [0xffffff, 0x54545c, 2.3], sun: 1.3,
+  },
+  light: {
+    bg: 0xf1f1f3, gap: 0xc9c9ce, grid: 0xe3e3e7, major: 0xd2d2d8, xAxis: 0xc27a7a, yAxis: 0x79b08f,
+    wire: 0x16161a, shadedEdge: 0x16161a, fill: 0xffffff, floor: 0xb9b9c0, sel: 0xe6a800, selFill: 0xffefb0,
+    hover: 0x5b5b66, locked: 0x8c8c96, lockedFill: 0xbdbdc4, ctx: 0xbdbdc5, ctxFill: 0xe7e7eb, site: 0x16161a,
+    env: 0x1f5fbf, draft: 0xff4800, face: 0xff4800, hemi: [0xffffff, 0x8a8a8a, 2.2], sun: 1.4,
+  },
+}
+export type Theme = keyof typeof THEMES
+
+const LAYER_ALL = 0
+const LAYER_SHADED = 1 // Perspective only
+const LAYER_WIRE = 2 // parallel views only
 const ORTHO_H = 70 // half height of a parallel view in metres at zoom 1
-const GUMBALL_PX = 90
-const SNAP_PX = 12
+const GUMBALL_PX = 84
+const SNAP_PX = 14
+const GRID_N = 250
+const DIRS8: [string, number][] = [['E', 0], ['NE', 45], ['N', 90], ['NW', 135], ['W', 180], ['SW', 225], ['S', 270], ['SE', 315]]
+
+// Typed names, with what the list under the command line says about each.
+export const COMMANDS: [string, string][] = [
+  ['Box', 'Two corners, then a height'], ['Rectangle', 'Same as Box'],
+  ['Polyline', 'Any outline, then a height'], ['Circle', 'Centre, radius, then a height'],
+  ['Move', 'From a point to a point'], ['Copy', 'From a point to as many points as you like'],
+  ['Rotate', 'Centre, then an angle or two points'], ['Scale', 'Plan scale about a point'],
+  ['Scale1', 'Plan scale along one direction'], ['Mirror', 'About a line in plan'],
+  ['PushWall', 'Pick one wall, then push or pull it'], ['Storeys', 'Set the storeys of the selection'],
+  ['Lift', 'Raise the selection by storeys'], ['Delete', 'Delete the selection'],
+  ['BooleanUnion', 'Join touching masses of the same height'], ['BooleanDifference', 'Cut some masses out of others'],
+  ['Lock', 'Keep the selection exactly as it is'], ['Unlock', 'Unlock everything'],
+  ['Hide', 'Hide the selection'], ['Show', 'Show everything'],
+  ['SelAll', 'Select everything'], ['SelNone', 'Select nothing'], ['SelLast', 'Select what was just made'], ['Invert', 'Swap selected and not'],
+  ['ZE', 'Zoom to everything'], ['ZS', 'Zoom to the selection'],
+  ['Top', 'Maximise the Top view'], ['Front', 'Maximise the Front view'], ['Right', 'Maximise the Right view'], ['Perspective', 'Maximise Perspective'],
+  ['4View', 'Back to four views'], ['Undo', 'Step back'], ['Redo', 'Step forward'],
+  ['Grid', 'Grid snap on or off (F9)'], ['SnapSize', 'Grid size in metres'], ['Ortho', 'Ortho on or off (F8)'], ['Osnap', 'Object snap on or off (F3)'],
+  ['CPlane', 'Line the grid up with the lot, or with the world'],
+  ['Distance', 'Measure between two points'], ['Area', 'Plan area of the selection'], ['What', 'Describe the selection'],
+  ['Help', 'List the commands'],
+]
 
 function shapeOf(rings: Ring[]): THREE.Shape {
   const sh = new THREE.Shape(rings[0].map(([x, y]) => new THREE.Vector2(x, y)))
@@ -85,11 +160,19 @@ function onLayers(o: THREE.Object3D, ...layers: number[]) {
   for (const l of layers) o.layers.enable(l)
 }
 
-const clone = (ms: VMass[]): VMass[] => JSON.parse(JSON.stringify(ms))
+function disposeTree(o: THREE.Object3D) {
+  o.traverse((c) => {
+    const x = c as THREE.Mesh
+    x.geometry?.dispose?.()
+    const m = x.material as THREE.Material | THREE.Material[] | undefined
+    if (Array.isArray(m)) m.forEach((k) => k.dispose())
+    else m?.dispose?.()
+  })
+}
 
-/** Shape signature: every ring in full (rounded to 1 cm, counter-clockwise, starting at its
- * lowest-left point), base, height and storeys. Equal signatures mean the same masses whatever
- * the server did to ring start or direction (review round 5: area and centroid were not enough). */
+/** One mass as a string: every ring in full (rounded to 1 cm, counter-clockwise, starting at its
+ * lowest-left point), base, height, storeys and lock. Equal strings mean the same mass whatever the
+ * server did to ring start or direction, so a reply that only confirms an edit redraws nothing. */
 function canonRing(r: Ring): string {
   let pts = r.slice(0, -1).map(([x, y]) => [Math.round(x * 100), Math.round(y * 100)])
   let a = 0
@@ -100,10 +183,15 @@ function canonRing(r: Ring): string {
   return [...pts.slice(k), ...pts.slice(0, k)].map((p) => p.join(',')).join(';')
 }
 
-function signature(ms: VMass[]): string {
-  return ms.map((m) => [m.id, m.floors, m.base_m.toFixed(2), m.height_m.toFixed(2),
-    canonRing(m.footprint[0]), ...m.footprint.slice(1).map(canonRing).sort()].join('|')).sort().join('#')
+function massKey(m: VMass): string {
+  return [m.floors, m.base_m.toFixed(2), m.height_m.toFixed(2), m.locked ? 'L' : '',
+    canonRing(m.footprint[0]), ...m.footprint.slice(1).map(canonRing).sort()].join('|')
 }
+
+interface MassView { key: string; group: THREE.Group; mesh: THREE.Mesh; fill: THREE.MeshLambertMaterial; wire: THREE.LineBasicMaterial; edge: THREE.LineBasicMaterial; floors: THREE.LineBasicMaterial }
+interface SubPick { id: string; kind: 'wall' | 'top'; mid: THREE.Vector3; normal: THREE.Vector3; a: THREE.Vector3; b: THREE.Vector3 }
+interface SnapPoint { p: THREE.Vector3; kind: SnapName }
+interface Seg { a: THREE.Vector3; b: THREE.Vector3 }
 
 export class Engine {
   private renderer: THREE.WebGLRenderer
@@ -114,208 +202,410 @@ export class Engine {
   private massGroup = new THREE.Group()
   private ctxGroup = new THREE.Group()
   private draftGroup = new THREE.Group()
+  private ghostGroup = new THREE.Group()
+  private subGroup = new THREE.Group()
   private gumball = new THREE.Group()
+  private gridGroup = new THREE.Group()
+  private gridMinor: THREE.LineSegments | null = null
   private snapMarker: THREE.Mesh
+  private hemi: THREE.HemisphereLight
+  private fog = new THREE.Fog(0x000000, 100, 1000)
+  private sun: THREE.DirectionalLight
   private masses: VMass[] = []
+  private viewsById = new Map<string, MassView>()
   private selected = new Set<string>()
   private hidden = new Set<string>()
-  private history: VMass[][] = []
-  private future: VMass[][] = []
+  private hoverId: string | null = null
+  private sub: SubPick | null = null
   private ftf = 3
-  private siteCentre = new THREE.Vector3()
-  private snapPoints: THREE.Vector3[] = []
+  private siteRing: Ring = []
+  private sceneData: SceneData | null = null
+  private snapCache: { points: SnapPoint[]; segs: Seg[] } | null = null
   private dirty = true
   private raf = 0
   private drag: null | { mode: string; [k: string]: unknown } = null
-  private cmd: null | { name: string; pts: THREE.Vector3[]; stage: string } = null
+  private flow: Flow | null = null
+  private ask: Ask | null = null
+  private optPending: string | null = null
+  private lock: { dist?: number; angle?: number } = {}
+  private lastCommand = ''
+  private lastMade: string[] = []
+  private verbs: VerbInfo[] = []
   private boxEl: HTMLDivElement
+  private snapEl: HTMLDivElement
+  private northEl: HTMLDivElement
   private titles: HTMLDivElement[] = []
   private nextId = 1
+  private cpAngle = 0
+  private cpOrigin = new THREE.Vector3()
+  private cpMode: 'lot' | 'world' = 'lot'
+  private theme: Theme = 'dark'
+  private ghostTicket = 0
+  private ghostTimer = 0
+  private shift = false
+  private trackpad = false
   gridSnap = true
   ortho = false
   osnap = true
+  snapSize = 1
+  snaps = new Set<SnapName>(['End', 'Mid', 'Cen', 'Int'])
 
   private host: HTMLElement
   private cb: Callbacks
 
-  constructor(host: HTMLElement, cb: Callbacks) {
+  constructor(host: HTMLElement, cb: Callbacks, theme: Theme = 'dark') {
     this.host = host
     this.cb = cb
+    this.theme = theme
     this.renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true })
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
     this.renderer.setScissorTest(true)
     this.renderer.domElement.className = 'vp-canvas'
     host.appendChild(this.renderer.domElement)
-    this.scene.add(new THREE.HemisphereLight(0xffffff, 0x8a8a8a, 2.2))
-    const sun = new THREE.DirectionalLight(0xffffff, 1.4)
-    sun.position.set(-60, -100, 160)
-    this.scene.add(sun)
-    this.scene.add(this.ctxGroup, this.massGroup, this.draftGroup, this.gumball)
-    this.snapMarker = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial({ color: COL.draft, depthTest: false }))
-    this.snapMarker.renderOrder = 10
+    const c = THEMES[theme]
+    this.hemi = new THREE.HemisphereLight(c.hemi[0], c.hemi[1], c.hemi[2])
+    this.sun = new THREE.DirectionalLight(0xffffff, c.sun)
+    this.sun.position.set(-60, -100, 160)
+    this.scene.add(this.hemi, this.sun, this.gridGroup, this.ctxGroup, this.massGroup, this.draftGroup, this.ghostGroup, this.subGroup, this.gumball)
+    this.snapMarker = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial({ color: c.draft, depthTest: false }))
+    this.snapMarker.renderOrder = 30
     this.snapMarker.visible = false
     this.scene.add(this.snapMarker)
     this.buildGrid()
     this.buildViews()
-    this.boxEl = document.createElement('div')
-    this.boxEl.className = 'vp-window'
-    host.appendChild(this.boxEl)
+    this.boxEl = this.overlay('vp-window')
+    this.snapEl = this.overlay('vp-snap')
+    this.northEl = this.overlay('vp-north')
+    this.northEl.innerHTML = '<svg viewBox="0 0 24 24" width="24" height="24"><path d="M12 3l4 10h-8z" fill="currentColor"/><path d="M12 13v8" stroke="currentColor"/></svg><span>N</span>'
     const el = this.renderer.domElement
     el.addEventListener('pointerdown', this.onDown)
     el.addEventListener('pointermove', this.onMove)
     el.addEventListener('pointerup', this.onUp)
+    el.addEventListener('pointerleave', this.onLeave)
     el.addEventListener('wheel', this.onWheel, { passive: false })
     el.addEventListener('contextmenu', (e) => e.preventDefault())
     el.addEventListener('dblclick', this.onDbl)
     window.addEventListener('keydown', this.onKey)
+    window.addEventListener('keyup', this.onKeyUp)
     new ResizeObserver(() => this.layout()).observe(host)
     this.layout()
+    ;(window as unknown as { __multitude?: Engine }).__multitude = this // for the browser check
     const loop = () => { if (this.dirty) this.render(); this.raf = requestAnimationFrame(loop) }
     loop()
+  }
+
+  private overlay(cls: string) {
+    const d = document.createElement('div')
+    d.className = cls
+    this.host.appendChild(d)
+    return d
   }
 
   dispose() {
     cancelAnimationFrame(this.raf)
     window.removeEventListener('keydown', this.onKey)
+    window.removeEventListener('keyup', this.onKeyUp)
+    disposeTree(this.scene)
     this.renderer.dispose()
     this.host.innerHTML = ''
+  }
+
+  private get col() { return THEMES[this.theme] }
+
+  setTheme(t: Theme) {
+    if (t === this.theme) return
+    this.theme = t
+    const c = this.col
+    this.hemi.color.setHex(c.hemi[0]); this.hemi.groundColor.setHex(c.hemi[1]); this.hemi.intensity = c.hemi[2]
+    this.sun.intensity = c.sun
+    ;(this.snapMarker.material as THREE.MeshBasicMaterial).color.setHex(c.draft)
+    this.buildGrid()
+    if (this.sceneData) this.buildContext(this.sceneData)
+    this.clearMassViews()
+    this.syncMasses()
+    this.dirty = true
   }
 
   // ---------------------------------------------------------------- scene
 
   setFloorHeight(ftf: number) { this.ftf = ftf }
+  setVerbs(v: VerbInfo[]) { this.verbs = v }
+  commandNames(): [string, string][] {
+    const seen = new Set(COMMANDS.map(([n]) => n.toLowerCase()))
+    return [...COMMANDS, ...this.verbs.filter((v) => !seen.has(v.name)).map((v) => [v.name[0].toUpperCase() + v.name.slice(1), v.summary] as [string, string])]
+  }
 
-  setScene(d: SceneData) {
+  private buildContext(d: SceneData) {
+    disposeTree(this.ctxGroup)
     this.ctxGroup.clear()
-    const edgeMat = new THREE.LineBasicMaterial({ color: COL.ctx })
-    const fillMat = new THREE.MeshLambertMaterial({ color: COL.ctxFill })
-    for (const c of d.context) {
-      const h = c.height_m ?? 3
-      const g = prism(c.footprint, 0, h)
+    const c = this.col
+    const edgeMat = new THREE.LineBasicMaterial({ color: c.ctx })
+    const fillMat = new THREE.MeshLambertMaterial({ color: c.ctxFill })
+    for (const b of d.context) {
+      const g = prism(b.footprint, 0, b.height_m ?? 3)
       const mesh = new THREE.Mesh(g, fillMat)
       onLayers(mesh, LAYER_SHADED)
       const edges = new THREE.LineSegments(new THREE.EdgesGeometry(g, 30), edgeMat)
-      onLayers(edges, LAYER_WIRE, LAYER_SHADED)
+      onLayers(edges, LAYER_ALL)
       this.ctxGroup.add(mesh, edges)
     }
-    const site = new THREE.LineSegments(ringLines(d.site, 0.02), new THREE.LineBasicMaterial({ color: COL.site }))
-    onLayers(site, LAYER_WIRE, LAYER_SHADED)
+    const site = new THREE.LineSegments(ringLines(d.site, 0.02), new THREE.LineBasicMaterial({ color: c.site }))
+    onLayers(site, LAYER_ALL)
     this.ctxGroup.add(site)
-    const envMat = new THREE.LineDashedMaterial({ color: COL.env, dashSize: 0.8, gapSize: 0.6 })
+    const envMat = new THREE.LineDashedMaterial({ color: c.env, dashSize: 0.8, gapSize: 0.6 })
     for (const t of d.envelope) {
       const e = new THREE.LineSegments(new THREE.EdgesGeometry(prism(t.footprint, t.base_m, t.top_m - t.base_m), 30), envMat)
       e.computeLineDistances()
-      onLayers(e, LAYER_WIRE, LAYER_SHADED)
+      onLayers(e, LAYER_ALL)
       this.ctxGroup.add(e)
     }
-    // Site corners and mids are snap points; masses add theirs on update.
-    this.siteCentre = this.centre(d.site[0])
-    this.siteSnaps = d.site.flatMap((r) => this.ringSnaps(r))
+  }
+
+  setScene(d: SceneData) {
+    this.sceneData = d
+    this.siteRing = d.site[0]
+    this.buildContext(d)
+    this.setCPlane(this.cpMode)
+    this.snapCache = null
     this.zoomExtents()
   }
 
-  private siteSnaps: THREE.Vector3[] = []
-
-  private ringSnaps(r: Ring): THREE.Vector3[] {
-    const out: THREE.Vector3[] = []
-    for (let i = 0; i < r.length - 1; i++) {
-      out.push(new THREE.Vector3(r[i][0], r[i][1], 0))
-      out.push(new THREE.Vector3((r[i][0] + r[i + 1][0]) / 2, (r[i][1] + r[i + 1][1]) / 2, 0))
+  /** Replace the masses (a server reply, a preview). Only masses that really changed are redrawn,
+   * and the selection follows: if a verb split a selected mass, its pieces are selected instead. */
+  setMasses(ms: VMass[]) {
+    // A reply landing in the middle of a gumball drag would snatch the masses from under the hand.
+    if (this.drag && String(this.drag.mode).match(/^(move|scale|rotate)/)) { this.heldMasses = ms; return }
+    const known = new Set(ms.map((m) => m.id))
+    const was = [...this.selected]
+    let changed = false
+    for (const id of was) {
+      if (known.has(id)) continue
+      this.selected.delete(id)
+      changed = true
+      for (const m of ms) if (m.id.startsWith(`${id}.`) && !m.locked) this.selected.add(m.id)
     }
-    return out
-  }
-
-  private centre(r: Ring): THREE.Vector3 {
-    let x = 0, y = 0
-    const n = r.length - 1
-    for (let i = 0; i < n; i++) { x += r[i][0]; y += r[i][1] }
-    return new THREE.Vector3(x / n, y / n, 0)
-  }
-
-  /** Replace the masses (from the server, or after undo). Keeps the selection where possible.
-   *
-   * A server reply that only confirms the last local edit (same masses, perhaps re-ordered
-   * points) changes nothing in the undo history. A reply that differs is a change made
-   * elsewhere (a spatial verb, a recipe), so the state before it goes on the undo stack and
-   * Undo steps back over it (review round 4). */
-  setMasses(ms: VMass[], resetHistory = false) {
-    if (resetHistory) { this.history = []; this.future = [] }
-    else if (signature(ms) !== signature(this.masses)) { this.history.push(clone(this.masses)); this.future = [] }
     this.masses = clone(ms)
-    for (const m of ms) { const n = Number(m.id.replace(/\D/g, '')); if (m.id.startsWith('h') && n >= this.nextId) this.nextId = n + 1 }
-    for (const id of [...this.selected]) if (!ms.some((m) => m.id === id)) this.selected.delete(id)
-    this.rebuildMasses()
+    for (const m of ms) {
+      const n = Number(m.id.replace(/\D/g, ''))
+      if (m.id.startsWith('h') && n >= this.nextId) this.nextId = n + 1
+    }
+    if (this.sub && !known.has(this.sub.id)) this.clearSub()
+    this.syncMasses()
+    if (changed) this.cb.onSelect([...this.selected])
   }
 
   select(ids: string[]) {
     this.selected = new Set(ids.filter((id) => this.masses.some((m) => m.id === id && !m.locked)))
-    this.rebuildMasses()
+    this.clearSub()
+    this.syncMasses()
     this.cb.onSelect([...this.selected])
   }
 
-  getMasses() { return clone(this.masses) }
-
   getSelected() { return [...this.selected] }
 
-  private rebuildMasses() {
-    this.massGroup.clear()
-    this.snapPoints = [...this.siteSnaps]
+  /** The sums this viewport shows before the server answers, for the browser check to compare. */
+  localResult(masses: VMass[], edit: Edit, ftf: number) { return applyLocal(masses, edit, ftf) }
+
+  /** Where things are on screen, for the browser check to aim its mouse. */
+  probe(kind: ViewKind, handle: 'x' | 'y' | 'z' | 'origin' | 'sub' | [number, number, number], along = 0.75): [number, number] | null {
+    const v = this.views.find((k) => k.kind === kind)
+    if (!v || v.rect.w <= 0) return null
+    v.camera.updateMatrixWorld()
+    const o = this.gumball.position
+    const size = this.pxSize(v, o) * GUMBALL_PX
+    if (Array.isArray(handle)) return this.screenOf(v, new THREE.Vector3(...handle))
+    if (handle === 'origin') return this.screenOf(v, o)
+    if (handle === 'sub') return this.sub ? this.screenOf(v, o.clone().add(this.sub.normal.clone().multiplyScalar(size * along))) : null
+    const axis = handle === 'x' ? this.cpX : handle === 'y' ? this.cpY : new THREE.Vector3(0, 0, 1)
+    return this.screenOf(v, o.clone().add(axis.multiplyScalar(size * along)))
+  }
+
+  private clearMassViews() {
+    for (const v of this.viewsById.values()) { disposeTree(v.group); this.massGroup.remove(v.group) }
+    this.viewsById.clear()
+  }
+
+  private makeMassView(m: VMass, key: string): MassView {
+    const c = this.col
+    const g = prism(m.footprint, m.base_m, m.height_m)
+    const fill = new THREE.MeshLambertMaterial({ color: c.fill })
+    const mesh = new THREE.Mesh(g, fill)
+    mesh.userData.id = m.id
+    onLayers(mesh, LAYER_SHADED)
+    const edgeGeo = new THREE.EdgesGeometry(g, 30)
+    const wire = new THREE.LineBasicMaterial({ color: c.wire })
+    const edge = new THREE.LineBasicMaterial({ color: c.shadedEdge })
+    const wireLines = new THREE.LineSegments(edgeGeo, wire)
+    onLayers(wireLines, LAYER_WIRE)
+    const shadedLines = new THREE.LineSegments(edgeGeo.clone(), edge)
+    onLayers(shadedLines, LAYER_SHADED)
+    const floors = new THREE.LineBasicMaterial({ color: c.floor })
+    const group = new THREE.Group()
+    group.add(mesh, wireLines, shadedLines)
+    // Storey lines at every floor, so storeys read like a massing model.
+    for (let k = 1; k < m.floors; k++) {
+      const z = m.base_m + (m.height_m / m.floors) * k
+      const l = new THREE.LineSegments(ringLines(m.footprint, z), floors)
+      onLayers(l, LAYER_SHADED)
+      group.add(l)
+    }
+    this.massGroup.add(group)
+    return { key, group, mesh, fill, wire, edge, floors }
+  }
+
+  private paintMass(m: VMass, v: MassView) {
+    const c = this.col
+    const sel = this.selected.has(m.id)
+    const hover = this.hoverId === m.id && !sel
+    v.fill.color.setHex(sel ? c.selFill : m.locked ? c.lockedFill : c.fill)
+    v.wire.color.setHex(sel ? c.sel : m.locked ? c.locked : hover ? c.hover : c.wire)
+    v.edge.color.setHex(sel ? c.sel : hover ? c.draft : m.locked ? c.locked : c.shadedEdge)
+    v.floors.color.setHex(sel ? c.sel : c.floor)
+    v.group.visible = !this.hidden.has(m.id)
+  }
+
+  private syncMasses() {
+    const seen = new Set<string>()
     for (const m of this.masses) {
-      if (this.hidden.has(m.id)) continue
-      const sel = this.selected.has(m.id)
-      const g = prism(m.footprint, m.base_m, m.height_m)
-      const mesh = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ color: m.locked ? COL.lockedFill : COL.fill }))
-      mesh.userData.id = m.id
-      onLayers(mesh, LAYER_SHADED)
-      const edges = new THREE.LineSegments(new THREE.EdgesGeometry(g, 30),
-        new THREE.LineBasicMaterial({ color: sel ? COL.sel : m.locked ? COL.locked : COL.edge }))
-      edges.userData.id = m.id
-      onLayers(edges, LAYER_WIRE, LAYER_SHADED)
-      if (sel) edges.renderOrder = 2
-      // Storey lines: thin rings at every floor, so storeys read like a massing model.
-      const levels = new THREE.Group()
-      for (let k = 1; k < m.floors; k++) {
-        const z = m.base_m + (m.height_m / m.floors) * k
-        const l = new THREE.LineSegments(ringLines(m.footprint, z), new THREE.LineBasicMaterial({ color: sel ? COL.sel : COL.floor }))
-        onLayers(l, LAYER_SHADED)
-        levels.add(l)
+      seen.add(m.id)
+      const key = massKey(m)
+      let v = this.viewsById.get(m.id)
+      if (!v || v.key !== key) {
+        if (v) { disposeTree(v.group); this.massGroup.remove(v.group) }
+        v = this.makeMassView(m, key)
+        this.viewsById.set(m.id, v)
+        this.snapCache = null
       }
-      this.massGroup.add(mesh, edges, levels)
-      for (const r of m.footprint) this.snapPoints.push(...this.ringSnaps(r).map((p) => p.setZ(m.base_m)))
+      this.paintMass(m, v)
+    }
+    for (const [id, v] of this.viewsById) {
+      if (!seen.has(id)) { disposeTree(v.group); this.massGroup.remove(v.group); this.viewsById.delete(id); this.snapCache = null }
     }
     this.buildGumball()
     this.dirty = true
   }
 
-  private buildGrid() {
-    const pts: number[] = [], major: number[] = []
-    const N = 150
-    for (let i = -N; i <= N; i += 1) {
-      const arr = i % 10 === 0 ? major : pts
-      if (i === 0) continue
-      arr.push(-N, i, 0, N, i, 0, i, -N, 0, i, N, 0)
+  private setHover(id: string | null) {
+    if (id === this.hoverId) return
+    const old = this.hoverId
+    this.hoverId = id
+    for (const x of [old, id]) {
+      const m = this.masses.find((k) => k.id === x), v = x ? this.viewsById.get(x) : null
+      if (m && v) this.paintMass(m, v)
     }
-    const mk = (a: number[], c: number) => {
-      const l = new THREE.LineSegments(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(a, 3)), new THREE.LineBasicMaterial({ color: c }))
-      onLayers(l, LAYER_WIRE, LAYER_SHADED)
-      return l
-    }
-    this.gridGroup.add(mk(pts, COL.grid), mk(major, COL.major), mk([-N, 0, 0, N, 0, 0], COL.xAxis), mk([0, -N, 0, 0, N, 0], COL.yAxis))
-    this.scene.add(this.gridGroup)
+    this.dirty = true
   }
 
-  private gridGroup = new THREE.Group()
+  // ---------------------------------------------------------------- grid and construction plane
+
+  private buildGrid() {
+    disposeTree(this.gridGroup)
+    this.gridGroup.clear()
+    const c = this.col
+    const s = this.snapSize
+    const every = Math.max(s, 1) // never finer than a metre on screen, however fine the snap
+    const pts: number[] = [], major: number[] = []
+    const n = Math.floor(GRID_N / every)
+    for (let i = -n; i <= n; i++) {
+      if (i === 0) continue
+      const v = i * every
+      ;(i % 5 === 0 ? major : pts).push(-GRID_N, v, 0, GRID_N, v, 0, v, -GRID_N, 0, v, GRID_N, 0)
+    }
+    const mk = (a: number[], col: number) => {
+      const l = new THREE.LineSegments(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(a, 3)), new THREE.LineBasicMaterial({ color: col }))
+      onLayers(l, LAYER_ALL)
+      return l
+    }
+    this.gridMinor = mk(pts, c.grid)
+    this.gridGroup.add(this.gridMinor, mk(major, c.major), mk([0, 0, 0, GRID_N, 0, 0], c.xAxis), mk([0, 0, 0, 0, GRID_N, 0], c.yAxis))
+    this.placeGrid()
+    this.dirty = true
+  }
+
+  private placeGrid() {
+    this.gridGroup.position.copy(this.cpOrigin)
+    this.gridGroup.rotation.z = this.cpAngle
+  }
+
+  private get cpX() { return new THREE.Vector3(Math.cos(this.cpAngle), Math.sin(this.cpAngle), 0) }
+  private get cpY() { return new THREE.Vector3(-Math.sin(this.cpAngle), Math.cos(this.cpAngle), 0) }
+
+  /** World to construction plane. */
+  toCP(p: THREE.Vector3): THREE.Vector3 {
+    const d = p.clone().sub(this.cpOrigin)
+    return new THREE.Vector3(d.dot(this.cpX), d.dot(this.cpY), p.z)
+  }
+
+  fromCP(x: number, y: number, z = 0): THREE.Vector3 {
+    return this.cpOrigin.clone().add(this.cpX.multiplyScalar(x)).add(this.cpY.multiplyScalar(y)).setZ(z)
+  }
+
+  /** Line the grid and the parallel views up with the lot's longest side, or with the world.
+   * New York lots are rarely square to north, so a world grid would be useless for snapping. */
+  setCPlane(mode: 'lot' | 'world') {
+    this.cpMode = mode
+    this.cpAngle = 0
+    this.cpOrigin.set(0, 0, 0)
+    const r = this.siteRing
+    if (mode === 'lot' && r.length > 1) {
+      let best = 0, bi = 0
+      for (let i = 0; i < r.length - 1; i++) {
+        const L = Math.hypot(r[i + 1][0] - r[i][0], r[i + 1][1] - r[i][1])
+        if (L > best) { best = L; bi = i }
+      }
+      let a = Math.atan2(r[bi + 1][1] - r[bi][1], r[bi + 1][0] - r[bi][0])
+      // Keep the plane within 45 degrees of world, so x stays roughly east.
+      while (a > Math.PI / 4) a -= Math.PI / 2
+      while (a <= -Math.PI / 4) a += Math.PI / 2
+      this.cpAngle = a
+      // Origin at the lot corner nearest the south-west in the new axes, so x,y count into the lot.
+      const ca = Math.cos(a), sa = Math.sin(a)
+      let minU = Infinity, minV = Infinity
+      for (const [x, y] of r) { minU = Math.min(minU, x * ca + y * sa); minV = Math.min(minV, -x * sa + y * ca) }
+      this.cpOrigin.set(minU * ca - minV * sa, minU * sa + minV * ca, 0)
+    } else if (r.length) {
+      const c = this.ringCentre(r)
+      this.cpOrigin.set(Math.round(c.x), Math.round(c.y), 0)
+    }
+    this.placeGrid()
+    for (const v of this.views) if (v.kind !== 'perspective') this.placeCamera(v)
+    this.buildGumball()
+    this.pushState()
+    this.dirty = true
+  }
+
+  setSnapSize(s: number) {
+    if (!(s > 0)) return
+    this.snapSize = s
+    this.buildGrid()
+    this.pushState()
+  }
+
+  private ringCentre(r: Ring): THREE.Vector3 {
+    let x = 0, y = 0
+    const n = Math.max(1, r.length - 1)
+    for (let i = 0; i < n; i++) { x += r[i][0]; y += r[i][1] }
+    return new THREE.Vector3(x / n, y / n, 0)
+  }
+
+  private pushState() {
+    this.cb.onState({ grid: this.gridSnap, ortho: this.ortho, osnap: this.osnap, snaps: [...this.snaps], snapSize: this.snapSize, cplane: this.cpMode, maxed: this.maxed, walls: !!this.sub })
+  }
+
+  toggleSnap(name: SnapName) {
+    if (this.snaps.has(name)) this.snaps.delete(name); else this.snaps.add(name)
+    this.pushState()
+  }
 
   // ---------------------------------------------------------------- views
 
   private buildViews() {
     const mk = (kind: ViewKind, title: string): View => {
-      const camera = kind === 'perspective' ? new THREE.PerspectiveCamera(40, 1, 0.5, 4000) : new THREE.OrthographicCamera(-1, 1, 1, -1, -2000, 4000)
+      const camera = kind === 'perspective' ? new THREE.PerspectiveCamera(36, 1, 0.5, 4000) : new THREE.OrthographicCamera(-1, 1, 1, -1, -2000, 4000)
       camera.up.set(0, 0, 1)
-      if (kind === 'top') camera.up.set(0, 1, 0)
       camera.layers.disableAll()
-      camera.layers.enable(LAYER_WIRE)
-      if (kind === 'perspective') camera.layers.enable(LAYER_SHADED)
+      camera.layers.enable(LAYER_ALL)
+      camera.layers.enable(kind === 'perspective' ? LAYER_SHADED : LAYER_WIRE)
       return { kind, title, camera, rect: { x: 0, y: 0, w: 1, h: 1 }, target: new THREE.Vector3() }
     }
     this.views = [mk('top', 'Top'), mk('perspective', 'Perspective'), mk('front', 'Front'), mk('right', 'Right')]
@@ -334,37 +624,83 @@ export class Engine {
   private placeCamera(v: View) {
     const t = v.target
     const c = v.camera
-    if (v.kind === 'top') c.position.set(t.x, t.y, t.z + 1000)
-    else if (v.kind === 'front') c.position.set(t.x, t.y - 1000, t.z)
-    else if (v.kind === 'right') c.position.set(t.x + 1000, t.y, t.z)
+    if (v.kind === 'top') { c.up.copy(this.cpY); c.position.set(t.x, t.y, t.z + 1000) }
+    else if (v.kind === 'front') { c.up.set(0, 0, 1); c.position.copy(t).add(this.cpY.multiplyScalar(-1000)) }
+    else if (v.kind === 'right') { c.up.set(0, 0, 1); c.position.copy(t).add(this.cpX.multiplyScalar(1000)) }
     c.lookAt(t)
+    c.updateMatrixWorld()
   }
 
-  zoomExtents() {
-    const c = this.siteCentre
+  /** Fit a box of points in every view (ZE), or only the active one when asked (ZS). */
+  private fit(box: THREE.Box3, only?: View) {
+    if (box.isEmpty()) return
+    const c = box.getCenter(new THREE.Vector3())
+    const size = box.getSize(new THREE.Vector3())
     for (const v of this.views) {
-      v.target.copy(c).setZ(v.kind === 'top' ? 0 : 8)
-      if (v.kind === 'perspective') {
-        v.camera.position.set(c.x - 70, c.y - 95, 80)
-        v.camera.lookAt(v.target)
+      if (only && v !== only) continue
+      // Keep the way Perspective is looking, once there is one.
+      const dir = v.camera.position.clone().sub(v.target)
+      v.target.copy(c)
+      if (v.camera instanceof THREE.PerspectiveCamera) {
+        const r = Math.max(10, size.length() / 2)
+        const d = dir.lengthSq() > 1 ? dir.normalize() : new THREE.Vector3(-0.5, -0.72, 0.5).normalize()
+        const fov = (v.camera.fov * Math.PI) / 360
+        v.camera.position.copy(c).add(d.multiplyScalar(r / Math.sin(fov) * 1.05))
+        v.camera.lookAt(c)
       } else {
-        (v.camera as THREE.OrthographicCamera).zoom = 1.4
+        const aspect = Math.max(0.2, v.rect.w / Math.max(1, v.rect.h))
+        const across = v.kind === 'top' ? Math.hypot(size.x, size.y) : Math.hypot(size.x, size.y)
+        const high = v.kind === 'top' ? Math.hypot(size.x, size.y) : size.z
+        const half = Math.max(across / 2 / aspect, high / 2, 8)
+        ;(v.camera as THREE.OrthographicCamera).zoom = ORTHO_H / (half * 1.25)
+        v.camera.updateProjectionMatrix()
         this.placeCamera(v)
       }
     }
-    this.layout()
+    this.dirty = true
+  }
+
+  zoomExtents() {
+    const box = new THREE.Box3()
+    for (const [x, y] of this.siteRing) box.expandByPoint(new THREE.Vector3(x, y, 0))
+    for (const m of this.masses) {
+      for (const [x, y] of m.footprint[0]) {
+        box.expandByPoint(new THREE.Vector3(x, y, m.base_m))
+        box.expandByPoint(new THREE.Vector3(x, y, m.base_m + m.height_m))
+      }
+    }
+    if (box.getSize(new THREE.Vector3()).z < 6) box.expandByPoint(new THREE.Vector3(box.min.x, box.min.y, 15))
+    this.fit(box)
+  }
+
+  private zoomSelected() {
+    const box = new THREE.Box3()
+    for (const m of this.masses.filter((k) => this.selected.has(k.id))) {
+      for (const [x, y] of m.footprint[0]) {
+        box.expandByPoint(new THREE.Vector3(x, y, m.base_m))
+        box.expandByPoint(new THREE.Vector3(x, y, m.base_m + m.height_m))
+      }
+    }
+    this.fit(box, this.active ?? undefined)
   }
 
   toggleMax(kind: ViewKind) {
     this.maxed = this.maxed === kind ? null : kind
     this.layout()
+    this.pushState()
+  }
+
+  setMax(kind: ViewKind | null) {
+    this.maxed = kind
+    this.layout()
+    this.pushState()
   }
 
   private layout() {
     const W = this.host.clientWidth, H = this.host.clientHeight
     if (!W || !H) return
     this.renderer.setSize(W, H)
-    const gap = 2
+    const gap = 1
     const hw = (W - gap) / 2, hh = (H - gap) / 2
     const pos: Record<ViewKind, [number, number]> = { top: [0, 0], perspective: [1, 0], front: [0, 1], right: [1, 1] }
     this.views.forEach((v, i) => {
@@ -378,11 +714,20 @@ export class Engine {
       v.camera.updateProjectionMatrix()
       const t = this.titles[i]
       t.style.display = show ? 'block' : 'none'
-      t.style.left = `${v.rect.x + 6}px`
-      t.style.top = `${v.rect.y + 4}px`
+      t.style.left = `${v.rect.x + 8}px`
+      t.style.top = `${v.rect.y + 8}px`
       t.classList.toggle('on', this.active === v)
     })
+    this.placeNorth()
     this.dirty = true
+  }
+
+  private placeNorth() {
+    const top = this.views[0]
+    this.northEl.style.display = top.rect.w > 0 ? 'block' : 'none'
+    this.northEl.style.left = `${top.rect.x + top.rect.w - 38}px`
+    this.northEl.style.top = `${top.rect.y + 40}px`
+    this.northEl.querySelector('svg')!.style.transform = `rotate(${(this.cpAngle * 180) / Math.PI}deg)`
   }
 
   private viewAt(x: number, y: number): View | null {
@@ -399,8 +744,9 @@ export class Engine {
   private render() {
     this.dirty = false
     const H = this.host.clientHeight
+    const c = this.col
     this.renderer.setScissorTest(false)
-    this.renderer.setClearColor(0x6b6b6b)
+    this.renderer.setClearColor(c.gap)
     this.renderer.clear()
     this.renderer.setScissorTest(true)
     for (const v of this.views) {
@@ -408,47 +754,76 @@ export class Engine {
       const { x, y, w, h } = v.rect
       this.renderer.setViewport(x, H - y - h, w, h)
       this.renderer.setScissor(x, H - y - h, w, h)
-      this.renderer.setClearColor(COL.bg)
+      this.renderer.setClearColor(c.bg)
       this.renderer.clear()
       this.gumball.scale.setScalar(this.pxSize(v, this.gumball.position) * GUMBALL_PX)
       this.snapMarker.scale.setScalar(this.pxSize(v, this.snapMarker.position) * 7)
+      // Fine lines that would blur together at this zoom are left out for this view.
+      if (this.gridMinor) this.gridMinor.visible = Math.max(this.snapSize, 1) / this.pxSize(v, v.target) >= 5
+      // Perspective fades into the background with distance, so far grid lines do not shimmer.
+      if (v.kind === 'perspective') {
+        const d = v.camera.position.distanceTo(v.target)
+        this.fog.color.setHex(c.bg)
+        this.fog.near = d * 1.15
+        this.fog.far = d * 2.9
+        this.scene.fog = this.fog
+      } else this.scene.fog = null
       this.renderer.render(this.scene, v.camera)
     }
+  }
+
+  private screenOf(v: View, p: THREE.Vector3): [number, number] {
+    const q = p.clone().project(v.camera)
+    return [v.rect.x + ((q.x + 1) / 2) * v.rect.w, v.rect.y + ((1 - q.y) / 2) * v.rect.h]
   }
 
   // ---------------------------------------------------------------- gumball
 
   private buildGumball() {
+    disposeTree(this.gumball)
     this.gumball.clear()
-    const sel = this.masses.filter((m) => this.selected.has(m.id))
-    this.gumball.visible = sel.length > 0 && !this.cmd
-    if (!sel.length) return
-    const box = new THREE.Box3()
-    for (const m of sel) for (const [x, y] of m.footprint[0]) box.expandByPoint(new THREE.Vector3(x, y, m.base_m))
-    const c = box.getCenter(new THREE.Vector3())
-    this.gumball.position.set(c.x, c.y, box.min.z)
-    const axes: [string, THREE.Vector3, number][] = [['x', new THREE.Vector3(1, 0, 0), 0xd23c3c], ['y', new THREE.Vector3(0, 1, 0), 0x2fa84a], ['z', new THREE.Vector3(0, 0, 1), 0x2f63d2]]
+    const sel = this.masses.filter((m) => this.selected.has(m.id) && !this.hidden.has(m.id))
+    this.gumball.visible = (sel.length > 0 || !!this.sub) && !this.flow
+    this.gumball.rotation.z = 0
+    if (!this.gumball.visible) return
     const mat = (c: number) => new THREE.MeshBasicMaterial({ color: c, depthTest: false, transparent: true })
-    for (const [name, dir, color] of axes) {
+    const arrow = (dir: THREE.Vector3, color: number, name: string, scaleBox = true) => {
       const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir)
-      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.85, 6), mat(color))
+      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.009, 0.009, 0.85, 6), mat(color))
       shaft.position.copy(dir.clone().multiplyScalar(0.425)); shaft.quaternion.copy(q)
-      const cone = new THREE.Mesh(new THREE.ConeGeometry(0.05, 0.16, 12), mat(color))
+      const cone = new THREE.Mesh(new THREE.ConeGeometry(0.042, 0.15, 14), mat(color))
       cone.position.copy(dir.clone().multiplyScalar(0.92)); cone.quaternion.copy(q)
-      const hit = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 1.0, 6), new THREE.MeshBasicMaterial({ visible: false }))
+      const hit = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 1.0, 6), new THREE.MeshBasicMaterial({ visible: false }))
       hit.position.copy(dir.clone().multiplyScalar(0.55)); hit.quaternion.copy(q)
       hit.userData.handle = `move-${name}`
-      const scale = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.07, 0.07), mat(color))
-      scale.position.copy(dir.clone().multiplyScalar(0.6)); scale.userData.handle = `scale-${name}`
-      this.gumball.add(shaft, cone, hit, scale)
+      this.gumball.add(shaft, cone, hit)
+      if (scaleBox) {
+        const scale = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.06, 0.06), mat(color))
+        scale.position.copy(dir.clone().multiplyScalar(0.6)); scale.userData.handle = `scale-${name}`
+        this.gumball.add(scale)
+      }
     }
-    const arc = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.012, 6, 24, Math.PI / 2), mat(0x2f63d2))
-    arc.rotation.z = Math.PI / 8
-    const arcHit = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.06, 6, 24, Math.PI / 2), new THREE.MeshBasicMaterial({ visible: false }))
-    arcHit.rotation.z = Math.PI / 8
-    arcHit.userData.handle = 'rotate-z'
-    this.gumball.add(arc, arcHit)
-    this.gumball.traverse((o) => { o.renderOrder = 20; onLayers(o, LAYER_WIRE, LAYER_SHADED) })
+    if (this.sub) {
+      this.gumball.position.copy(this.sub.mid)
+      if (this.sub.kind === 'wall') arrow(this.sub.normal.clone(), 0xff6a2b, 'wall', false)
+      else arrow(new THREE.Vector3(0, 0, 1), 0x4f7dff, 'topz', false)
+    } else {
+      const box = new THREE.Box3()
+      for (const m of sel) for (const [x, y] of m.footprint[0]) box.expandByPoint(new THREE.Vector3(x, y, m.base_m))
+      const c = box.getCenter(new THREE.Vector3())
+      this.gumball.position.set(c.x, c.y, box.min.z)
+      arrow(this.cpX, 0xe04848, 'x')
+      arrow(this.cpY, 0x38b35a, 'y')
+      arrow(new THREE.Vector3(0, 0, 1), 0x4f7dff, 'z')
+      const arc = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.009, 6, 28, Math.PI / 2), mat(0x4f7dff))
+      arc.rotation.z = Math.PI / 8 + this.cpAngle
+      const arcHit = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.06, 6, 24, Math.PI / 2), new THREE.MeshBasicMaterial({ visible: false }))
+      arcHit.rotation.z = arc.rotation.z
+      arcHit.userData.handle = 'rotate-z'
+      this.gumball.add(arc, arcHit)
+    }
+    this.gumball.traverse((o) => { o.renderOrder = 20; onLayers(o, LAYER_ALL) })
+    this.dirty = true
   }
 
   // ---------------------------------------------------------------- picking
@@ -470,38 +845,250 @@ export class Engine {
     return h ? String(h.object.userData.handle) : null
   }
 
+  private massMeshes() { return [...this.viewsById.values()].filter((k) => k.group.visible).map((k) => k.mesh) }
+
   private pickMass(v: View, x: number, y: number): string | null {
-    const meshes = this.massGroup.children.filter((o) => o instanceof THREE.Mesh)
-    const hit = this.ray(v, x, y).intersectObjects(meshes, false)[0]
+    if (v.kind !== 'perspective') return this.pickWire(v, x, y)
+    const hit = this.ray(v, x, y).intersectObjects(this.massMeshes(), false)[0]
     const id = hit?.object.userData.id as string | undefined
     const m = this.masses.find((mm) => mm.id === id)
     return m && !m.locked ? m.id : null
   }
 
-  /** A point on the construction plane (z = 0), with grid snap, object snap and ortho. */
-  private planePoint(v: View, x: number, y: number, from?: THREE.Vector3): { p: THREE.Vector3; snap: string } | null {
-    const r = this.ray(v, x, y)
-    let plane = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0)
-    if (v.kind === 'front') plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -(from?.y ?? this.siteCentre.y))
-    if (v.kind === 'right') plane = new THREE.Plane(new THREE.Vector3(1, 0, 0), -(from?.x ?? this.siteCentre.x))
-    const p = r.ray.intersectPlane(plane, new THREE.Vector3())
-    if (!p) return null
-    if (this.osnap) {
-      const tol = this.pxSize(v, p) * SNAP_PX
-      let best: THREE.Vector3 | null = null, bd = tol
-      for (const s of this.snapPoints) { const d = s.distanceTo(p); if (d < bd) { bd = d; best = s } }
-      if (best) return { p: best.clone(), snap: 'snap' }
+  /** Parallel views show wires, so a click picks the nearest edge on screen, as in Rhino. */
+  private pickWire(v: View, x: number, y: number): string | null {
+    let best: string | null = null, bd = 8
+    for (const m of this.masses) {
+      if (m.locked || this.hidden.has(m.id)) continue
+      for (const r of m.footprint) {
+        for (const z of v.kind === 'top' ? [m.base_m + m.height_m] : [m.base_m, m.base_m + m.height_m]) {
+          for (let i = 0; i < r.length - 1; i++) {
+            const a = this.screenOf(v, new THREE.Vector3(r[i][0], r[i][1], z))
+            const b = this.screenOf(v, new THREE.Vector3(r[i + 1][0], r[i + 1][1], z))
+            const d = distToSeg(x, y, a, b)
+            if (d < bd) { bd = d; best = m.id }
+          }
+        }
+      }
     }
-    if (from && this.ortho) {
-      const d = p.clone().sub(from)
-      if (Math.abs(d.x) > Math.abs(d.y)) p.y = from.y
-      else p.x = from.x
-    }
-    if (this.gridSnap) { p.x = Math.round(p.x); p.y = Math.round(p.y); p.z = Math.round(p.z) }
-    return { p, snap: this.gridSnap ? 'grid' : '' }
+    if (best) return best
+    // Failing an edge, the mesh under the cursor (from inside a plan, for instance).
+    const hit = this.ray(v, x, y).intersectObjects(this.massMeshes(), false)[0]
+    const id = hit?.object.userData.id as string | undefined
+    const m = this.masses.find((mm) => mm.id === id)
+    return m && !m.locked ? m.id : null
   }
 
-  /** Height picked by moving the mouse: intersect a vertical plane through `at` facing the camera. */
+  /** One wall or the roof of a mass: the face under the cursor. */
+  private pickFace(v: View, x: number, y: number): SubPick | null {
+    const hit = this.ray(v, x, y).intersectObjects(this.massMeshes(), false)[0]
+    if (!hit?.face) return null
+    const id = hit.object.userData.id as string
+    const m = this.masses.find((k) => k.id === id)
+    if (!m || m.locked) return null
+    const n = hit.face.normal
+    if (Math.abs(n.z) > 0.9) {
+      const c = this.ringCentre(m.footprint[0])
+      c.z = m.base_m + m.height_m
+      return { id, kind: 'top', mid: c, normal: new THREE.Vector3(0, 0, 1), a: c.clone(), b: c.clone() }
+    }
+    let best: SubPick | null = null, bd = Infinity
+    m.footprint.forEach((r, ri) => {
+      const ccw = planSign(r) > 0 === (ri === 0)
+      for (let i = 0; i < r.length - 1; i++) {
+        const [ax, ay] = r[i], [bx, by] = r[i + 1]
+        const L = Math.hypot(bx - ax, by - ay)
+        if (L < 1e-6) continue
+        const s = ccw ? 1 : -1
+        const nx = (s * (by - ay)) / L, ny = (-s * (bx - ax)) / L
+        if (nx * n.x + ny * n.y < 0.9) continue
+        const d = distToSeg(hit.point.x, hit.point.y, [ax, ay], [bx, by])
+        if (d < bd) {
+          bd = d
+          best = { id, kind: 'wall', mid: new THREE.Vector3((ax + bx) / 2, (ay + by) / 2, m.base_m + m.height_m / 2),
+            normal: new THREE.Vector3(nx, ny, 0), a: new THREE.Vector3(ax, ay, m.base_m), b: new THREE.Vector3(bx, by, m.base_m + m.height_m) }
+        }
+      }
+    })
+    return best
+  }
+
+  private showSub(s: SubPick) {
+    this.sub = s
+    this.selected.clear()
+    this.drawSub()
+    this.syncMasses()
+    this.cb.onSelect([])
+    this.pushState()
+    this.cb.onPrompt({ text: s.kind === 'wall' ? `Wall of ${s.id}: drag the arrow, or click it to type a distance` : `Roof of ${s.id}: drag the arrow for storeys, or click it to type`, options: [], active: false })
+  }
+
+  private drawSub() {
+    disposeTree(this.subGroup)
+    this.subGroup.clear()
+    const s = this.sub
+    if (!s) return
+    let g: THREE.BufferGeometry
+    if (s.kind === 'wall') {
+      const { a, b } = s
+      g = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([
+        a.x, a.y, a.z, b.x, b.y, a.z, b.x, b.y, b.z, a.x, a.y, a.z, b.x, b.y, b.z, a.x, a.y, b.z], 3))
+    } else {
+      const m = this.masses.find((k) => k.id === s.id)
+      if (!m) return
+      g = new THREE.ShapeGeometry(shapeOf(m.footprint))
+      g.translate(0, 0, m.base_m + m.height_m + 0.02)
+    }
+    const mesh = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: this.col.face, side: THREE.DoubleSide, transparent: true, opacity: 0.45, depthTest: false }))
+    mesh.renderOrder = 12
+    onLayers(mesh, LAYER_ALL)
+    this.subGroup.add(mesh)
+    this.dirty = true
+  }
+
+  private clearSub() {
+    if (!this.sub) return
+    this.sub = null
+    disposeTree(this.subGroup)
+    this.subGroup.clear()
+    this.pushState()
+    if (!this.flow) this.cb.onPrompt({ text: 'Command', options: [], active: false })
+  }
+
+  // ---------------------------------------------------------------- snapping
+
+  private snapData() {
+    if (this.snapCache) return this.snapCache
+    const points: SnapPoint[] = []
+    const segs: Seg[] = []
+    const addRing = (r: Ring, z: number, ends = true, mids = true) => {
+      for (let i = 0; i < r.length - 1; i++) {
+        const a = new THREE.Vector3(r[i][0], r[i][1], z), b = new THREE.Vector3(r[i + 1][0], r[i + 1][1], z)
+        if (ends) points.push({ p: a, kind: 'End' })
+        if (mids) points.push({ p: a.clone().add(b).multiplyScalar(0.5), kind: 'Mid' })
+        segs.push({ a, b })
+      }
+    }
+    for (const r of this.sceneData?.site ?? []) { addRing(r, 0); points.push({ p: this.ringCentre(r), kind: 'Cen' }) }
+    for (const m of this.masses) {
+      if (this.hidden.has(m.id)) continue
+      for (const z of [m.base_m, m.base_m + m.height_m]) {
+        for (const r of m.footprint) addRing(r, z)
+        const c = this.ringCentre(m.footprint[0])
+        c.z = z
+        points.push({ p: c, kind: 'Cen' })
+      }
+    }
+    // Corners of the buildings around, at the ground, so a mass can line up with a neighbour.
+    const site = this.siteRing.length ? this.ringCentre(this.siteRing) : new THREE.Vector3()
+    for (const b of this.sceneData?.context ?? []) {
+      if (site.distanceTo(new THREE.Vector3(b.footprint[0][0][0], b.footprint[0][0][1], 0)) > 120) continue
+      addRing(b.footprint[0], 0, true, false)
+    }
+    // Intersections in plan, level by level. Skipped for very busy scenes.
+    if (segs.length < 500) {
+      for (let i = 0; i < segs.length; i++) {
+        for (let j = i + 1; j < segs.length; j++) {
+          if (Math.abs(segs[i].a.z - segs[j].a.z) > 1e-3) continue
+          const p = segCross(segs[i], segs[j])
+          if (p) points.push({ p, kind: 'Int' })
+        }
+      }
+    }
+    this.snapCache = { points, segs }
+    return this.snapCache
+  }
+
+  private objectSnap(v: View, x: number, y: number, from?: THREE.Vector3): { p: THREE.Vector3; label: string } | null {
+    const { points, segs } = this.snapData()
+    let best: THREE.Vector3 | null = null, label = '', bd = SNAP_PX
+    for (const s of points) {
+      if (!this.snaps.has(s.kind)) continue
+      const q = this.screenOf(v, s.p)
+      const d = Math.hypot(q[0] - x, q[1] - y)
+      if (d < bd - (s.kind === 'End' ? 2 : 0)) { bd = d; best = s.p; label = s.kind }
+    }
+    if (best) return { p: best.clone(), label }
+    if (this.snaps.has('Perp') && from) {
+      for (const s of segs) {
+        const d = s.b.clone().sub(s.a)
+        const L2 = d.lengthSq()
+        if (L2 < 1e-6) continue
+        const t = from.clone().sub(s.a).dot(d) / L2
+        if (t < 0 || t > 1) continue
+        const p = s.a.clone().add(d.multiplyScalar(t))
+        const q = this.screenOf(v, p)
+        const e = Math.hypot(q[0] - x, q[1] - y)
+        if (e < bd) { bd = e; best = p; label = 'Perp' }
+      }
+    }
+    if (best) return { p: best.clone(), label }
+    if (this.snaps.has('Near')) {
+      for (const s of segs) {
+        const a = this.screenOf(v, s.a), b = this.screenOf(v, s.b)
+        const dx = b[0] - a[0], dy = b[1] - a[1], L2 = dx * dx + dy * dy
+        if (L2 < 1) continue
+        const t = Math.max(0, Math.min(1, ((x - a[0]) * dx + (y - a[1]) * dy) / L2))
+        const e = Math.hypot(a[0] + t * dx - x, a[1] + t * dy - y)
+        if (e < bd) { bd = e; best = s.a.clone().lerp(s.b, t); label = 'Near' }
+      }
+    }
+    return best ? { p: best.clone(), label } : null
+  }
+
+  /** The point the cursor means: object snap first, then the plane with Ortho, grid and any typed
+   * distance or angle. */
+  private pointAt(v: View, x: number, y: number, a: Ask | null): { p: THREE.Vector3; label: string } | null {
+    const from = a?.from
+    const elev = a?.elev ?? from?.z ?? 0
+    const r = this.ray(v, x, y)
+    let plane = new THREE.Plane(new THREE.Vector3(0, 0, 1), -elev)
+    const anchor = from ?? this.fromCP(0, 0, 0)
+    if (v.kind === 'front') plane = new THREE.Plane().setFromNormalAndCoplanarPoint(this.cpY, anchor)
+    if (v.kind === 'right') plane = new THREE.Plane().setFromNormalAndCoplanarPoint(this.cpX, anchor)
+    const p = r.ray.intersectPlane(plane, new THREE.Vector3())
+    if (!p || p.distanceTo(v.camera.position) > 3000) return null
+    if (this.osnap && !a?.bare && a) {
+      const s = this.objectSnap(v, x, y, from)
+      if (s) return this.applyLock(s.p, from, s.label)
+    }
+    let label = ''
+    if (!a?.bare) {
+      const cp = this.toCP(p)
+      if (from && (this.ortho !== this.shift)) {
+        const f = this.toCP(from)
+        if (v.kind === 'top' || v.kind === 'perspective') {
+          if (Math.abs(cp.x - f.x) > Math.abs(cp.y - f.y)) cp.y = f.y
+          else cp.x = f.x
+        } else if (Math.abs(p.z - from.z) > Math.hypot(cp.x - f.x, cp.y - f.y)) { cp.x = f.x; cp.y = f.y }
+        else cp.z = f.z
+      }
+      if (this.gridSnap) {
+        const s = this.snapSize
+        // In a vertical view only the height is free; the other axis stays on the plane.
+        if (v.kind !== 'right') cp.x = Math.round(cp.x / s) * s
+        if (v.kind !== 'front') cp.y = Math.round(cp.y / s) * s
+        cp.z = Math.round(cp.z / s) * s
+        label = 'grid'
+      }
+      const w = this.fromCP(cp.x, cp.y, cp.z)
+      p.copy(w)
+    }
+    return this.applyLock(p, from, label)
+  }
+
+  private applyLock(p: THREE.Vector3, from: THREE.Vector3 | undefined, label: string) {
+    if (from && (this.lock.dist !== undefined || this.lock.angle !== undefined)) {
+      const d = p.clone().sub(from)
+      let ang = Math.atan2(d.y, d.x)
+      if (this.lock.angle !== undefined) ang = this.cpAngle + (this.lock.angle * Math.PI) / 180
+      const len = this.lock.dist ?? Math.hypot(d.x, d.y)
+      p = from.clone().add(new THREE.Vector3(Math.cos(ang) * len, Math.sin(ang) * len, 0))
+      label = 'locked'
+    }
+    return { p, label }
+  }
+
   private heightAt(v: View, x: number, y: number, at: THREE.Vector3): number | null {
     if (v.kind === 'top') return null
     const r = this.ray(v, x, y)
@@ -511,6 +1098,23 @@ export class Engine {
     const p = r.ray.intersectPlane(plane, new THREE.Vector3())
     if (!p) return null
     return Math.max(this.ftf, Math.round((p.z - at.z) / this.ftf) * this.ftf)
+  }
+
+  private showSnap(v: View | null, hit: { p: THREE.Vector3; label: string } | null) {
+    const named = !!hit && hit.label !== '' && hit.label !== 'grid'
+    this.snapMarker.visible = !!hit
+    if (hit) {
+      this.snapMarker.position.copy(hit.p)
+      ;(this.snapMarker.material as THREE.MeshBasicMaterial).color.setHex(named ? this.col.draft : this.col.wire)
+    }
+    if (named && v && hit) {
+      const [sx, sy] = this.screenOf(v, hit.p)
+      this.snapEl.style.display = 'block'
+      this.snapEl.style.left = `${sx + 10}px`
+      this.snapEl.style.top = `${sy + 8}px`
+      this.snapEl.textContent = hit.label === 'locked' ? 'Locked' : hit.label
+    } else this.snapEl.style.display = 'none'
+    this.dirty = true
   }
 
   // ---------------------------------------------------------------- pointer
@@ -525,18 +1129,36 @@ export class Engine {
     const v = this.viewAt(x, y)
     if (!v) return
     if (this.active !== v) { this.active = v; this.layout() }
+    this.shift = e.shiftKey
+    this.lastXY = [x, y]
     this.renderer.domElement.setPointerCapture(e.pointerId)
     if (e.button === 2 || e.button === 1) {
-      if (this.cmd && e.button === 2 && this.cmd.name === 'mass' && this.cmd.stage === 'points') { this.finishMassOutline(); return }
-      const mode = e.button === 1 || e.shiftKey || v.kind !== 'perspective' ? 'pan' : e.ctrlKey ? 'zoom' : 'orbit'
-      this.drag = { mode, v, x, y }
+      const zoom = e.ctrlKey && !e.metaKey
+      const mode = e.button === 1 || e.shiftKey || v.kind !== 'perspective' ? 'pan' : zoom ? 'zoom' : 'orbit'
+      this.drag = { mode, v, x, y, x0: x, y0: y, right: e.button === 2 }
       return
     }
-    if (this.cmd) { this.commandClick(v, x, y); return }
+    const a = this.ask
+    if (a && a.want !== 'pick' && a.want !== 'enter') {
+      if (a.want === 'height') {
+        const h = this.heightAt(v, x, y, a.base!)
+        if (h === null) { this.cb.onLog('Pick a height in Perspective, Front or Right, or type it'); return }
+        this.answer({ t: 'number', v: h })
+        return
+      }
+      const hit = this.pointAt(v, x, y, a)
+      if (hit) this.answer({ t: 'point', p: hit.p })
+      return
+    }
+    if (a?.want === 'enter') return
     const handle = this.pickHandle(v, x, y)
     if (handle) {
-      this.drag = { mode: handle, v, x, y, start: clone(this.masses), origin: this.gumball.position.clone() }
+      this.drag = { mode: handle, v, x, y, x0: x, y0: y, start: clone(this.masses), origin: this.gumball.position.clone(), alt: e.altKey }
       return
+    }
+    if ((e.ctrlKey || e.metaKey) && e.shiftKey) {
+      const s = this.pickFace(v, x, y)
+      if (s) { this.showSub(s); return }
     }
     this.drag = { mode: 'select', v, x, y, shift: e.shiftKey, ctrl: e.ctrlKey || e.metaKey }
   }
@@ -544,12 +1166,24 @@ export class Engine {
   private onMove = (e: PointerEvent) => {
     const { x, y } = this.local(e)
     const v = this.viewAt(x, y)
-    if (v) {
-      const hp = this.planePoint(v, x, y, this.cmd?.pts.at(-1))
-      this.cb.onCursor(hp?.p ?? null)
-      if (this.cmd) this.commandHover(v, x, y)
-    }
+    this.shift = e.shiftKey
     const d = this.drag
+    if (v) {
+      const a = this.ask
+      if (a?.want === 'height') {
+        const h = this.heightAt(v, x, y, a.base!)
+        if (h !== null) a.hover?.(a.base!, h)
+      } else if (!d) {
+        const hit = this.pointAt(v, x, y, a)
+        if (hit) this.cb.onCursor(((c) => [c.x, c.y, c.z] as [number, number, number])(this.toCP(hit.p)))
+        if (a && a.want === 'point') {
+          this.showSnap(v, a.bare ? null : hit)
+          a.hover?.(hit?.p ?? null)
+        } else if (!a) {
+          this.setHover(this.pickMass(v, x, y))
+        }
+      }
+    }
     if (!d) return
     const dv = d.v as View
     const dx = x - (d.x as number), dy = y - (d.y as number)
@@ -557,8 +1191,15 @@ export class Engine {
     else if (d.mode === 'pan') this.pan(dv, dx, dy)
     else if (d.mode === 'zoom') this.zoom(dv, Math.exp(dy * 0.01), null)
     else if (d.mode === 'select') { this.showWindow(d.x as number, d.y as number, x, y); return }
-    else if (String(d.mode).match(/^(move|scale|rotate)/)) { this.gumballDrag(dv, x, y); return }
+    else { this.gumballDrag(dv, x, y); return }
     d.x = x; d.y = y
+  }
+
+  private onLeave = () => {
+    this.setHover(null)
+    this.cb.onCursor(null)
+    this.snapEl.style.display = 'none'
+    if (this.ask?.want !== 'point') this.snapMarker.visible = false
   }
 
   private onUp = (e: PointerEvent) => {
@@ -566,6 +1207,7 @@ export class Engine {
     const d = this.drag
     this.drag = null
     if (!d) return
+    if (d.right && Math.hypot(x - (d.x0 as number), y - (d.y0 as number)) < 4) { this.enterKey(); return }
     if (d.mode === 'select') {
       this.boxEl.style.display = 'none'
       const v = d.v as View
@@ -574,9 +1216,19 @@ export class Engine {
         const s = new Set(d.shift || d.ctrl ? this.selected : [])
         if (id) { if (d.ctrl) s.delete(id); else s.add(id) }
         this.select([...s])
+        if (this.ask?.want === 'pick') this.publishPrompt()
       } else this.windowSelect(v, d.x as number, d.y as number, x, y, !!d.shift, !!d.ctrl)
-    } else if (String(d.mode).match(/^(move|scale|rotate)/) && d.moved) {
-      this.commit(String(d.note ?? d.mode), d.start as VMass[])
+    } else if (String(d.mode).match(/^(move|scale|rotate)/)) {
+      this.cb.onLive(null)
+      const held = this.heldMasses
+      this.heldMasses = null
+      if (held && !d.moved) this.setMasses(held)
+      if (d.edit && d.moved) {
+        this.cb.onLog(String(d.note ?? ''))
+        this.emitDone(d.edit as Edit)
+      } else if (!d.moved) {
+        this.startFlow(this.flowHandleValue(String(d.mode)), '')
+      }
     }
   }
 
@@ -584,16 +1236,27 @@ export class Engine {
     e.preventDefault()
     const { x, y } = this.local(e)
     const v = this.viewAt(x, y)
-    if (v) this.zoom(v, Math.exp(e.deltaY * 0.0015), { x, y })
+    if (!v) return
+    // A Mac trackpad sends small wheel events: two fingers orbit (pan in a parallel view, or with
+    // Shift), pinching zooms, as in Rhino for Mac. A real wheel zooms at the cursor.
+    // Once seen, it stays a trackpad, so one gesture cannot flip between orbiting and zooming.
+    if (!e.ctrlKey && e.deltaMode === 0 && (e.deltaX !== 0 || !Number.isInteger(e.deltaY))) this.trackpad = true
+    if (this.trackpad && !e.ctrlKey) {
+      if (v.kind === 'perspective' && !e.shiftKey) this.orbit(v, -e.deltaX * 0.8, -e.deltaY * 0.8)
+      else this.pan(v, -e.deltaX, -e.deltaY)
+      return
+    }
+    this.zoom(v, Math.exp(e.deltaY * (e.ctrlKey ? 0.01 : 0.0015)), { x, y })
   }
 
   private onDbl = (e: MouseEvent) => {
     const { x, y } = this.local(e)
     const v = this.viewAt(x, y)
-    if (v && y - v.rect.y < 22 && x - v.rect.x < 120) this.toggleMax(v.kind)
+    if (v && y - v.rect.y < 26 && x - v.rect.x < 120) this.toggleMax(v.kind)
   }
 
   private orbit(v: View, dx: number, dy: number) {
+    if (v.kind !== 'perspective') { this.pan(v, dx, dy); return }
     const off = v.camera.position.clone().sub(v.target)
     const s = new THREE.Spherical().setFromVector3(new THREE.Vector3(off.x, off.z, -off.y))
     s.theta -= dx * 0.008
@@ -606,6 +1269,7 @@ export class Engine {
 
   private pan(v: View, dx: number, dy: number) {
     const s = this.pxSize(v, v.target)
+    v.camera.updateMatrixWorld()
     const right = new THREE.Vector3().setFromMatrixColumn(v.camera.matrixWorld, 0)
     const up = new THREE.Vector3().setFromMatrixColumn(v.camera.matrixWorld, 1)
     const move = right.multiplyScalar(-dx * s).add(up.multiplyScalar(dy * s))
@@ -653,10 +1317,7 @@ export class Engine {
     for (const m of this.masses) {
       if (m.locked || this.hidden.has(m.id)) continue
       const pts = m.footprint[0].flatMap(([px, py]) => [new THREE.Vector3(px, py, m.base_m), new THREE.Vector3(px, py, m.base_m + m.height_m)])
-      const scr = pts.map((p) => {
-        const q = p.clone().project(v.camera)
-        return [v.rect.x + ((q.x + 1) / 2) * v.rect.w, v.rect.y + ((1 - q.y) / 2) * v.rect.h]
-      })
+      const scr = pts.map((p) => this.screenOf(v, p))
       const inside = scr.map(([sx, sy]) => sx >= ax && sx <= bx && sy >= ay && sy <= by)
       const minx = Math.min(...scr.map((p) => p[0])), maxx = Math.max(...scr.map((p) => p[0]))
       const miny = Math.min(...scr.map((p) => p[1])), maxy = Math.max(...scr.map((p) => p[1]))
@@ -665,33 +1326,32 @@ export class Engine {
       if (hit) { if (remove) s.delete(m.id); else s.add(m.id) }
     }
     this.select([...s])
+    if (this.ask?.want === 'pick') this.publishPrompt()
   }
 
   // ---------------------------------------------------------------- gumball drag
+
+  private ids() { return [...this.selected] }
 
   private gumballDrag(v: View, x: number, y: number) {
     const d = this.drag!
     const origin = d.origin as THREE.Vector3
     const start = d.start as VMass[]
     const mode = String(d.mode)
-    const axisName = mode.split('-')[1]
-    const axis = new THREE.Vector3(axisName === 'x' ? 1 : 0, axisName === 'y' ? 1 : 0, axisName === 'z' ? 1 : 0)
+    if (Math.hypot(x - (d.x0 as number), y - (d.y0 as number)) < 3 && !d.moved) return
+    const name = mode.split('-')[1]
     const r0 = this.ray(v, d.x as number, d.y as number), r1 = this.ray(v, x, y)
-    let next = clone(start)
+    let edit: Edit | null = null
     if (mode.startsWith('rotate')) {
       const plane = new THREE.Plane(new THREE.Vector3(0, 0, 1), -origin.z)
       const a = r0.ray.intersectPlane(plane, new THREE.Vector3()), b = r1.ray.intersectPlane(plane, new THREE.Vector3())
       if (!a || !b) return
-      let ang = Math.atan2(b.y - origin.y, b.x - origin.x) - Math.atan2(a.y - origin.y, a.x - origin.x)
-      ang = Math.round((ang * 180) / Math.PI / 5) * 5
-      const c = Math.cos((ang * Math.PI) / 180), s = Math.sin((ang * Math.PI) / 180)
-      next = next.map((m) => (this.selected.has(m.id) ? { ...m, footprint: m.footprint.map((ring) => ring.map(([px, py]) => {
-        const dx = px - origin.x, dy = py - origin.y
-        return [origin.x + dx * c - dy * s, origin.y + dx * s + dy * c] as [number, number]
-      })) } : m))
-      d.note = `Rotate ${ang} deg`
+      let ang = (Math.atan2(b.y - origin.y, b.x - origin.x) - Math.atan2(a.y - origin.y, a.x - origin.x)) * 180 / Math.PI
+      ang = Math.round(ang / 5) * 5
+      edit = this.makeEdit('rotate', this.ids(), { angle: ang, ox: origin.x, oy: origin.y })
+      d.note = `Rotate ${ang} degrees`
     } else {
-      // Drag plane: contains the axis and faces the camera as much as possible.
+      const axis = name === 'x' ? this.cpX : name === 'y' ? this.cpY : name === 'wall' ? this.sub!.normal.clone() : new THREE.Vector3(0, 0, 1)
       const camDir = v.camera.getWorldDirection(new THREE.Vector3())
       const n = axis.clone().cross(camDir).cross(axis).normalize()
       if (n.lengthSq() < 1e-6) return
@@ -699,292 +1359,769 @@ export class Engine {
       const a = r0.ray.intersectPlane(plane, new THREE.Vector3()), b = r1.ray.intersectPlane(plane, new THREE.Vector3())
       if (!a || !b) return
       let t = b.sub(a).dot(axis)
-      if (mode.startsWith('move')) {
-        if (axisName === 'z') t = Math.round(t / this.ftf) * this.ftf
-        else if (this.gridSnap) t = Math.round(t)
-        next = next.map((m) => {
-          if (!this.selected.has(m.id)) return m
-          if (axisName === 'z') return { ...m, base_m: Math.max(0, m.base_m + t) }
-          return { ...m, footprint: m.footprint.map((ring) => ring.map(([px, py]) => [px + axis.x * t, py + axis.y * t] as [number, number])) }
-        })
-        d.note = axisName === 'z' ? `Lift ${t / this.ftf} storeys` : `Move ${axisName.toUpperCase()} ${t.toFixed(1)} m`
-      } else if (axisName === 'z') {
+      const snapT = (q: number) => (this.gridSnap ? Math.round(q / this.snapSize) * this.snapSize : q)
+      if (mode === 'move-wall') {
+        t = snapT(t)
+        const s = this.sub!
+        edit = this.makeEdit('wall', [s.id], { mx: s.mid.x, my: s.mid.y, nx: s.normal.x, ny: s.normal.y, distance: t })
+        d.note = `Push wall ${t.toFixed(1)} m`
+      } else if (mode === 'move-topz') {
         const dk = Math.round(t / this.ftf)
-        next = next.map((m) => (this.selected.has(m.id) ? { ...m, floors: Math.max(1, m.floors + dk), height_m: Math.max(1, m.floors + dk) * this.ftf } : m))
+        edit = this.makeEdit('storeys', [this.sub!.id], { delta: dk })
+        d.note = `Storeys ${dk >= 0 ? '+' : ''}${dk}`
+      } else if (mode.startsWith('move')) {
+        const ids = this.ids()
+        if (name === 'z') {
+          const dk = Math.round(t / this.ftf)
+          edit = d.alt
+            ? this.makeEdit('copy', ids, { dx: 0, dy: 0, dstoreys: dk, new_ids: (d.newIds as string[]) ?? (d.newIds = ids.map(() => this.freshId())) })
+            : this.makeEdit('move', ids, { dx: 0, dy: 0, dstoreys: dk })
+          d.note = `Lift ${dk} storeys`
+        } else {
+          t = snapT(t)
+          const dv = axis.multiplyScalar(t)
+          edit = d.alt
+            ? this.makeEdit('copy', ids, { dx: dv.x, dy: dv.y, dstoreys: 0, new_ids: (d.newIds as string[]) ?? (d.newIds = ids.map(() => this.freshId())) })
+            : this.makeEdit('move', ids, { dx: dv.x, dy: dv.y, dstoreys: 0 })
+          d.note = `${d.alt ? 'Copy' : 'Move'} ${name.toUpperCase()} ${t.toFixed(1)} m`
+        }
+      } else if (name === 'z') {
+        const dk = Math.round(t / this.ftf)
+        edit = this.makeEdit('storeys', this.ids(), { delta: dk })
         d.note = `Storeys ${dk >= 0 ? '+' : ''}${dk}`
       } else {
-        const reach = 30
-        const f = Math.max(0.1, (reach + (this.gridSnap ? Math.round(t) : t)) / reach)
-        next = next.map((m) => (this.selected.has(m.id) ? { ...m, footprint: m.footprint.map((ring) => ring.map(([px, py]) => (axisName === 'x'
-          ? [origin.x + (px - origin.x) * f, py] : [px, origin.y + (py - origin.y) * f]) as [number, number])) } : m))
-        d.note = `Scale ${axisName.toUpperCase()} x${f.toFixed(2)}`
+        const ext = this.halfExtent(start, axis, origin)
+        const f = Math.max(0.1, (ext + snapT(t)) / ext)
+        edit = this.makeEdit('scale', this.ids(), { fu: name === 'x' ? f : 1, fv: name === 'y' ? f : 1, ox: origin.x, oy: origin.y, angle: (this.cpAngle * 180) / Math.PI })
+        d.note = `Scale ${name.toUpperCase()} x${f.toFixed(2)}`
       }
     }
+    if (!edit) return
+    const next = applyLocal(start, edit, this.ftf)
+    if (!next) return
     d.moved = true
+    d.edit = edit
     this.masses = next
-    this.rebuildMasses()
+    this.syncMasses()
     this.gumball.position.copy(origin)
-    this.cb.onPrompt(String(d.note))
+    this.cb.onLive(next)
+    this.cb.onPrompt({ text: String(d.note), options: [], active: true })
+  }
+
+  private halfExtent(ms: VMass[], axis: THREE.Vector3, origin: THREE.Vector3) {
+    let e = 1
+    for (const m of ms) {
+      if (!this.selected.has(m.id)) continue
+      for (const [x, y] of m.footprint[0]) e = Math.max(e, Math.abs((x - origin.x) * axis.x + (y - origin.y) * axis.y))
+    }
+    return e
+  }
+
+  private makeEdit(kind: Edit['kind'], targets: string[], params: Record<string, unknown>): Edit {
+    return { id: newEditId(), kind, targets, params, note: '', enabled: true }
+  }
+
+  private freshId() { return `h${this.nextId++}` }
+
+  /** Show an edit here if it can be worked out here, and hand it on to keep. */
+  private emit(edit: Edit) {
+    const next = applyLocal(this.masses, edit, this.ftf)
+    if (next) { this.masses = next; this.syncMasses() }
+    this.cb.onLive(null)
+    this.emitDone(edit)
+  }
+
+  private emitDone(edit: Edit) {
+    const made = (edit.params as { new_ids?: string[]; mass_id?: string })
+    this.lastMade = made.new_ids ?? (made.mass_id ? [made.mass_id] : [])
+    this.cb.onEdit(edit)
+    if (!this.flow) this.cb.onPrompt({ text: 'Command', options: [], active: false })
   }
 
   // ---------------------------------------------------------------- commands
 
-  private commit(note: string, before?: VMass[]) {
-    this.history.push(before ?? clone(this.masses))
-    this.future = []
-    this.cb.onLog(note)
-    this.cb.onCommit(clone(this.masses), note)
+  private startFlow(f: Flow, name: string) {
+    this.cancel(true)
+    if (name) this.lastCommand = name
+    this.flow = f
+    this.lock = {}
+    this.gumball.visible = false
+    this.setHover(null)
+    this.advance(undefined)
   }
 
-  private change(note: string, fn: (ms: VMass[]) => VMass[]) {
-    const before = clone(this.masses)
-    this.masses = fn(clone(this.masses))
-    this.rebuildMasses()
-    this.commit(note, before)
+  private advance(a: Answer | undefined) {
+    if (!this.flow) return
+    this.lock = {}
+    this.optPending = null
+    const r = a === undefined ? this.flow.next() : this.flow.next(a)
+    if (r.done) { this.endFlow(); return }
+    this.ask = r.value as Ask
+    this.publishPrompt()
+    if (this.ask.hover && this.ask.want === 'enter') this.ask.hover(null)
   }
 
-  undo() {
-    const prev = this.history.pop()
-    if (!prev) { this.cb.onLog('Nothing to undo'); return }
-    this.future.push(clone(this.masses))
-    this.masses = prev
-    this.rebuildMasses()
-    this.cb.onLog('Undo')
-    this.cb.onCommit(clone(this.masses), 'Undo')
-  }
+  private answer(a: Answer) { this.advance(a) }
 
-  redo() {
-    const next = this.future.pop()
-    if (!next) { this.cb.onLog('Nothing to redo'); return }
-    this.history.push(clone(this.masses))
-    this.masses = next
-    this.rebuildMasses()
-    this.cb.onLog('Redo')
-    this.cb.onCommit(clone(this.masses), 'Redo')
-  }
-
-  private onKey = (e: KeyboardEvent) => {
-    const t = e.target as HTMLElement
-    if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA') && !t.classList.contains('vp-cmd')) return
-    const mod = e.ctrlKey || e.metaKey
-    if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); if (e.shiftKey) this.redo(); else this.undo() }
-    else if (mod && e.key.toLowerCase() === 'y') { e.preventDefault(); this.redo() }
-    else if (mod && e.key.toLowerCase() === 'a' && t?.classList.contains('vp-cmd') === false) { e.preventDefault(); this.run('SelAll') }
-    else if (e.key === 'Escape') { if (this.cmd) this.cancel(); else this.select([]) }
-    else if ((e.key === 'Delete' || e.key === 'Backspace') && !t?.classList.contains('vp-cmd') && this.selected.size) this.run('Delete')
-    else if (e.key === 'Enter' && this.cmd?.name === 'mass' && this.cmd.stage === 'points' && !t?.classList.contains('vp-cmd')) this.finishMassOutline()
-  }
-
-  cancel() {
-    this.cmd = null
-    this.draftGroup.clear()
+  private endFlow() {
+    this.flow = null
+    this.ask = null
+    this.optPending = null
+    this.clearDraft()
+    this.clearGhost()
     this.snapMarker.visible = false
+    this.snapEl.style.display = 'none'
+    this.cb.onLive(null)
     this.buildGumball()
-    this.cb.onPrompt('Command:')
+    this.cb.onPrompt({ text: 'Command', options: [], active: false })
     this.dirty = true
   }
 
-  /** Run a typed command, or feed a value to the command in progress. Returns false if unknown. */
+  /** Esc: leave the command in progress. */
+  cancel(quiet = false) {
+    const had = !!this.flow
+    if (this.flow) { this.flow.return(); this.endFlow() }
+    if (had && !quiet) this.cb.onLog('Command cancelled')
+    return had
+  }
+
+  private publishPrompt() {
+    const a = this.ask
+    if (!a) return
+    if (this.optPending) {
+      const cur = a.options?.find((o) => o.name === this.optPending)?.value
+      this.cb.onPrompt({ text: `${this.optPending} <${cur}>`, options: [], active: true })
+      return
+    }
+    const sel = a.want === 'pick' ? ` (${this.selected.size} selected)` : ''
+    const lockNote = [this.lock.dist !== undefined ? `distance ${this.lock.dist}` : '', this.lock.angle !== undefined ? `angle ${this.lock.angle}` : ''].filter(Boolean).join(', ')
+    this.cb.onPrompt({ text: `${a.prompt}${sel}${lockNote ? ` [${lockNote}]` : ''}`, options: a.options ?? [], active: true })
+  }
+
+  /** The option named here: a number asks for its value; a choice moves on to the next one. */
+  chooseOption(name: string) {
+    const a = this.ask
+    if (!a) return
+    const kind = a.optionKinds?.[name]
+    if (kind === 'number') { this.optPending = name; this.publishPrompt(); return }
+    if (Array.isArray(kind)) {
+      const cur = a.options?.find((o) => o.name === name)?.value ?? kind[0]
+      this.answer({ t: 'option', name, value: kind[(kind.indexOf(cur) + 1) % kind.length] })
+    }
+  }
+
+  private enterKey() {
+    if (this.optPending) { this.optPending = null; this.publishPrompt(); return }
+    if (this.flow) {
+      if (this.ask?.allowEnter) this.answer({ t: 'enter' })
+      else this.cancel()
+      return
+    }
+    if (this.sub) { this.clearSub(); return }
+    if (this.lastCommand) { this.cb.onLog(`Repeat: ${this.lastCommand}`); this.run(this.lastCommand) }
+  }
+
+  private onKeyUp = (e: KeyboardEvent) => { this.shift = e.shiftKey }
+
+  private onKey = (e: KeyboardEvent) => {
+    const t = e.target as HTMLElement
+    this.shift = e.shiftKey
+    if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT') && !t.classList.contains('vp-cmd')) return
+    const inCmd = t?.classList.contains('vp-cmd')
+    const mod = e.ctrlKey || e.metaKey
+    if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); if (e.shiftKey) this.cb.onRedo(); else this.cb.onUndo() }
+    else if (mod && e.key.toLowerCase() === 'y') { e.preventDefault(); this.cb.onRedo() }
+    else if (mod && e.key.toLowerCase() === 'a' && !inCmd) { e.preventDefault(); this.run('SelAll') }
+    else if (e.key === 'F8') { e.preventDefault(); this.run('Ortho') }
+    else if (e.key === 'F9') { e.preventDefault(); this.run('Grid') }
+    else if (e.key === 'F3') { e.preventDefault(); this.run('Osnap') }
+    else if (e.key === 'Escape') { if (!this.cancel()) { this.clearSub(); this.select([]) } }
+    else if ((e.key === 'Delete' || e.key === 'Backspace') && !inCmd && this.selected.size) this.run('Delete')
+  }
+
+  /** Text from the command line: a new command, or the answer to what is being asked. */
   run(input: string): boolean {
     const text = input.trim()
-    if (!text) { if (this.cmd?.name === 'mass' && this.cmd.stage === 'points') this.finishMassOutline(); return true }
-    if (this.cmd) return this.commandValue(text)
+    if (!text) { this.enterKey(); return true }
+    if (this.flow) { this.answerText(text); return true }
+    this.cb.onLog(text)
     const [word, ...args] = text.split(/\s+/)
-    const name = word.toLowerCase()
+    const name = word.toLowerCase().replace(/^[!_\-.]+/, '')
+    const cmd = this.command(name, args, text)
+    if (cmd === null) { this.cb.onLog(`Unknown command: ${word}`); return false }
+    return true
+  }
+
+  private command(name: string, args: string[], text: string): boolean | null {
     const sel = () => this.masses.filter((m) => this.selected.has(m.id))
-    this.cb.onLog(`Command: ${text}`)
+    const remember = () => { this.lastCommand = text }
+    const need = (what: string) => { if (sel().length) return true; this.cb.onLog(`Select objects to ${what} first`); return false }
     switch (name) {
-      case 'box':
-        this.cmd = { name: 'box', pts: [], stage: 'corner1' }
-        this.gumball.visible = false
-        this.cb.onPrompt('First corner of base (click, or type x,y):')
-        return true
-      case 'mass': case 'polyline': case 'extrudecrv':
-        this.cmd = { name: 'mass', pts: [], stage: 'points' }
-        this.gumball.visible = false
-        this.cb.onPrompt('Start of outline (click points; Enter or right-click to close):')
-        return true
-      case 'delete':
-        if (!sel().length) { this.cb.onLog('Select objects to delete'); return true }
-        this.change(`Delete ${sel().length}`, (ms) => ms.filter((m) => !this.selected.has(m.id)))
-        this.select([])
-        return true
-      case 'copy': {
-        const off = Number(args[0] ?? 0) || 0
-        const copies = sel().map((m) => ({ ...clone([m])[0], id: `h${this.nextId++}`, locked: false, footprint: m.footprint.map((r) => r.map(([px, py]) => [px + off, py] as [number, number])) }))
-        this.change(`Copy ${copies.length}`, (ms) => [...ms, ...copies])
-        this.select(copies.map((c) => c.id))
-        return true
-      }
-      case 'lock':
-        this.change(`Lock ${sel().length}`, (ms) => ms.map((m) => (this.selected.has(m.id) ? { ...m, locked: true } : m)))
-        this.select([])
-        return true
-      case 'unlock': case 'unlockall':
-        this.change('Unlock all', (ms) => ms.map((m) => ({ ...m, locked: false })))
-        return true
-      case 'hide':
-        for (const m of sel()) this.hidden.add(m.id)
-        this.select([])
-        return true
-      case 'show':
-        this.hidden.clear(); this.rebuildMasses()
-        return true
-      case 'selall':
-        this.select(this.masses.filter((m) => !m.locked && !this.hidden.has(m.id)).map((m) => m.id))
-        return true
-      case 'selnone':
+      case 'box': case 'rectangle': case 'rect': this.startFlow(this.flowBox(), 'Box'); return true
+      case 'polyline': case 'mass': case 'extrudecrv': case 'pline': this.startFlow(this.flowPolyline(), 'Polyline'); return true
+      case 'circle': this.startFlow(this.flowCircle(), 'Circle'); return true
+      case 'move': case 'm': this.startFlow(this.flowMove(false), 'Move'); return true
+      case 'copy': case 'c': this.startFlow(this.flowMove(true), 'Copy'); return true
+      case 'rotate': case 'ro': this.startFlow(this.flowRotate(), 'Rotate'); return true
+      case 'scale': case 'scale2': this.startFlow(this.flowScale(false), 'Scale'); return true
+      case 'scale1': this.startFlow(this.flowScale(true), 'Scale1'); return true
+      case 'mirror': this.startFlow(this.flowMirror(), 'Mirror'); return true
+      case 'pushwall': case 'pushpull': case 'extrudesrf': this.startFlow(this.flowPushWall(), 'PushWall'); return true
+      case 'distance': case 'dist': this.startFlow(this.flowDistance(), 'Distance'); return true
+      case 'delete': case 'del':
+        if (!need('delete')) return true
+        remember()
+        this.emit(this.makeEdit('delete', this.ids(), {}))
         this.select([])
         return true
       case 'floors': case 'storeys': {
         const n = Math.round(Number(args[0]))
-        if (!(n >= 1)) { this.cb.onLog('Usage: Floors 6'); return true }
-        this.change(`Storeys ${n}`, (ms) => ms.map((m) => (this.selected.has(m.id) ? { ...m, floors: n, height_m: n * this.ftf } : m)))
+        if (n >= 1) {
+          if (need('change')) { remember(); this.emit(this.makeEdit('storeys', this.ids(), { floors: n })) }
+          return true
+        }
+        this.startFlow(this.flowStoreys(), 'Storeys')
         return true
       }
       case 'lift': {
         const n = Math.round(Number(args[0] ?? 1))
-        this.change(`Lift ${n} storeys`, (ms) => ms.map((m) => (this.selected.has(m.id) ? { ...m, base_m: Math.max(0, m.base_m + n * this.ftf) } : m)))
+        if (need('lift')) { remember(); this.emit(this.makeEdit('move', this.ids(), { dx: 0, dy: 0, dstoreys: n })) }
         return true
       }
-      case 'undo': this.undo(); return true
-      case 'redo': this.redo(); return true
+      case 'booleanunion': case 'union': return this.command('merge', [], 'BooleanUnion')
+      case 'booleandifference': case 'difference': case 'bd': this.startFlow(this.flowDifference(), 'BooleanDifference'); return true
+      case 'lock':
+        if (!need('lock')) return true
+        this.cb.onLock(this.ids(), true)
+        this.select([])
+        return true
+      case 'unlock': case 'unlockall': this.cb.onLock('all', false); return true
+      case 'hide':
+        for (const m of sel()) this.hidden.add(m.id)
+        this.snapCache = null
+        this.select([])
+        return true
+      case 'show': this.hidden.clear(); this.snapCache = null; this.syncMasses(); return true
+      case 'selall': this.select(this.masses.filter((m) => !m.locked && !this.hidden.has(m.id)).map((m) => m.id)); return true
+      case 'selnone': this.select([]); return true
+      case 'sellast': this.select(this.lastMade); return true
+      case 'invert': this.select(this.masses.filter((m) => !m.locked && !this.hidden.has(m.id) && !this.selected.has(m.id)).map((m) => m.id)); return true
+      case 'undo': this.cb.onUndo(); return true
+      case 'redo': this.cb.onRedo(); return true
       case 'ze': case 'zoom': case 'zoomextents': this.zoomExtents(); return true
-      case '4view': this.maxed = null; this.layout(); return true
+      case 'zs': this.zoomSelected(); return true
+      case '4view': this.setMax(null); return true
       case 'maxview': this.toggleMax(this.active?.kind ?? 'perspective'); return true
-      case 'grid': case 'snap': this.gridSnap = !this.gridSnap; this.cb.onLog(`Grid snap ${this.gridSnap ? 'on' : 'off'}`); return true
-      case 'ortho': this.ortho = !this.ortho; this.cb.onLog(`Ortho ${this.ortho ? 'on' : 'off'}`); return true
-      case 'osnap': this.osnap = !this.osnap; this.cb.onLog(`Object snap ${this.osnap ? 'on' : 'off'}`); return true
-      default:
-        if (this.cb.onUnknown?.(text, [...this.selected])) return true
-        this.cb.onLog(`Unknown command: ${word}`)
-        return false
-    }
-  }
-
-  private commandValue(text: string): boolean {
-    const c = this.cmd!
-    const last = c.pts.at(-1)
-    const xy = text.match(/^(@)?\s*(-?[\d.]+)\s*,\s*(-?[\d.]+)$/)
-    if (c.stage === 'height') {
-      const h = Number(text)
-      if (!(h > 0)) { this.cb.onLog('Type a height in metres'); return true }
-      this.finishHeight(Math.max(1, Math.round(h / this.ftf)))
-      return true
-    }
-    if (xy) {
-      const p = new THREE.Vector3(Number(xy[2]), Number(xy[3]), 0)
-      if (xy[1] && last) p.add(last)
-      this.addPoint(p)
-      return true
-    }
-    if (c.name === 'box' && c.stage === 'corner2' && last && /^-?[\d.]+$/.test(text)) {
-      const L = Number(text)
-      this.addPoint(last.clone().add(new THREE.Vector3(L, L, 0)))
-      return true
-    }
-    this.cb.onLog('Type x,y or @dx,dy')
-    return true
-  }
-
-  private commandClick(v: View, x: number, y: number) {
-    const c = this.cmd!
-    if (c.stage === 'height') {
-      const base = c.pts.at(-1)!
-      const h = this.heightAt(v, x, y, base)
-      if (h === null) { this.cb.onLog('Pick the height in Perspective, Front or Right, or type it'); return }
-      this.finishHeight(Math.round(h / this.ftf))
-      return
-    }
-    const hp = this.planePoint(v, x, y, c.pts.at(-1))
-    if (hp) this.addPoint(hp.p.setZ(0))
-  }
-
-  private addPoint(p: THREE.Vector3) {
-    const c = this.cmd!
-    if (c.name === 'box') {
-      c.pts.push(p)
-      if (c.stage === 'corner1') { c.stage = 'corner2'; this.cb.onPrompt('Other corner (click, or type length, or @dx,dy):') }
-      else { c.stage = 'height'; this.cb.onPrompt(`Height (move the mouse in Perspective, or type metres; snaps to ${this.ftf} m storeys):`) }
-    } else {
-      if (c.pts.length >= 3 && p.distanceTo(c.pts[0]) < 0.01) { this.finishMassOutline(); return }
-      c.pts.push(p)
-      this.cb.onPrompt(`Next point (${c.pts.length} so far; Enter or right-click to close):`)
-    }
-    this.drawDraft(null)
-  }
-
-  private finishMassOutline() {
-    const c = this.cmd
-    if (!c || c.pts.length < 3) { this.cb.onLog('An outline needs at least three points'); return }
-    c.stage = 'height'
-    this.cb.onPrompt(`Height (move the mouse in Perspective, or type metres; snaps to ${this.ftf} m storeys):`)
-    this.drawDraft(null)
-  }
-
-  private outline(): Ring {
-    const c = this.cmd!
-    let pts: [number, number][]
-    if (c.name === 'box') {
-      const [a, b] = c.pts
-      pts = [[a.x, a.y], [b.x, a.y], [b.x, b.y], [a.x, b.y]]
-    } else pts = c.pts.map((p) => [p.x, p.y])
-    // Counter-clockwise, closed.
-    let area = 0
-    for (let i = 0; i < pts.length; i++) { const [x1, y1] = pts[i], [x2, y2] = pts[(i + 1) % pts.length]; area += x1 * y2 - x2 * y1 }
-    if (area < 0) pts.reverse()
-    return [...pts, pts[0]]
-  }
-
-  private finishHeight(floors: number) {
-    const ring = this.outline()
-    const n = Math.max(1, floors)
-    const m: VMass = { id: `h${this.nextId++}`, role: 'manual', footprint: [ring], base_m: 0, floors: n, height_m: n * this.ftf, locked: false, created_by: this.cmd!.name }
-    this.cmd = null
-    this.draftGroup.clear()
-    this.snapMarker.visible = false
-    this.change(`Add ${m.id}: ${n} storeys`, (ms) => [...ms, m])
-    this.select([m.id])
-    this.cb.onPrompt('Command:')
-  }
-
-  private commandHover(v: View, x: number, y: number) {
-    const c = this.cmd!
-    if (c.stage === 'height') {
-      const h = this.heightAt(v, x, y, c.pts.at(-1)!)
-      if (h !== null) { this.drawDraft(null, h); this.cb.onPrompt(`Height ${h.toFixed(1)} m = ${Math.round(h / this.ftf)} storeys (click to accept):`) }
-      return
-    }
-    const hp = this.planePoint(v, x, y, c.pts.at(-1))
-    this.snapMarker.visible = !!hp && hp.snap === 'snap'
-    if (hp) this.snapMarker.position.copy(hp.p)
-    this.drawDraft(hp?.p ?? null)
-  }
-
-  private drawDraft(cursor: THREE.Vector3 | null, height?: number) {
-    this.draftGroup.clear()
-    const c = this.cmd
-    if (!c) return
-    const mat = new THREE.LineBasicMaterial({ color: COL.draft, depthTest: false })
-    let ring: Ring | null = null
-    if (c.stage === 'height') ring = this.outline()
-    else if (c.name === 'box' && c.pts.length === 1 && cursor) {
-      const a = c.pts[0]
-      ring = [[a.x, a.y], [cursor.x, a.y], [cursor.x, cursor.y], [a.x, cursor.y], [a.x, a.y]]
-    } else if (c.pts.length) {
-      ring = [...c.pts.map((p) => [p.x, p.y] as [number, number]), ...(cursor ? [[cursor.x, cursor.y] as [number, number]] : [])]
-    }
-    if (ring && ring.length >= 2) {
-      const l = new THREE.LineSegments(ringLines([ring], 0.03), mat)
-      l.renderOrder = 15
-      onLayers(l, LAYER_WIRE, LAYER_SHADED)
-      this.draftGroup.add(l)
-      if (height && c.stage === 'height') {
-        const e = new THREE.LineSegments(new THREE.EdgesGeometry(prism([ring], 0, height), 30), mat)
-        onLayers(e, LAYER_WIRE, LAYER_SHADED)
-        this.draftGroup.add(e)
+      case 'top': case 'front': case 'right': case 'perspective': this.setMax(name as ViewKind); return true
+      case 'grid': case 'snap': this.gridSnap = !this.gridSnap; this.cb.onLog(`Grid snap ${this.gridSnap ? 'on' : 'off'}`); this.pushState(); return true
+      case 'ortho': this.ortho = !this.ortho; this.cb.onLog(`Ortho ${this.ortho ? 'on' : 'off'}`); this.pushState(); return true
+      case 'osnap': this.osnap = !this.osnap; this.cb.onLog(`Object snap ${this.osnap ? 'on' : 'off'}`); this.pushState(); return true
+      case 'snapsize': case 'gridsize': {
+        const v = Number(args[0])
+        if (v > 0) { this.setSnapSize(v); this.cb.onLog(`Grid ${v} m`) } else this.cb.onLog('Usage: SnapSize 0.5')
+        return true
       }
+      case 'cplane': {
+        const m = (args[0] ?? (this.cpMode === 'lot' ? 'world' : 'lot')).toLowerCase()
+        this.setCPlane(m === 'world' ? 'world' : 'lot')
+        this.cb.onLog(`Construction plane: ${this.cpMode === 'lot' ? 'lined up with the lot' : 'world'}`)
+        return true
+      }
+      case 'area': {
+        const a = sel().reduce((s, m) => s + planArea(m), 0)
+        const f = sel().reduce((s, m) => s + planArea(m) * m.floors, 0)
+        this.cb.onLog(sel().length ? `Plan ${a.toFixed(1)} m2, floor area ${f.toFixed(1)} m2, ${sel().length} object(s)` : 'Select objects first')
+        return true
+      }
+      case 'what':
+        for (const m of sel()) this.cb.onLog(`${m.id}: ${m.floors} storeys, base ${m.base_m.toFixed(1)} m, height ${m.height_m.toFixed(1)} m, plan ${planArea(m).toFixed(1)} m2`)
+        if (!sel().length) this.cb.onLog('Select objects first')
+        return true
+      case 'help': case 'commands':
+        this.cb.onLog(this.commandNames().map(([n]) => n).join(', '))
+        return true
+      default: {
+        const v = this.verbs.find((k) => k.name === name)
+        if (!v) return null
+        remember()
+        if (args.length) {
+          // Typed in full, as in "Notch NE 6 6 2": the values go in the verb's own order.
+          if (!sel().length) { this.cb.onLog(`Select objects to ${v.name} first`); return true }
+          const keys = Object.keys(v.params)
+          const p: Record<string, number | string> = Object.fromEntries(keys.map((k) => [k, v.params[k].default]))
+          args.forEach((a, i) => { if (keys[i]) p[keys[i]] = Number.isNaN(Number(a)) ? a.toUpperCase() : Number(a) })
+          this.emit(this.makeEdit('verb', this.ids(), { verb: v.name, ...p }))
+          return true
+        }
+        this.startFlow(this.flowVerb(v), v.name)
+        return true
+      }
+    }
+  }
+
+  /** What was typed at a prompt: an option, a coordinate, a value. */
+  private answerText(text: string) {
+    const a = this.ask!
+    if (this.optPending) {
+      const name = this.optPending
+      const v = Number(text)
+      if (Number.isNaN(v)) { this.cb.onLog(`${name} needs a number`); return }
+      this.answer({ t: 'option', name, value: String(v) })
+      return
+    }
+    // Option=value, Option value, or an option's name alone.
+    const opts = a.options ?? []
+    const m = text.match(/^([a-z_]+)\s*[= ]\s*(.+)$/i)
+    if (m) {
+      const o = opts.find((k) => k.name.toLowerCase().startsWith(m[1].toLowerCase()))
+      if (o) { this.answer({ t: 'option', name: o.name, value: m[2] }); return }
+    }
+    const asName = opts.find((k) => k.name.toLowerCase() === text.toLowerCase())
+    if (asName) { this.chooseOption(asName.name); return }
+    if (a.accept === 'text') { this.answer({ t: 'text', s: text }); return }
+    if (a.want === 'point') {
+      const p = this.parsePoint(text, a)
+      if (p) { this.answer({ t: 'point', p }); return }
+    }
+    if (a.want === 'height' || a.accept === 'number') {
+      const v = Number(text)
+      if (Number.isNaN(v)) { this.cb.onLog('Type a number'); return }
+      this.answer({ t: 'number', v })
+      return
+    }
+    if (a.want === 'point') {
+      const ang = text.match(/^<\s*(-?[\d.]+)$/)
+      if (ang) { this.lock.angle = Number(ang[1]); this.publishPrompt(); return }
+      const d = Number(text)
+      if (!Number.isNaN(d) && a.from) { this.lock.dist = d; this.publishPrompt(); return }
+      this.cb.onLog('Type x,y or @dx,dy, or a distance, or <angle')
+      return
+    }
+    this.cb.onLog('Press Enter, or Esc to cancel')
+  }
+
+  private parsePoint(text: string, a: Ask): THREE.Vector3 | null {
+    const m = text.match(/^(w)?\s*(@)?\s*(-?[\d.]+)\s*,\s*(-?[\d.]+)(?:\s*,\s*(-?[\d.]+))?$/i)
+    if (!m) return null
+    const x = Number(m[3]), y = Number(m[4])
+    const z = m[5] !== undefined ? Number(m[5]) : null
+    if (m[2]) {
+      const from = a.from
+      if (!from) return null
+      const d = m[1] ? new THREE.Vector3(x, y, 0) : this.cpX.multiplyScalar(x).add(this.cpY.multiplyScalar(y))
+      return from.clone().add(d).setZ(from.z + (z ?? 0))
+    }
+    const el = z ?? a.elev ?? a.from?.z ?? 0
+    return m[1] ? new THREE.Vector3(x, y, el) : this.fromCP(x, y, el)
+  }
+
+  // ---------------------------------------------------------------- command flows
+
+  private clearDraft() {
+    disposeTree(this.draftGroup)
+    this.draftGroup.clear()
+    this.dirty = true
+  }
+
+  private draftRing(ring: Ring, z: number, height?: number) {
+    this.clearDraft()
+    if (ring.length < 2) return
+    const mat = new THREE.LineBasicMaterial({ color: this.col.draft, depthTest: false })
+    const l = new THREE.LineSegments(ringLines([ring], z + 0.03), mat)
+    l.renderOrder = 15
+    onLayers(l, LAYER_ALL)
+    this.draftGroup.add(l)
+    if (height && ring.length >= 4) {
+      const e = new THREE.LineSegments(new THREE.EdgesGeometry(prism([ring], z, height), 30), mat)
+      e.renderOrder = 15
+      onLayers(e, LAYER_ALL)
+      this.draftGroup.add(e)
     }
     this.dirty = true
   }
+
+  private clearGhost() {
+    this.ghostTicket++
+    window.clearTimeout(this.ghostTimer)
+    disposeTree(this.ghostGroup)
+    this.ghostGroup.clear()
+    this.dirty = true
+  }
+
+  private drawGhost(ms: VMass[]) {
+    disposeTree(this.ghostGroup)
+    this.ghostGroup.clear()
+    const was = new Map(this.masses.map((m) => [m.id, massKey(m)]))
+    const mat = new THREE.LineBasicMaterial({ color: this.col.draft, depthTest: false })
+    for (const m of ms) {
+      if (was.get(m.id) === massKey(m)) continue
+      const e = new THREE.LineSegments(new THREE.EdgesGeometry(prism(m.footprint, m.base_m, m.height_m), 30), mat)
+      e.renderOrder = 16
+      onLayers(e, LAYER_ALL)
+      this.ghostGroup.add(e)
+    }
+    this.dirty = true
+  }
+
+  private ghostEdit(edit: Edit) {
+    const next = applyLocal(this.masses, edit, this.ftf)
+    if (next) this.drawGhost(next)
+  }
+
+  private *getObjects(what: string, min = 1): Generator<Ask, string[], Answer> {
+    while (this.selected.size < min) {
+      const a: Answer = yield { prompt: `Select objects to ${what}, then Enter`, want: 'pick', allowEnter: true }
+      if (a.t === 'enter' && this.selected.size < min) {
+        this.cb.onLog(min > 1 ? `Needs at least ${min} objects` : 'Nothing selected')
+        return []
+      }
+    }
+    return this.ids()
+  }
+
+  private addMass(ring: Ring, base: number, h: number) {
+    const floors = Math.max(1, Math.round(h / this.ftf))
+    const id = this.freshId()
+    this.clearDraft()
+    this.emit(this.makeEdit('add', [], { mass_id: id, footprint: [closeCcw(ring)], floors, base_storeys: Math.max(0, Math.round(base / this.ftf)) }))
+    this.select([id])
+    this.cb.onLog(`Added ${id}: ${floors} storeys`)
+  }
+
+  private *flowHeight(ring: Ring, base: number): Generator<Ask, void, Answer> {
+    const at = new THREE.Vector3(ring[0][0], ring[0][1], base)
+    const a: Answer = yield {
+      prompt: `Height in metres, in steps of ${this.ftf} m storeys`, want: 'height', base: at, accept: 'number',
+      hover: (_p, h) => { if (h) { this.draftRing(closeCcw(ring), base, h); this.cb.onPrompt({ text: `Height ${h.toFixed(1)} m = ${Math.round(h / this.ftf)} storeys`, options: [], active: true }) } },
+    }
+    if (a.t === 'number' && a.v > 0) this.addMass(ring, base, a.v)
+  }
+
+  private *flowBox(): Flow {
+    const a: Answer = yield { prompt: 'First corner of the plan', want: 'point' }
+    if (a.t !== 'point') return
+    const p0 = a.p
+    const ring = (q: THREE.Vector3): Ring => {
+      const u = this.toCP(p0), w = this.toCP(q)
+      const c = (x: number, y: number): [number, number] => { const k = this.fromCP(x, y); return [k.x, k.y] }
+      return [c(u.x, u.y), c(w.x, u.y), c(w.x, w.y), c(u.x, w.y), c(u.x, u.y)]
+    }
+    const b: Answer = yield { prompt: 'Other corner, or @dx,dy', want: 'point', from: p0, hover: (q) => { if (q) this.draftRing(ring(q), p0.z) } }
+    if (b.t !== 'point') return
+    yield* this.flowHeight(ring(b.p).slice(0, 4), p0.z)
+  }
+
+  private *flowPolyline(): Flow {
+    const pts: THREE.Vector3[] = []
+    while (true) {
+      const last = pts.at(-1)
+      const a: Answer = yield {
+        prompt: pts.length ? `Next point; Enter closes the outline (${pts.length} so far)` : 'Start of the outline',
+        want: 'point', from: last, allowEnter: pts.length >= 3,
+        elev: pts[0]?.z,
+        hover: (q) => {
+          if (!pts.length || !q) return
+          this.draftRing([...pts, q].map((k) => [k.x, k.y] as [number, number]), pts[0].z)
+        },
+      }
+      if (a.t === 'enter') break
+      if (a.t !== 'point') return
+      if (pts.length >= 3 && a.p.distanceTo(pts[0]) < 0.01) break
+      pts.push(a.p)
+    }
+    yield* this.flowHeight(pts.map((k) => [k.x, k.y] as [number, number]), pts[0].z)
+  }
+
+  private *flowCircle(): Flow {
+    const a: Answer = yield { prompt: 'Centre of the circle', want: 'point' }
+    if (a.t !== 'point') return
+    const c = a.p
+    const ring = (r: number): Ring => Array.from({ length: 32 }, (_, i) => {
+      const t = (i / 32) * Math.PI * 2
+      return [c.x + r * Math.cos(t), c.y + r * Math.sin(t)] as [number, number]
+    })
+    const b: Answer = yield { prompt: 'Radius', want: 'point', from: c, accept: 'number', hover: (q) => { if (q) this.draftRing(closeCcw(ring(q.distanceTo(c))), c.z) } }
+    const r = b.t === 'number' ? b.v : b.t === 'point' ? b.p.distanceTo(c) : 0
+    if (r <= 0) return
+    yield* this.flowHeight(ring(r), c.z)
+  }
+
+  private *flowMove(copying: boolean): Flow {
+    const ids = yield* this.getObjects(copying ? 'copy' : 'move')
+    if (!ids.length) return
+    const a: Answer = yield { prompt: `Point to ${copying ? 'copy' : 'move'} from`, want: 'point' }
+    if (a.t !== 'point') return
+    const from = a.p
+    const editFor = (q: THREE.Vector3, names?: string[]) => {
+      const dk = Math.round((q.z - from.z) / this.ftf)
+      return copying
+        ? this.makeEdit('copy', ids, { dx: q.x - from.x, dy: q.y - from.y, dstoreys: dk, new_ids: names ?? ids.map((_, i) => `ghost${i}`) })
+        : this.makeEdit('move', ids, { dx: q.x - from.x, dy: q.y - from.y, dstoreys: dk })
+    }
+    while (true) {
+      const b: Answer = yield {
+        prompt: copying ? 'Point to copy to; Enter when done' : 'Point to move to', want: 'point', from, allowEnter: copying,
+        hover: (q) => { if (q) this.ghostEdit(editFor(q)) },
+      }
+      if (b.t !== 'point') return
+      this.clearGhost()
+      this.emit(copying ? editFor(b.p, ids.map(() => this.freshId())) : editFor(b.p))
+      if (!copying) return
+    }
+  }
+
+  private *flowRotate(): Flow {
+    const ids = yield* this.getObjects('rotate')
+    if (!ids.length) return
+    const a: Answer = yield { prompt: 'Centre of rotation', want: 'point' }
+    if (a.t !== 'point') return
+    const c = a.p
+    const edit = (ang: number) => this.makeEdit('rotate', ids, { angle: ang, ox: c.x, oy: c.y })
+    const b: Answer = yield { prompt: 'Angle in degrees, or first reference point', want: 'point', from: c, accept: 'number' }
+    if (b.t === 'number') { this.emit(edit(b.v)); return }
+    if (b.t !== 'point') return
+    const a0 = Math.atan2(b.p.y - c.y, b.p.x - c.x)
+    const angleTo = (q: THREE.Vector3) => ((Math.atan2(q.y - c.y, q.x - c.x) - a0) * 180) / Math.PI
+    const d: Answer = yield { prompt: 'Second reference point', want: 'point', from: c, accept: 'number', hover: (q) => { if (q) this.ghostEdit(edit(angleTo(q))) } }
+    this.clearGhost()
+    if (d.t === 'number') this.emit(edit(d.v))
+    else if (d.t === 'point') this.emit(edit(angleTo(d.p)))
+  }
+
+  private *flowScale(oneWay: boolean): Flow {
+    const ids = yield* this.getObjects('scale')
+    if (!ids.length) return
+    const a: Answer = yield { prompt: 'Point to scale from', want: 'point' }
+    if (a.t !== 'point') return
+    const o = a.p
+    const cpDeg = (this.cpAngle * 180) / Math.PI
+    const make = (f: number, deg: number) => this.makeEdit('scale', ids, { fu: f, fv: oneWay ? 1 : f, ox: o.x, oy: o.y, angle: deg })
+    const b: Answer = yield { prompt: 'Scale factor, or first reference point', want: 'point', from: o, accept: 'number' }
+    if (b.t === 'number') { if (b.v > 0) this.emit(make(b.v, cpDeg)); return }
+    if (b.t !== 'point') return
+    const r1 = Math.max(0.01, Math.hypot(b.p.x - o.x, b.p.y - o.y))
+    const deg = oneWay ? (Math.atan2(b.p.y - o.y, b.p.x - o.x) * 180) / Math.PI : cpDeg
+    const factor = (q: THREE.Vector3) => Math.max(0.01, Math.hypot(q.x - o.x, q.y - o.y) / r1)
+    const d: Answer = yield { prompt: 'Second reference point', want: 'point', from: o, accept: 'number', hover: (q) => { if (q) this.ghostEdit(make(factor(q), deg)) } }
+    this.clearGhost()
+    if (d.t === 'number') this.emit(make(d.v, deg))
+    else if (d.t === 'point') this.emit(make(factor(d.p), deg))
+  }
+
+  private *flowMirror(): Flow {
+    const ids = yield* this.getObjects('mirror')
+    if (!ids.length) return
+    let copy = 'Yes'
+    const options = () => [{ name: 'Copy', value: copy }]
+    let a: Answer
+    while (true) {
+      a = yield { prompt: 'Start of the mirror line', want: 'point', options: options(), optionKinds: { Copy: ['Yes', 'No'] } }
+      if (a.t === 'option') { copy = a.value; continue }
+      break
+    }
+    if (a.t !== 'point') return
+    const p0 = a.p
+    const edit = (q: THREE.Vector3, names?: string[]) => this.makeEdit('mirror', ids, { ax: p0.x, ay: p0.y, bx: q.x, by: q.y, copy: copy === 'Yes', new_ids: names ?? ids.map((_, i) => `ghost${i}`) })
+    const b: Answer = yield { prompt: 'End of the mirror line', want: 'point', from: p0, hover: (q) => { if (q && q.distanceTo(p0) > 0.01) this.ghostEdit(edit(q)) } }
+    this.clearGhost()
+    if (b.t === 'point') this.emit(edit(b.p, ids.map(() => this.freshId())))
+  }
+
+  private *flowStoreys(): Flow {
+    const ids = yield* this.getObjects('change')
+    if (!ids.length) return
+    const a: Answer = yield { prompt: 'Storeys', want: 'enter', accept: 'number', allowEnter: true }
+    if (a.t === 'number' && a.v >= 1) this.emit(this.makeEdit('storeys', ids, { floors: Math.round(a.v) }))
+  }
+
+  private *flowPushWall(): Flow {
+    this.clearSub()
+    let picked: SubPick | null = null
+    while (!picked) {
+      const a: Answer = yield { prompt: 'Click a wall or a roof in Perspective', want: 'point', bare: true, allowEnter: true }
+      if (a.t !== 'point') return
+      picked = this.lastClickFace
+      if (!picked) this.cb.onLog('Nothing there. Click a wall or a roof in Perspective')
+    }
+    const chosen = picked
+    queueMicrotask(() => this.showSub(chosen))
+  }
+
+  private get lastClickFace(): SubPick | null {
+    const v = this.active
+    if (!v || this.lastXY === null) return null
+    return this.pickFace(v, this.lastXY[0], this.lastXY[1])
+  }
+
+  private lastXY: [number, number] | null = null
+  private heldMasses: VMass[] | null = null
+
+  private *flowDistance(): Flow {
+    const a: Answer = yield { prompt: 'First point', want: 'point' }
+    if (a.t !== 'point') return
+    const b: Answer = yield { prompt: 'Second point', want: 'point', from: a.p, hover: (q) => { if (q) this.draftRing([[a.p.x, a.p.y], [q.x, q.y]], a.p.z) } }
+    this.clearDraft()
+    if (b.t === 'point') {
+      const d = a.p.clone().sub(b.p), c = this.toCP(b.p).sub(this.toCP(a.p))
+      this.cb.onLog(`Distance ${d.length().toFixed(3)} m (dx ${c.x.toFixed(3)}, dy ${c.y.toFixed(3)}, dz ${c.z.toFixed(3)})`)
+    }
+  }
+
+  private *flowDifference(): Flow {
+    const keep = yield* this.getObjects('cut')
+    if (!keep.length) return
+    this.select([])
+    const a: Answer = yield { prompt: 'Now select the masses to cut away, then Enter', want: 'pick', allowEnter: true }
+    if (a.t !== 'enter') return
+    const cutters = this.ids().filter((x) => !keep.includes(x))
+    if (!cutters.length) { this.cb.onLog('Nothing to cut with'); this.select(keep); return }
+    this.emit(this.makeEdit('difference', keep, { cutters }))
+    this.select([])
+  }
+
+  /** The value for a gumball handle that was clicked rather than dragged. */
+  private *flowHandleValue(mode: string): Flow {
+    const name = mode.split('-')[1]
+    const ids = this.ids()
+    const o = this.gumball.position.clone()
+    const label = mode === 'rotate-z' ? 'Angle in degrees' : mode === 'move-wall' ? 'Distance to push the wall (minus pulls it in)'
+      : mode === 'move-topz' || name === 'z' ? 'Storeys' : mode.startsWith('scale') ? 'Scale factor' : `Distance along ${name.toUpperCase()}`
+    const a: Answer = yield { prompt: label, want: 'enter', accept: 'number', allowEnter: true }
+    if (a.t !== 'number') return
+    const v = a.v
+    const axis = name === 'x' ? this.cpX : this.cpY
+    const s = this.sub
+    if (mode === 'rotate-z') this.emit(this.makeEdit('rotate', ids, { angle: v, ox: o.x, oy: o.y }))
+    else if (mode === 'move-wall' && s) { this.emit(this.makeEdit('wall', [s.id], { mx: s.mid.x, my: s.mid.y, nx: s.normal.x, ny: s.normal.y, distance: v })); this.clearSub() }
+    else if (mode === 'move-topz' && s) { this.emit(this.makeEdit('storeys', [s.id], { delta: Math.round(v) })); this.clearSub() }
+    else if (mode === 'move-z') this.emit(this.makeEdit('move', ids, { dx: 0, dy: 0, dstoreys: Math.round(v) }))
+    else if (mode === 'scale-z') this.emit(this.makeEdit('storeys', ids, { delta: Math.round(v) }))
+    else if (mode.startsWith('move')) { const d = axis.multiplyScalar(v); this.emit(this.makeEdit('move', ids, { dx: d.x, dy: d.y, dstoreys: 0 })) }
+    else if (v > 0) this.emit(this.makeEdit('scale', ids, { fu: name === 'x' ? v : 1, fv: name === 'y' ? v : 1, ox: o.x, oy: o.y, angle: (this.cpAngle * 180) / Math.PI }))
+  }
+
+  /** A spatial verb, one question at a time: pick the side or corner by pointing at it, change
+   * any value by typing or clicking it, watch the ghost, press Enter or click to apply. */
+  private *flowVerb(spec: VerbInfo): Flow {
+    const ids = yield* this.getObjects(spec.name, spec.multi ? 2 : 1)
+    if (!ids.length) return
+    const keys = Object.keys(spec.params)
+    const params: Record<string, number | string> = Object.fromEntries(keys.map((k) => [k, spec.params[k].default]))
+    const dirKey = keys.find((k) => k === 'corner' || k === 'side' || k === 'direction')
+    const kinds: Record<string, 'number' | string[]> = Object.fromEntries(keys.map((k) => {
+      const d = spec.params[k].default
+      if (typeof d === 'number') return [k, 'number']
+      if (k === 'corner') return [k, ['NE', 'NW', 'SW', 'SE']]
+      if (k === 'side' || k === 'direction') return [k, ['N', 'E', 'S', 'W']]
+      if (k === 'axis') return [k, ['long', 'short']]
+      return [k, [String(d)]]
+    }))
+    const centre = () => {
+      const ms = this.masses.filter((m) => ids.includes(m.id))
+      let x = 0, y = 0, n = 0
+      for (const m of ms) { const c = this.ringCentre(m.footprint[0]); x += c.x; y += c.y; n++ }
+      return new THREE.Vector3(x / Math.max(1, n), y / Math.max(1, n), 0)
+    }
+    const c0 = centre()
+    const dirOf = (q: THREE.Vector3) => {
+      const a = (Math.atan2(q.y - c0.y, q.x - c0.x) * 180) / Math.PI
+      const pool = dirKey === 'corner' ? DIRS8.filter(([n]) => n.length === 2) : DIRS8.filter(([n]) => n.length === 1)
+      let best = pool[0][0], bd = 1e9
+      for (const [n, deg] of pool) { const d = Math.abs(((a - deg + 540) % 360) - 180); if (d < bd) { bd = d; best = n } }
+      return best
+    }
+    const ghost = () => {
+      window.clearTimeout(this.ghostTimer)
+      const ticket = ++this.ghostTicket
+      this.ghostTimer = window.setTimeout(() => {
+        this.cb.previewVerb(spec.name, ids, { ...params }).then((ms) => { if (ms && ticket === this.ghostTicket && this.flow) this.drawGhost(ms) }, () => undefined)
+      }, 60)
+    }
+    ghost()
+    const typed = new Set<string>()
+    while (true) {
+      const options = keys.map((k) => ({ name: k, value: String(params[k]) }))
+      const a: Answer = yield {
+        prompt: `${spec.summary} ${dirKey ? 'Point at a ' + dirKey + ', click to apply' : 'Enter to apply'}`,
+        want: dirKey ? 'point' : 'enter', bare: true, allowEnter: true, accept: 'text', options, optionKinds: kinds,
+        hover: (q) => {
+          if (!dirKey || !q) return
+          const d = dirOf(q)
+          if (d !== params[dirKey]) { params[dirKey] = d; this.publishPromptOptions(keys, params); ghost() }
+        },
+      }
+      if (a.t === 'enter') break
+      if (a.t === 'point') {
+        if (dirKey) params[dirKey] = dirOf(a.p)
+        break
+      }
+      if (a.t === 'option') {
+        const n = Number(a.value)
+        params[a.name] = typeof spec.params[a.name].default === 'number' && !Number.isNaN(n) ? n : a.value
+        typed.add(a.name)
+        ghost()
+        continue
+      }
+      if (a.t === 'text') {
+        // Bare values fill in order: "NE" the corner, then numbers the next number not yet set.
+        const n = Number(a.s)
+        if (Number.isNaN(n)) {
+          const up = a.s.toUpperCase()
+          const k = keys.find((x) => Array.isArray(kinds[x]) && (kinds[x] as string[]).some((o) => o.toUpperCase() === up))
+          if (!k) { this.cb.onLog(`${a.s} is not one of this verb's values`); continue }
+          params[k] = (kinds[k] as string[]).find((o) => o.toUpperCase() === up)!
+          typed.add(k)
+        } else {
+          const k = keys.find((x) => kinds[x] === 'number' && !typed.has(x))
+          if (!k) { this.cb.onLog('All values are set; press Enter'); continue }
+          params[k] = n
+          typed.add(k)
+        }
+        if (typed.size === keys.length) break
+        ghost()
+      }
+    }
+    this.clearGhost()
+    this.emit(this.makeEdit('verb', ids, { verb: spec.name, ...params }))
+  }
+
+  private publishPromptOptions(keys: string[], params: Record<string, number | string>) {
+    const a = this.ask
+    if (!a) return
+    a.options = keys.map((k) => ({ name: k, value: String(params[k]) }))
+    this.publishPrompt()
+  }
+}
+
+function planSign(r: Ring) {
+  let a = 0
+  for (let i = 0; i < r.length - 1; i++) a += r[i][0] * r[i + 1][1] - r[i + 1][0] * r[i][1]
+  return a
+}
+
+function closeCcw(ring: Ring): Ring {
+  const pts = ring.slice()
+  if (pts.length > 1 && pts[0][0] === pts.at(-1)![0] && pts[0][1] === pts.at(-1)![1]) pts.pop()
+  let a = 0
+  for (let i = 0; i < pts.length; i++) { const [x1, y1] = pts[i], [x2, y2] = pts[(i + 1) % pts.length]; a += x1 * y2 - x2 * y1 }
+  if (a < 0) pts.reverse()
+  return [...pts, pts[0]]
+}
+
+function distToSeg(px: number, py: number, a: number[], b: number[]) {
+  const dx = b[0] - a[0], dy = b[1] - a[1]
+  const L2 = dx * dx + dy * dy
+  const t = L2 ? Math.max(0, Math.min(1, ((px - a[0]) * dx + (py - a[1]) * dy) / L2)) : 0
+  return Math.hypot(a[0] + t * dx - px, a[1] + t * dy - py)
+}
+
+function segCross(s: Seg, u: Seg): THREE.Vector3 | null {
+  const r = s.b.clone().sub(s.a), q = u.b.clone().sub(u.a)
+  const d = r.x * q.y - r.y * q.x
+  if (Math.abs(d) < 1e-9) return null
+  const wx = u.a.x - s.a.x, wy = u.a.y - s.a.y
+  const t = (wx * q.y - wy * q.x) / d, v = (wx * r.y - wy * r.x) / d
+  // Strictly inside both: a shared end is already an End snap.
+  if (t <= 1e-6 || t >= 1 - 1e-6 || v <= 1e-6 || v >= 1 - 1e-6) return null
+  return s.a.clone().add(r.multiplyScalar(t))
 }

@@ -75,3 +75,52 @@ stepped version and says so.
 Structure is a fourth study keyed on geometry and the few brief values it reads (system, floor
 height, services zone, clear height, net to gross). Climate rules read a hashed subset of the
 weather-file summary. Changing the structural system reruns only structure (eval E8).
+
+## D15. No geometry kernel; nothing borrowed as code from hackathon projects (30 Oct 2026)
+The user asked not to write a kernel from scratch and to see whether AECtech hackathon projects
+could be borrowed. Checked the AECtech hackathon archive (2015 to 2026) and the licences of the
+closest candidates.
+
+| Project | Licence | What it is | Decision |
+|---|---|---|---|
+| Rhino Anywhere (NYC 2023) | MIT | Streams a running Rhino over WebRTC, sends commands | No. Needs a licensed Rhino for every viewer, and its authors call it a proof of concept. The real answer for Rhino users is our dockable panel. |
+| GHModifiers, "grass(grass(grass(hopper)))" (London 2026) | none stated | Blender-style modifier stack for Grasshopper | The idea only, not its code: it has no licence, and it is C# inside Rhino. Our edit list (D16) is the same idea. |
+| UpZone (NYC 2024) | none stated | NYC zoning volume via an LLM and Grasshopper | No. No licence, needs paid services, and we already read the text ourselves. |
+| CloudHopper (NYC 2025) | not clear | Grasshopper in the cloud | No. Different problem. |
+| Monkeys on Keyboards (Boston 2025) | none stated | Collaborative 3D canvas | No. No licence. |
+| Hackuble (UK 2021) | not checked | Browser generative modelling running C# | No. Runs user scripts; does not give Rhino-style modelling. |
+
+No licence means no right to reuse, so those were ruled out whatever their quality. For a kernel,
+the free candidates are Manifold (Apache-2.0), replicad and OpenCascade.js. None is needed yet:
+a mass is a plan pushed up between two heights, Shapely does the plan sums on the server, and
+every metric stays exact. A mesh or B-rep kernel would make those metrics approximate and add
+megabytes to the page, to gain sloped and twisted solids we cannot yet measure. Chili3D is
+AGPL-3.0 and xeokit is AGPL too, so both are out. Add Manifold when a sloped verb is worth its cost.
+
+Fonts: Geist Sans and Geist Mono, OFL-1.1, through Fontsource.
+
+## D16. An option is a recipe plus edits (30 Oct 2026)
+The user reported that regenerating to reduce the floor height removed the verbs. The cause was
+in the model: a verb saved only its result, as an option with no recipe. Now each change is a
+step (`contracts.Edit`) and `edits.compose` builds an option as recipe, then edits in order, then
+locks. Consequences:
+- Changing storeys, depth, floor height or the fill target plays the edits again.
+- Heights in edits are storeys, so they follow the floor height.
+- A step that can no longer apply is skipped and says why; a brand-new edit that cannot apply is
+  refused, because the designer is looking at it.
+- Undo walks whole options, so it is exact and covers sliders, verbs and drags alike.
+- Repair keeps the edits: it changes the recipe underneath them.
+- Family "fill" joins "court" and "bars", so a fill can be edited and refilled. Hand-saved
+  options from before this have only their result, which becomes their starting point.
+- Locks apply last. Old edits still play for a locked mass, so what they made elsewhere is rebuilt.
+  New edits may not target it.
+
+## D17. Slow studies follow an edit instead of holding it up (30 Oct 2026)
+Timing a small edit: 4 ms geometry, 75 ms metrics, about 700 ms sun study. So an edit now answers
+after geometry, metrics and structure, and the sun study and the strategies run when the
+designer pauses. A slider previews without saving, and saves on release. The viewport shows an
+edit at once and redraws only masses that changed. Anything that needs every study (the
+comparison, the sheet, opening an option) still gets them, because reading an option runs what
+is missing. A brief change reruns only the options in view; others say they are stale until
+opened. Stale history no longer keeps its bulky data (one project had reached 18 MB).
+

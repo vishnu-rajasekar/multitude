@@ -1,11 +1,13 @@
 # Multitude status
 
-**Updated:** 29 October 2026, about 04:00 GMT (review round 5 addressed), by Claude (Claude Code, Opus 5.5).
+**Updated:** 30 October 2026, by Claude (Claude Code, Opus 5.5).
 **Branch:** `main` in the project's own git repo (local only, nothing pushed).
 **Deadline:** application on 31 October 2026. Scope is a convincing pilot, not a complete product.
 **Phase:** the user reviewed the workflow chart and agreed the plan. The app is now six pages by
 use case, with citywide site search, zoning from the Zoning Resolution, a Rhino-like viewport,
-spatial verbs, a weather file and a structure screen. Codex review round 4 found 22 defects; all were reproduced and fixed (see `docs/reviews/2026-10-28-response.md`).
+spatial verbs, a weather file and a structure screen. On 30 Oct the modelling was rebuilt at the
+user's request: an option is now a recipe plus replayable edits, the viewport works through
+Rhino-style commands, and the look follows Rayon, with folding trays.
 
 ## What exists and was checked
 
@@ -15,11 +17,11 @@ spatial verbs, a weather file and a structure screen. Codex review round 4 found
 | Site (MT-17) | Dark citywide map (OpenFreeMap), 585 vacant R6/R7 lots, filters and search; first pick downloads a site pack with sources. | browser check; `data/city/` |
 | Rules (MT-18) | R6/R7 limits from ZR text (FAR, base and max height, per-edge setbacks, rear yard, coverage), wide-street portions, standard or affordable track, 3D envelope, "not encoded" list. | `test_zoning.py` (8 hand-worked lots); envelope check in metrics |
 | Brief (MT-19) | Target floor area slider under the zoning maximum; programme values with where they came from. | browser check |
-| Design (MT-20, MT-21) | Rhino-like viewport (four views, navigation, window/crossing selection, gumball, snaps, command line); hand edits and 10 spatial verbs become options with every study; recipes, explore, repair, locks. | `test_manual.py`, `test_verbs.py`; browser check draws a box and runs a notch |
+| Design (MT-20, 21, 28-32) | Rhino-style viewport: four views, navigation, window/crossing selection, gumball (click a handle to type), command line with autocomplete, prompts and options, repeat on Enter or right-click, typed points, grid snap on a plane lined up with the lot, named object snaps, push a wall. 10 verbs ask their questions in the command line with a ghost. Every change is an edit in the History tray; rebuilding plays them again. | `test_edits.py`, `test_verbs.py`, evals E10, E11; browser check drags with the mouse |
 | Evaluate (MT-23, MT-24) | Climate (TMY3 JFK: degree days, daily range, cool nights, ventilation hours, wind; sun on ground), facade (wall sun by facing, 4 rules), structure (spans, depth, clear height, cores, cantilevers). | `test_climate.py`, `test_structure.py`; eval E8 6/6 |
 | Decide | Comparison table, decision sheet, Rhino bake, and .3dm / .glb written in the browser. | `test_sheet.py`; browser check downloads both files and reads the .3dm back with rhino3dm (metres, masses with storeys) |
 | Study graph | Four studies, each keyed on exactly what it reads. | E8 6/6 (incl. structural system change reruns only structure) |
-| Harness | `scripts/check.sh` (lint, version discipline, 100 tests, contract drift, web build, 9 evals; `--ui` walks all six pages with hard assertions); pre-commit hook. | hook blocked a long-line commit this session |
+| Harness | `scripts/check.sh` (lint, version discipline, 138 tests, contract drift, web build, 11 evals; `--ui` walks all six pages with hard assertions); pre-commit hook. | hook blocked a long-line commit this session |
 | Rhino (MT-11, MT-12) | Python client; C# dockable panel hosting the app. | rebuilt plugin still needs a live retest after a Rhino restart |
 
 ## Bugs found and fixed this session
@@ -38,15 +40,17 @@ spatial verbs, a weather file and a structure screen. Codex review round 4 found
   towers, through-lot yards, overlays, special districts and MIH areas not encoded.
 - The fill recipe starts from the envelope and meets the target; the court and bar recipes do
   not aim at the target (they remain for exploring and repair).
-- Verbs: straight extrusions only (no skew, twist, bend, smooth taper).
+- Verbs: straight extrusions only (no skew, twist, bend, smooth taper). No kernel, on purpose (D15).
+- An edit that targets a mass the recipe no longer makes is skipped and says why; it does not
+  find a replacement mass. Switching family usually skips edits for that reason.
 - Structure and climate rules are rules of thumb; no energy, daylight or wind comfort model.
 - Rhino: the rebuilt plugin (undo, document targeting, holes) is not yet tested live.
-- The viewport has no automated test of mouse dragging (gumball); the browser check covers
-  typed commands, selection by command and the four views.
+- Scale along an axis in the browser check is by typing; dragging is tested for move and push wall.
+- Mac trackpad gestures (two fingers orbit, pinch zooms) are written but untested on a real trackpad.
 - No user testing.
 
 ## Next actions
 
-1. Review loop stopped after round 8 (no new serious defect). Cached results are now keyed on the code they run (`codeprint.py`).
-2. Retest the Rhino panel (user).
-4. Case study draft for the application; designers try the demo task.
+1. Review of the 30 Oct modelling work (round 9).
+2. Retest the Rhino panel (user): the page inside it changed too.
+3. Case study for the application; designers try the demo task.

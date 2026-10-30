@@ -24,7 +24,8 @@ from shapely.geometry import box
 from shapely.ops import unary_union
 
 from multitude import service
-from multitude.contracts import Brief, DesignParams
+from multitude.contracts import Brief, DesignParams, Edit
+from multitude.edits import compose
 from multitude.geometry import polygons, to_polygon
 from multitude.grammar import generate
 from multitude.metrics import run_metrics
@@ -374,10 +375,110 @@ def e9():
     )
 
 
+# ---------------------------------------------------------------- E10 edits survive a rebuild
+def _edit(i, kind, targets, **params):
+    return Edit(id=f"eval-{i}", kind=kind, targets=targets, params=params)
+
+
+def e10():
+    """The designer's complaint: regenerating threw the verbs away. Every edit must stay listed
+    after a recipe change, and nearly all must still apply; the rest must say why not."""
+
+    kept = applied = total = same = rebuilds = 0
+    for bbl in SITES:
+        p = service.create_project("eval", bbl)
+        base = DesignParams(family="court", floors=5, depth_m=10)
+        a, _ = service.generate_option(p.id, base, defer=True)
+        if not a.generated:
+            continue
+        ids = [m.id for m in a.masses]
+        edits = [
+            _edit(1, "verb", ids[:1], verb="notch", corner="NE", storeys=2),
+            _edit(2, "verb", ids[1:2], verb="carve", side="S", depth=3.0, storeys=1),
+            _edit(3, "move", ids[2:3], dx=1.0, dy=0.0),
+            _edit(4, "storeys", ids[3:4], floors=3),
+        ]
+        changes = [{"floors": 4}, {"floors": 6}, {"floors": 3}, {"depth_m": 9.0},
+                   {"depth_m": 11.0}]
+        for ch in changes:
+            prm = base.model_copy(update=ch)
+            o, _ = service.generate_option(p.id, prm, [], a.id, edits, defer=True)
+            again = compose(bbl, site_polygon(bbl), p.brief, p.zoning, prm, edits, [], a)
+            same += o.geometry_hash == again.geometry_hash
+            rebuilds += 1
+            log = [t for t in o.trace if t.op.startswith("edit:")]
+            kept += len(o.edits) == len(edits)
+            total += len(log)
+            applied += sum(t.applied for t in log)
+        service.update_brief(p.id, p.brief.model_copy(update={"floor_to_floor_m": 3.3}))
+        o, _ = service.generate_option(p.id, base, [], a.id, edits, defer=True)
+        again = compose(bbl, site_polygon(bbl), service.get(p.id).brief, p.zoning, base, edits, [],
+                        a)
+        same += o.geometry_hash == again.geometry_hash
+        log = [t for t in o.trace if t.op.startswith("edit:")]
+        kept += len(o.edits) == len(edits)
+        total += len(log)
+        applied += sum(t.applied for t in log)
+        rebuilds += 1
+    share = applied / total if total else 0
+    ok = kept == rebuilds and same == rebuilds and share >= 0.9
+    record(
+        "E10",
+        "Edits survive a change of recipe or floor height",
+        "edits still applying after a rebuild",
+        f"{share:.0%}",
+        ">= 90%, all listed, same every time",
+        ok,
+        f"{rebuilds} rebuilds on {len(SITES)} lots (storeys, depth, floor height); {applied} of "
+        f"{total} edits applied; the edit list kept in {kept} of {rebuilds}; same geometry on "
+        f"repeat in {same} of {rebuilds}. Any edit not applied says why in the trace.",
+    )
+
+
+# ---------------------------------------------------------------- E11 a small edit is quick
+def e11(n=15):
+    """A small edit used to wait for every study. Time what the designer actually waits for."""
+    import statistics
+    from functools import partial
+
+    p = service.create_project("eval", SITES[0])
+    base = DesignParams(family="court", floors=5, depth_m=10)
+    a, _ = service.generate_option(p.id, base)
+    wing = a.masses[0].id
+
+    def timed(fn):
+        t = time.perf_counter()
+        out = fn()
+        return (time.perf_counter() - t) * 1000, out
+
+    shown, quick, full, preview = a, [], [], []
+    for i in range(n):
+        e = _edit(100 + i, "move", [wing], dx=0.25 * (i + 1))
+        took, (next_shown, _) = timed(partial(service.add_edit, p.id, shown.id, e, defer=True))
+        quick.append(took)
+        prm = base.model_copy(update={"floors": 3 + i % 3})
+        preview.append(timed(partial(service.preview_option, p.id, prm, [], a.id, []))[0])
+        full.append(timed(partial(service.ensure_studies, p.id, next_shown.id))[0])
+        shown = next_shown
+    med = statistics.median
+    ok = med(quick) < 250 and med(preview) < 150
+    record(
+        "E11",
+        "A small edit does not wait for the slow studies",
+        "median wait for an edit",
+        f"{med(quick):.0f} ms",
+        "< 250 ms (slider preview < 150 ms)",
+        ok,
+        f"{n} moves on a court option: edit {med(quick):.0f} ms, slider preview "
+        f"{med(preview):.0f} ms; the studies that follow take {med(full):.0f} ms more, in the "
+        "background. Before this split the designer waited for all of it.",
+    )
+
+
 def main():
     service.PROJECTS_DIR = HERE / ".eval_projects"  # keep eval projects out of data/
     t0 = time.perf_counter()
-    for fn in (e1, e2, e3, e4, e5, e6, e7, e8, e9):
+    for fn in (e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11):
         try:
             fn()
         except Exception as e:  # an eval that crashes is a failure, not a skip

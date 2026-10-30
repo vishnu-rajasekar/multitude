@@ -8,14 +8,13 @@ import {
   type ClimateSummary, type LocalSite, type VerbSpec, type ZoningView,
 } from './api'
 import { rhinoHost, sendToHost } from './bridge'
-import type { Brief, DesignParams, Mass, RefreshInfo } from './contract/types'
+import type { Brief, Check, DesignParams, Edit, Mass, Metric, RefreshInfo } from './contract/types'
 
 export const DEFAULT_PARAMS: DesignParams = {
   family: 'court', floors: 5, depth_m: 10, edge_offset_m: 0, passage_side: null, passage_width_m: 6,
   step_side: null, step_floors: 2, bar_axis: 'east_west', connector: false,
 }
 
-export type Intent = 'explore' | 'develop'
 export type Page = 'site' | 'rules' | 'brief' | 'design' | 'evaluate' | 'decide'
 export const PAGES: { id: Page; label: string; use: string }[] = [
   { id: 'site', label: 'Site', use: 'Find a lot' },
@@ -40,6 +39,13 @@ function writeUrl(page: Page, pid: string | null) {
   window.history.replaceState(null, '', `${window.location.pathname}?${q.toString()}#${page}`)
 }
 
+/** The server's reason, without the request details around it. */
+function friendly(e: unknown): string {
+  const m = (e as Error).message
+  const j = m.match(/\{"detail":"(.*)"\}$/)
+  return j ? j[1] : m
+}
+
 export function useStudy() {
   const [page, setPageState] = useState<Page>(readUrl().page)
   const [city, setCity] = useState<Fc | null>(null)
@@ -52,13 +58,16 @@ export function useStudy() {
   const [local, setLocal] = useState<LocalSite | null>(null)
   const [verbs, setVerbs] = useState<VerbSpec[]>([])
   const [climate, setClimate] = useState<ClimateSummary | null>(null)
-  // Bumped when a different option is loaded (not on hand edits), so viewport undo restarts.
-  const [epoch, setEpoch] = useState(0)
+  // Masses and quick numbers while a slider moves, before anything is saved.
+  const [draft, setDraft] = useState<{ masses: Mass[]; metrics?: Metric[]; checks?: Check[] } | null>(null)
+  // Bumped when the server refuses an edit, so the viewport puts back what it showed too early.
+  const [resync, setResync] = useState(0)
+  const [undoState, setUndoState] = useState({ past: 0, future: 0 })
+  const [saving, setSaving] = useState(false)
   const [pid, setPid] = useState<string | null>(null)
   const [brief, setBrief] = useState<Brief | null>(null)
   const [savedBrief, setSavedBrief] = useState('')
   const [params, setParams] = useState<DesignParams>(DEFAULT_PARAMS)
-  const [mode, setMode] = useState<Intent>('explore')
   const [view, setView] = useState<OptionView | null>(null)
   const [locks, setLocks] = useState<string[]>([])
   const [selectedMass, setSelectedMass] = useState<string | null>(null)
@@ -82,6 +91,10 @@ export function useStudy() {
   const rev = useRef(0)
   const pending = useRef(0)
   useEffect(() => { viewRef.current = view }, [view])
+  const locksRef = useRef<string[]>([])
+  useEffect(() => { locksRef.current = locks }, [locks])
+  const compareRef = useRef<OptionView[]>([])
+  useEffect(() => { compareRef.current = compare }, [compare])
   /** Show an option. The revision advances here, synchronously, not in an effect after React
    * renders, so a brief refresh started earlier can always tell it has been overtaken
    * (review round 6). */
@@ -89,6 +102,62 @@ export function useStudy() {
   const track = async <T,>(p: Promise<T>): Promise<T> => {
     pending.current++
     try { return await p } finally { pending.current-- }
+  }
+
+  // Undo walks the options as they were shown: each is kept whole, so stepping back is exact and
+  // covers everything alike, whether a slider, a verb or a drag made the change.
+  const past = useRef<string[]>([])
+  const future = useRef<string[]>([])
+  const syncUndo = () => setUndoState({ past: past.current.length, future: future.current.length })
+
+  // Edits run one at a time, each on the result of the one before. Otherwise two quick moves would
+  // both start from the same option and the second would lose the first.
+  const queue = useRef<Promise<unknown>>(Promise.resolve())
+  const inQueue = useRef(0)
+  const enqueue = <T,>(fn: () => Promise<T>): Promise<T> => {
+    inQueue.current++
+    setSaving(true)
+    const next = queue.current.then(fn, fn)
+    const done = () => { inQueue.current--; if (!inQueue.current) setSaving(false) }
+    queue.current = next.then(done, done)
+    return next
+  }
+
+  // The slow studies follow an edit: they start once the designer pauses, one run at a time, for
+  // the option then on show. Modelling never waits for them.
+  const studyTimer = useRef(0)
+  const studyRunning = useRef(false)
+  const studySoon = (delay = 500) => {
+    window.clearTimeout(studyTimer.current)
+    studyTimer.current = window.setTimeout(runStudies, delay)
+  }
+  const runStudies = async () => {
+    const p = pidRef.current, shown = viewRef.current
+    if (!p || !shown?.pending?.length) return
+    if (studyRunning.current || inQueue.current) { studySoon(300); return }
+    studyRunning.current = true
+    try {
+      const v = await api.studies(p, shown.option.id)
+      if (viewRef.current?.option.id === shown.option.id && current(p)) {
+        viewRef.current = v
+        setView(v)
+      }
+      setCompare((cs) => cs.map((c) => (c.option.id === v.option.id ? v : c)))
+    } catch (e) {
+      setError(`studies: ${(e as Error).message}`)
+    } finally {
+      studyRunning.current = false
+    }
+    if (viewRef.current?.pending?.length && viewRef.current.option.id !== shown.option.id) studySoon()
+  }
+
+  /** Show the result of a change: it joins the undo history and its slow studies get scheduled. */
+  const adopt = (v: OptionView, history = true) => {
+    const prev = viewRef.current?.option.id
+    if (history && prev && prev !== v.option.id) { past.current.push(prev); future.current = []; syncUndo() }
+    install(v); setDraft(null); setLocks(v.option.locks); setRepair(null); setParams(v.option.params)
+    setCompare((cs) => cs.map((c) => (c.option.id === v.option.id ? v : c)))
+    studySoon()
   }
 
   const go = useCallback((p: Page) => { setPageState(p); writeUrl(p, pidRef.current) }, [])
@@ -99,8 +168,9 @@ export function useStudy() {
   }, [])
 
   const resetStudy = () => {
-    install(null); setCompare([]); setLocks([]); setExplore(null); setRepair(null)
-    setMode('explore'); setBriefRefresh(null); setSelectedMass(null); setParams(DEFAULT_PARAMS)
+    install(null); setCompare([]); setLocks([]); setExplore(null); setRepair(null); setDraft(null)
+    setBriefRefresh(null); setSelectedMass(null); setParams(DEFAULT_PARAMS)
+    past.current = []; future.current = []; syncUndo()
   }
 
   /** Look at a lot before starting a study on it: fetches its surroundings and zoning. */
@@ -120,7 +190,7 @@ export function useStudy() {
     const loc = await api.local(bbl)
     if (ticket !== latest.current) return
     live.current = p.id; setPid(p.id); setSite(s); setZoning(s.zoning); setLocal(loc)
-    setBrief(p.brief); setSavedBrief(JSON.stringify(p.brief)); setEpoch((n) => n + 1)
+    setBrief(p.brief); setSavedBrief(JSON.stringify(p.brief))
     setPageState('rules'); writeUrl('rules', p.id)
   }), [run, previewSite])
 
@@ -136,7 +206,7 @@ export function useStudy() {
     ])
     const [z, loc] = await Promise.all([api.zoning(p.site_bbl, p.brief.housing_track), api.local(p.site_bbl)])
     if (ticket !== latest.current) return
-    live.current = id; setPid(id); setSite(s); setZoning(z); setLocal(loc); setEpoch((n) => n + 1)
+    live.current = id; setPid(id); setSite(s); setZoning(z); setLocal(loc)
     setBrief(p.brief); setSavedBrief(JSON.stringify(p.brief)); setCompare(views)
     if (sel) { install(sel); setParams(sel.option.params); setLocks(sel.option.locks) }
     const pg = toPage ?? readUrl().page
@@ -152,40 +222,159 @@ export function useStudy() {
     })
   }, [run, openProject])
 
-  const generate = (p: DesignParams = params, intent: Intent = mode) => pid && run('generating', async () => {
+  /** Build from a recipe. `keepEdits` plays this option's edits on the new base; without it the
+   * option starts clean, which is what a pick from Explore means. */
+  const generate = (p: DesignParams = params, keepEdits = true) => pid && enqueue(async () => {
     const ticket = ++choice.current
-    const develop = intent === 'develop' && view
-    const v = await track(api.generate(pid, p, develop ? locks : [], develop ? view.option.id : null))
-    if (!current(pid) || ticket !== choice.current) return
-    install(v); setSelectedMass(null); setRepair(null); setParams(p); setEpoch((n) => n + 1)
-    setLocks(v.option.masses.filter((m) => m.locked).map((m) => m.id))
-    setCompare((cs) => cs.map((c) => (c.option.id === v.option.id ? v : c)))
+    const shown = viewRef.current
+    const keep = keepEdits && shown ? shown : null
+    try {
+      const v = await track(api.generate(pid, p, keep ? locks : [], keep ? keep.option.id : null, keep ? keep.option.edits ?? [] : []))
+      if (!current(pid) || ticket !== choice.current) return
+      setSelectedMass(null)
+      adopt(v)
+    } catch (e) { setError(`building: ${(e as Error).message}`); setDraft(null) }
   })
 
-  const applyBrief = (next: Brief = brief!) => pid && run('updating brief', async () => {
+  // Sliders: the masses and quick numbers follow the hand, nothing is saved until it lets go.
+  const previewWanted = useRef<DesignParams | null>(null)
+  const previewRunning = useRef(false)
+  const previewTicket = useRef(0)
+  const previewParams = (p: DesignParams) => {
+    setParams(p)
+    if (!pid) return
+    previewWanted.current = p
+    if (previewRunning.current) return
+    previewRunning.current = true
+    const ticket = previewTicket.current
+    const loop = async () => {
+      try {
+        while (previewWanted.current) {
+          const next = previewWanted.current
+          previewWanted.current = null
+          const shown = viewRef.current
+          const r = await api.preview(pid, next, shown ? locks : [], shown?.option.id ?? null, shown?.option.edits ?? [])
+          if (ticket === previewTicket.current) setDraft({ masses: r.masses, metrics: r.metrics, checks: r.checks })
+        }
+      } catch (e) { setError(`preview: ${(e as Error).message}`) } finally { previewRunning.current = false }
+    }
+    void loop()
+  }
+  /** The hand has let go: keep what the slider shows. */
+  const commitParams = (p: DesignParams = params) => {
+    previewTicket.current++
+    previewWanted.current = null
+    return generate(p, true)
+  }
+
+  /** One new edit from the viewport. */
+  const addEdit = (edit: Edit) => pid && enqueue(async () => {
+    const ticket = ++choice.current
+    try {
+      const v = await track(api.addEdit(pid, viewRef.current?.option.id ?? null, edit, locksRef.current))
+      if (!current(pid) || ticket !== choice.current) return
+      adopt(v)
+    } catch (e) {
+      setError(friendly(e))
+      setResync((n) => n + 1)
+    }
+  })
+
+  /** Change the list of edits itself: switch one off, change a value, take one out, reorder. */
+  const setEdits = (edits: Edit[]) => pid && enqueue(async () => {
+    const shown = viewRef.current
+    if (!shown) return
+    const ticket = ++choice.current
+    try {
+      const v = await track(api.generate(pid, shown.option.params, locksRef.current, shown.option.id, edits))
+      if (!current(pid) || ticket !== choice.current) return
+      adopt(v)
+    } catch (e) { setError(friendly(e)); setResync((n) => n + 1) }
+  })
+
+  const stepTo = async (oid: string) => {
+    if (!pid) return
+    const ticket = ++choice.current
+    const v = await track(api.optionNow(pid, oid))
+    await api.select(pid, oid)
+    if (!current(pid) || ticket !== choice.current) return
+    adopt(v, false)
+  }
+  const undo = () => pid && enqueue(async () => {
+    const prev = past.current.pop()
+    if (!prev || !viewRef.current) { setError('Nothing to undo'); return }
+    future.current.push(viewRef.current.option.id)
+    syncUndo()
+    await stepTo(prev)
+  })
+  const redo = () => pid && enqueue(async () => {
+    const next = future.current.pop()
+    if (!next || !viewRef.current) { setError('Nothing to redo'); return }
+    past.current.push(viewRef.current.option.id)
+    syncUndo()
+    await stepTo(next)
+  })
+
+  const applyBrief = (next: Brief = brief!) => pid && run('updating brief', () => enqueue(async () => {
     const info = await api.updateBrief(pid, next)
     const pv = await api.project(pid)
-    // Refresh whatever option is shown when the response arrives, and install it only if no
-    // newer choice or edit happened meanwhile (review round 4: an old brief response replaced
-    // a newer hand edit).
-    const ticket = choice.current
-    const shown = viewRef.current
-    const seen = rev.current
-    const v = shown ? await api.option(pid, shown.option.id) : null
-    const cs = await Promise.all(compare.map((c) => api.option(pid, c.option.id)))
     const z = site ? await api.zoning(site.site.bbl, pv.project.brief.housing_track) : null
     if (!current(pid)) return
     setBrief(pv.project.brief); setSavedBrief(JSON.stringify(pv.project.brief)); setBriefRefresh(info)
     if (z) setZoning(z)
-    if (ticket !== choice.current || pending.current > 0 || seen !== rev.current) return
-    install(v); setCompare(cs)
-  })
+    // The recipe and edits read the brief, so the shown option is rebuilt from them if it changed.
+    // Options in the comparison stay as they were and say they are out of date.
+    const shown = viewRef.current
+    if (shown) {
+      const fresh = await api.optionNow(pid, shown.option.id)
+      const v = fresh.freshness.geometry === 'stale' ? await track(api.rebuild(pid, shown.option.id)) : fresh
+      if (current(pid) && shown.option.id === viewRef.current?.option.id) adopt(v)
+    }
+    const cs = await Promise.all(compareRef.current.map((c) => api.optionNow(pid, c.option.id)))
+    if (current(pid)) setCompare(cs)
+  }))
+
+  /** Floor height from the Design page: the model follows the hand, the brief changes on release. */
+  const previewFloorHeight = (ftf: number) => {
+    if (!brief) return
+    setBrief({ ...brief, floor_to_floor_m: ftf })
+    const shown = viewRef.current
+    if (!shown) return
+    setDraft({
+      masses: shown.option.masses.map((m) => {
+        if (m.locked || !m.floors) return m
+        const old = m.height_m / m.floors
+        return { ...m, height_m: m.floors * ftf, base_m: (m.base_m / old) * ftf }
+      }),
+    })
+  }
 
   const setTrack = (t: Track) => brief && applyBrief({ ...brief, housing_track: t })
 
+  /** Locks are part of the option: saved at once, so they are there after a reload, and undoable. */
+  const saveLocks = (next: string[]) => {
+    setLocks(next)
+    locksRef.current = next
+    if (!pid) return
+    void enqueue(async () => {
+      const shown = viewRef.current
+      if (!shown) return
+      const ticket = ++choice.current
+      try {
+        const v = await track(api.generate(pid, shown.option.params, next, shown.option.id, shown.option.edits ?? []))
+        if (!current(pid) || ticket !== choice.current) return
+        adopt(v)
+      } catch (e) { setError(friendly(e)); setResync((n) => n + 1) }
+    })
+  }
   const toggleLock = (id: string) => {
-    setLocks((ls) => (ls.includes(id) ? ls.filter((x) => x !== id) : [...ls, id]))
-    setMode('develop')
+    const ls = locksRef.current
+    saveLocks(ls.includes(id) ? ls.filter((x) => x !== id) : [...ls, id])
+  }
+  const lockMasses = (ids: string[] | 'all', locked: boolean) => {
+    const ls = locksRef.current
+    if (ids === 'all') saveLocks(locked ? ls : [])
+    else saveLocks(locked ? [...new Set([...ls, ...ids])] : ls.filter((x) => !ids.includes(x)))
   }
 
   const saveCompare = (next: OptionView[]) => pid && run('saving', async () => {
@@ -193,40 +382,33 @@ export function useStudy() {
     await api.compare(pid, next.map((c) => c.option.id))
   })
 
-  const pin = () => view && saveCompare([...compare.filter((c) => c.option.id !== view.option.id), view].slice(-4))
-
-  const openOption = (id: string) => pid && run('opening option', async () => {
-    const ticket = ++choice.current
-    const v = await track(api.option(pid, id))
-    if (!current(pid) || ticket !== choice.current) return
-    await track(api.select(pid, id))
-    if (!current(pid) || ticket !== choice.current) return
-    install(v); setParams(v.option.params); setLocks(v.option.locks); setEpoch((n) => n + 1)
+  // The comparison shows every study, so an option joins it with its studies finished.
+  const pin = () => view && pid && run('adding to comparison', async () => {
+    const full = await api.option(pid, view.option.id)
+    const next = [...compare.filter((c) => c.option.id !== view.option.id), full].slice(-4)
+    setCompare(next)
+    if (viewRef.current?.option.id === full.option.id) { viewRef.current = full; setView(full) }
+    await api.compare(pid, next.map((c) => c.option.id))
   })
 
-  /** Save masses edited by hand in the viewport as a new option (studies rerun on the server). */
-  const manualEdit = (masses: Mass[], note: string) => pid && run('saving edit', async () => {
+  const openOption = (id: string) => pid && enqueue(async () => {
     const ticket = ++choice.current
-    const v = await track(api.manual(pid, masses, view?.option.id ?? null, note))
-    if (!current(pid) || ticket !== choice.current) return
-    install(v); setLocks(v.option.locks); setRepair(null); setMode('develop')
-  })
-
-  /** Apply a spatial verb to masses of the shown option; the result is a new option. */
-  const applyVerb = (verb: string, targets: string[], params: Record<string, number | string>) => pid && view && run(verb, async () => {
-    const ticket = ++choice.current
-    const v = await track(api.applyVerb(pid, view.option.id, verb, targets, params, locks))
-    if (!current(pid) || ticket !== choice.current) return
-    install(v); setLocks(v.option.locks); setRepair(null); setMode('develop')
+    try {
+      const v = await track(api.optionNow(pid, id))
+      if (!current(pid) || ticket !== choice.current) return
+      await track(api.select(pid, id))
+      if (!current(pid) || ticket !== choice.current) return
+      adopt(v)
+    } catch (e) { setError(`opening option: ${(e as Error).message}`) }
   })
 
   /** Fill the zoning envelope to the brief's target floor area (server recipe). */
-  const fillEnvelope = () => pid && run('filling the envelope', async () => {
+  const fillEnvelope = () => pid && run('filling the envelope', () => enqueue(async () => {
     const ticket = ++choice.current
     const v = await track(api.fill(pid))
     if (!current(pid) || ticket !== choice.current) return
-    install(v); setLocks(v.option.locks); setRepair(null); setMode('develop'); setEpoch((n) => n + 1)
-  })
+    adopt(v)
+  }))
 
   const runExplore = () => pid && run('exploring', async () => {
     const r = await api.explore(pid, 40, 1)
@@ -252,9 +434,9 @@ export function useStudy() {
 
   return {
     page, go, city, saved, refreshSaved, previewSite, site, zoning, pid, brief, setBrief, savedBrief, params, setParams,
-    mode, setMode, view, locks, selectedMass, setSelectedMass, explore, compare, repair, briefRefresh,
+    view, locks, draft, resync, undo, redo, undoState, saving, addEdit, setEdits, previewParams, commitParams, previewFloorHeight, lockMasses, selectedMass, setSelectedMass, explore, compare, repair, briefRefresh,
     busy, error, setError, preview, startStudy, openProject, generate, applyBrief, setTrack, toggleLock,
-    saveCompare, pin, openOption, manualEdit, applyVerb, fillEnvelope, verbs, climate, local, epoch, runExplore, runRepair, rhino, sheet, rhinoHost,
+    saveCompare, pin, openOption, fillEnvelope, verbs, climate, local, runExplore, runRepair, rhino, sheet, rhinoHost,
   }
 }
 

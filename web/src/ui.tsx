@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import type { Check, Finding, Metric } from './contract/types'
 import { fmt, KIND_LABEL } from './format'
 
@@ -6,7 +6,51 @@ import { fmt, KIND_LABEL } from './format'
 const STATE: Record<string, [string, string]> = {
   pass: ['✓', 'pass'], fail: ['✕', 'fail'], unassessed: ['?', 'unassessed'],
   not_applicable: ['–', 'n/a'], current: ['●', 'current'], stale: ['◌', 'stale'],
-  missing: ['○', 'not run'], ok: ['●', 'ok'], error: ['!', 'error'],
+  missing: ['○', 'not run'], ok: ['●', 'ok'], error: ['!', 'error'], updating: ['◌', 'updating'],
+}
+
+/** State that survives a reload: how the designer left their trays. */
+export function useStored<T>(key: string, initial: T): [T, (v: T | ((old: T) => T)) => void] {
+  const [v, setV] = useState<T>(() => {
+    try {
+      const raw = localStorage.getItem(`multitude:${key}`)
+      return raw === null ? initial : (JSON.parse(raw) as T)
+    } catch { return initial }
+  })
+  useEffect(() => { try { localStorage.setItem(`multitude:${key}`, JSON.stringify(v)) } catch { /* private mode */ } }, [key, v])
+  return [v, setV]
+}
+
+/** One section that folds away with one simple button. */
+export function Tray({ id, title, aside, open: initial = true, children }: {
+  id: string; title: ReactNode; aside?: ReactNode; open?: boolean; children: ReactNode
+}) {
+  const [open, setOpen] = useStored(`tray:${id}`, initial)
+  return (
+    <section className={`tray ${open ? 'open' : ''}`} data-tray={id}>
+      <header>
+        <button type="button" className="tray-head" aria-expanded={open} onClick={() => setOpen(!open)}>
+          <i aria-hidden>{open ? '–' : '+'}</i><span>{title}</span>
+        </button>
+        {aside ? <span className="tray-aside">{aside}</span> : null}
+      </header>
+      {open ? <div className="tray-body">{children}</div> : null}
+    </section>
+  )
+}
+
+/** A page's side panel, which folds away with one simple button. */
+export function SidePanel({ id, label, children }: { id: string; label: string; children: ReactNode }) {
+  const [open, setOpen] = useStored(`panel:${id}`, true)
+  if (!open) {
+    return <button type="button" className="panel-open" title={`Show ${label}`} aria-label={`Show ${label}`} onClick={() => setOpen(true)}>‹</button>
+  }
+  return (
+    <aside className="panel" aria-label={label}>
+      <button type="button" className="panel-fold" title={`Hide ${label}`} aria-label={`Hide ${label}`} onClick={() => setOpen(false)}>›</button>
+      {children}
+    </aside>
+  )
 }
 
 export function Chip({ state }: { state: string }) {

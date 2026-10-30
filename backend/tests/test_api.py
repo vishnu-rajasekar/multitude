@@ -32,9 +32,14 @@ def test_workflow_and_staleness(tmp_path, monkeypatch):
     # Change only the average home size: metrics rerun; solar and strategies stay current.
     brief = c.get(f"/api/projects/{pid}").json()["project"]["brief"]
     brief["avg_unit_gia_m2"]["value"] = 85.0
+    shown = b["option"]["id"]
     info = {i["option_id"]: i for i in c.put(f"/api/projects/{pid}/brief", json=brief).json()}
-    assert info[oid]["rerun"] == {"metrics": ["brief"]}
-    assert set(info[oid]["reused"]) == {"solar", "strategies", "structure"}
+    assert info[shown]["rerun"] == {"metrics": ["brief"]}
+    assert set(info[shown]["reused"]) == {"solar", "strategies", "structure"}
+    # An option out of view is not recomputed yet, and says so; opening it brings it up to date.
+    assert oid not in info
+    assert c.get(f"/api/projects/{pid}").json()["freshness"][oid]["metrics"] == "stale"
+    assert c.get(f"/api/projects/{pid}/options/{oid}").json()["freshness"]["metrics"] == "current"
 
     # Reload from disk in a fresh process state: same results and all still current.
     service._PROJECTS.clear()

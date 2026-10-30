@@ -51,7 +51,7 @@ def test_fill_option_runs_every_study(tmp_path, monkeypatch):
     checks = {c.key: c.assessment for c in runs["metrics"].checks}
     assert checks["envelope"] != "fail" and checks["far_cap"] == "pass"
     assert checks["lot_coverage"] == "pass"
-    assert o.trace[0].op == "recipe:fill_envelope"
+    assert o.family == "fill" and o.trace[-1].op == "fill:result" and o.trace[-1].applied
 
 
 

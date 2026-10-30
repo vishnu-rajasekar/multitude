@@ -29,7 +29,8 @@ MODULES = {  # module file -> the constant that names its method version
     "facade_sun.py": None, "strategies.py": ("ADAPTER_VERSION", "RULES_VERSION"),
     "structure.py": "ADAPTER_VERSION",
     "zoning.py": "ADAPTER_VERSION", "climate.py": "ADAPTER_VERSION", "grammar.py": "METHOD_VERSION",
-    "verbs.py": "VERBS_VERSION", "fill.py": "FILL_VERSION", "geometry.py": None,
+    "verbs.py": "VERBS_VERSION", "fill.py": "FILL_VERSION", "edits.py": "EDITS_VERSION",
+    "geometry.py": None,
 }
 # Modules without their own version are counted under the versions of the studies that use them.
 SHARED = {"facade_sun.py": "solar.py", "geometry.py": "metrics.py"}

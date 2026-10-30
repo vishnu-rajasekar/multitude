@@ -39,6 +39,10 @@
   "fingerprint": "241168cc27ebcfc1",
   "version": "fill/0.1.0"
  },
+ "edits.py": {
+  "fingerprint": "8742f4d4a29a589d",
+  "version": "edits/0.1.0"
+ },
  "geometry.py": {
   "fingerprint": "9165c06180d9275a",
   "version": "metrics/0.9.0"

@@ -13,7 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from . import service
-from .contracts import SCHEMA_VERSION, Brief, DesignParams, Mass
+from .contracts import SCHEMA_VERSION, Brief, DesignParams, Edit, Mass
 from .sheet import sheet_payload
 from .sites import candidates, study_area
 
@@ -31,6 +31,18 @@ class NewOption(BaseModel):
     params: DesignParams
     locks: list[str] = []
     parent_id: str | None = None
+    edits: list[Edit] = []  # played on whatever the recipe makes
+    defer: bool = False  # answer after the quick studies; the rest follow on request
+
+
+class NewEdit(BaseModel):
+    edit: Edit
+    locks: list[str] | None = None  # the panel's lock list; None keeps stored locks
+    defer: bool = False
+
+
+class Deferred(BaseModel):
+    defer: bool = False
 
 
 class Explore(BaseModel):
@@ -54,7 +66,8 @@ def _option_view(p, oid: str) -> dict:
     runs = p.runs.get(oid, {})
     view = {"option": opt.model_dump(), "geojson": service.option_geojson(opt),
             "runs": {k: r.model_dump(exclude={"data"}) for k, r in runs.items()},
-            "freshness": service.freshness(p.id).get(oid, {})}
+            "freshness": service.freshness_of(p, oid),
+            "pending": [s for s in service.graph.STUDIES if s not in runs]}
     if "solar" in runs:
         view["solar_points"] = service.solar_points_geojson(runs["solar"])
     return view
@@ -164,10 +177,51 @@ def project(pid: str):
 def new_option(pid: str, body: NewOption):
     p = _project(pid)
     try:
-        opt, info = service.generate_option(pid, body.params, body.locks, body.parent_id)
+        opt, info = service.generate_option(pid, body.params, body.locks, body.parent_id,
+                                            body.edits, body.defer)
     except KeyError as e:
         raise HTTPException(404, f"Unknown option {e}") from None
     return {**_option_view(p, opt.id), "refresh": info.model_dump()}
+
+
+@app.post("/api/projects/{pid}/preview")
+def preview(pid: str, body: NewOption, metrics: bool = True):
+    """What an option would be, saving nothing. Called while a slider or a verb is being set."""
+    _project(pid)
+    return service.preview_option(pid, body.params, body.locks, body.parent_id, body.edits, metrics)
+
+
+@app.post("/api/projects/{pid}/edits")
+def add_edit(pid: str, body: NewEdit, oid: str | None = None):
+    """One new edit on an option, or on the empty lot when no option is given."""
+    p = _project(pid)
+    if oid is not None and oid not in p.options:
+        raise HTTPException(404, f"Unknown option {oid}")
+    try:
+        opt, info = service.add_edit(pid, oid, body.edit, body.locks, body.defer)
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from None
+    return {**_option_view(p, opt.id), "refresh": info.model_dump()}
+
+
+@app.post("/api/projects/{pid}/options/{oid}/rebuild")
+def rebuild(pid: str, oid: str, body: Deferred):
+    """The same recipe and edits under the current brief."""
+    p = _project(pid)
+    if oid not in p.options:
+        raise HTTPException(404, f"Unknown option {oid}")
+    opt, info = service.rebuild_option(pid, oid, body.defer)
+    return {**_option_view(p, opt.id), "refresh": info.model_dump()}
+
+
+@app.post("/api/projects/{pid}/options/{oid}/studies")
+def studies(pid: str, oid: str):
+    """Run the studies an edit left for later."""
+    p = _project(pid)
+    if oid not in p.options:
+        raise HTTPException(404, f"Unknown option {oid}")
+    info = service.ensure_studies(pid, oid)
+    return {**_option_view(p, oid), "refresh": info.model_dump()}
 
 
 class VerbCall(BaseModel):
@@ -175,6 +229,7 @@ class VerbCall(BaseModel):
     targets: list[str]
     params: dict = {}
     locks: list[str] | None = None  # the panel's lock list; None keeps stored flags
+    defer: bool = False
 
 
 @app.get("/api/climate")
@@ -199,17 +254,18 @@ def apply_verb(pid: str, oid: str, body: VerbCall):
     if oid not in p.options:
         raise HTTPException(404, f"Unknown option {oid}")
     try:
-        opt, info = service.apply_verb(pid, oid, body.verb, body.targets, body.params, body.locks)
+        opt, info = service.apply_verb(pid, oid, body.verb, body.targets, body.params, body.locks,
+                                       body.defer)
     except (VerbError, ValueError) as e:
         raise HTTPException(422, str(e)) from None
     return {**_option_view(p, opt.id), "refresh": info.model_dump()}
 
 
 @app.post("/api/projects/{pid}/options/fill")
-def fill_envelope(pid: str):
+def fill_envelope(pid: str, body: Deferred | None = None):
     p = _project(pid)
     try:
-        opt, info = service.fill_option(pid)
+        opt, info = service.fill_option(pid, bool(body and body.defer))
     except ValueError as e:
         raise HTTPException(422, str(e)) from None
     return {**_option_view(p, opt.id), "refresh": info.model_dump()}
@@ -232,10 +288,13 @@ def new_manual_option(pid: str, body: ManualOption):
 
 
 @app.get("/api/projects/{pid}/options/{oid}")
-def option(pid: str, oid: str):
+def option(pid: str, oid: str, lazy: bool = False):
+    """An option with its studies complete, unless `lazy` asks for what is there now."""
     p = _project(pid)
     if oid not in p.options:
         raise HTTPException(404, f"No option {oid}")
+    if not lazy:
+        service.ensure_studies(pid, oid)
     return _option_view(p, oid)
 
 
@@ -288,6 +347,7 @@ def sheet(pid: str, oid: str):
     p = _project(pid)
     if oid not in p.options:
         raise HTTPException(404, f"No option {oid}")
+    service.ensure_studies(pid, oid)
     return sheet_payload(pid, oid)
 
 

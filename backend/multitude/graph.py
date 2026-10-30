@@ -132,14 +132,21 @@ def _compute(study: str, option: DesignOption, ctx: StudyContext, key: str,
 
 
 def refresh(option: DesignOption, ctx: StudyContext, current: dict[str, StudyRun],
-            hashes_of: dict[str, dict[str, str]], history: list[StudyRun]
+            hashes_of: dict[str, dict[str, str]], history: list[StudyRun],
+            skip: tuple[str, ...] = ()
             ) -> tuple[dict[str, StudyRun], dict[str, dict[str, str]], RefreshReport]:
     """Bring every study for this option up to date. Returns new runs, their input hashes and
-    a report of what reran and why."""
+    a report of what reran and why.
+
+    Studies named in `skip` are left out (the sun study takes most of the time of a small edit,
+    so it can run afterwards). Anything that reads a skipped study must be skipped too.
+    """
     runs: dict[str, StudyRun] = {}
     hashes: dict[str, dict[str, str]] = {}
     report = RefreshReport(option_id=option.id)
     for study in STUDIES:  # already in dependency order
+        if study in skip:
+            continue
         hs = _input_hashes(study, option, ctx, runs)
         key = study_key(hs)
         old = current.get(study)
@@ -148,7 +155,8 @@ def refresh(option: DesignOption, ctx: StudyContext, current: dict[str, StudyRun
             report.reused.append(study)
         else:
             if old is not None:
-                history.append(old.model_copy(update={"freshness": "stale"}))
+                # Only the record that it went stale: its bulky data is not needed again.
+                history.append(old.model_copy(update={"freshness": "stale", "data": {}}))
                 before = hashes_of.get(study, {})
                 report.rerun[study] = sorted(k for k in hs if before.get(k) != hs[k])
             else:

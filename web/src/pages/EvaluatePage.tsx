@@ -3,7 +3,7 @@ import { useState } from 'react'
 import { fmt, metric, SUN_SCALE } from '../format'
 import { MapView } from '../MapView'
 import type { Study } from '../study'
-import { CheckRow, Chip, FindingCard, MetricRow, Seg } from '../ui'
+import { CheckRow, Chip, FindingCard, MetricRow, Seg, SidePanel } from '../ui'
 import { ClimateCard } from './ClimateCard'
 import { Empty } from './RulesPage'
 
@@ -20,7 +20,8 @@ export function EvaluatePage({ s }: { s: Study }) {
   const m = v.runs.metrics?.metrics
   const sol = v.runs.solar?.metrics
   const st = v.runs.strategies?.findings ?? []
-  const fresh = (k: string) => <Chip state={v.freshness[k] ?? 'missing'} />
+  // Studies an edit left for later are on their way; they are not "not run".
+  const fresh = (k: string) => <Chip state={v.pending?.includes(k) ? 'updating' : v.freshness[k] ?? 'missing'} />
 
   return (
     <div className="page">
@@ -34,7 +35,7 @@ export function EvaluatePage({ s }: { s: Study }) {
           </div>
         ) : null}
       </div>
-      <aside className="panel">
+      <SidePanel id="evaluate" label="results">
         <h1>How it performs</h1>
         <p className="lead">{v.option.id} · studies {fresh('metrics')} {fresh('solar')} {fresh('strategies')} {fresh('structure')}</p>
         <div className="tabs">
@@ -87,7 +88,7 @@ export function EvaluatePage({ s }: { s: Study }) {
         ) : null}
 
         <div className="actions"><button type="button" onClick={() => s.go('decide')}>Decide →</button></div>
-      </aside>
+      </SidePanel>
     </div>
   )
 }

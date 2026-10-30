@@ -1,19 +1,63 @@
-/* Rhino-like chrome: grey views, small title tabs, command line and status bar at the bottom. */
-.vp { position: absolute; inset: 0; display: grid; grid-template-rows: 30px minmax(0, 1fr) auto 24px; background: #e6e6e6; font: 11px/1.4 var(--font); }
-.vp-tools { display: flex; gap: 2px; padding: 3px 6px; border-bottom: 1px solid #b8b8b8; background: #efefef; }
-.vp-tools button { padding: 2px 8px; font-size: 11px; background: #f8f8f8; border: 1px solid #c4c4c4; }
-.vp-host { position: relative; overflow: hidden; }
-.vp-canvas { display: block; position: absolute; inset: 0; cursor: default; }
-.vp-title { position: absolute; z-index: 2; padding: 1px 6px; color: #333; background: #d8d8d8cc; font-size: 11px; cursor: pointer; user-select: none; }
-.vp-title.on { font-weight: 600; color: #000; background: #f0f0f0; }
-.vp-window { display: none; position: absolute; z-index: 3; border: 1px solid #000; background: #3366ff14; pointer-events: none; }
-.vp-window.crossing { border-style: dashed; background: #33cc6614; }
-.vp-cmdline { border-top: 1px solid #b8b8b8; background: #fff; padding: 2px 8px 4px; }
-.vp-log { color: #666; min-height: 30px; }
-.vp-cmdline form { display: flex; gap: 6px; align-items: center; }
-.vp-cmdline label { white-space: nowrap; }
-.vp-cmdline input { flex: 1; border: 0; outline: none; padding: 2px 0; background: transparent; }
-.vp-status { display: flex; gap: 12px; align-items: center; padding: 0 8px; border-top: 1px solid #b8b8b8; background: #efefef; color: #444; }
-.vp-status .coords { min-width: 260px; }
-.vp-status button { border: 0; background: none; padding: 0 4px; color: #888; }
-.vp-status button.on { color: #000; font-weight: 600; }
+/* The modelling surface. Rhino's habits, in a quieter dress: thin icons, one accent, trays that fold. */
+.vp { position: absolute; inset: 0; display: flex; background: var(--ground); font: 11.5px/1.4 var(--font); color: var(--ink); }
+.vp-rail { display: flex; flex-direction: column; gap: 2px; width: 40px; padding: 6px 4px; background: var(--surface); border-right: 1px solid var(--line); align-items: center; overflow-y: auto; }
+.vp-rail button, .vp-verbs button { border: 0; background: none; border-radius: var(--r-s); color: var(--ink); padding: 0; }
+.vp-rail button { width: 30px; height: 30px; display: grid; place-items: center; flex: none; }
+.vp-rail button:hover:not(:disabled), .vp-verbs button:hover { background: var(--hover); }
+.vp-rail button.on { color: var(--accent); }
+.vp-rail button:disabled { opacity: 0.35; }
+.vp-rail svg path, .vp-verbs svg path { fill: none; stroke: currentColor; stroke-width: 1.2; stroke-linejoin: round; stroke-linecap: round; }
+.vp-gap { height: 1px; width: 20px; margin: 4px 0; background: var(--line); flex: none; }
+.vp-rail .vp-fold, .vp-verbs .vp-fold { color: var(--dim); height: 20px; font-size: 13px; }
+.vp-unfold { position: absolute; left: 0; top: 8px; z-index: 6; width: 20px; height: 34px; padding: 0; border: 1px solid var(--line); border-left: 0; border-radius: 0 var(--r-s) var(--r-s) 0; background: var(--surface); color: var(--dim); }
+.vp-verbs { width: 92px; padding: 6px; background: var(--surface); border-right: 1px solid var(--line); display: flex; flex-direction: column; gap: 1px; overflow-y: auto; }
+.vp-verbs-head { display: flex; align-items: center; justify-content: space-between; padding: 0 2px 4px 6px; color: var(--dim); }
+.vp-verbs-head small { font-size: 10.5px; }
+.vp-verbs-head .vp-fold { width: 20px; flex: none; }
+.vp-verbs > button { display: flex; align-items: center; gap: 6px; padding: 4px 6px; text-transform: capitalize; font-size: 11px; text-align: left; }
+.vp-main { position: relative; flex: 1; min-width: 0; display: grid; grid-template-rows: minmax(0, 1fr) auto auto; }
+.vp-host { position: relative; overflow: hidden; background: var(--view); min-height: 0; }
+.vp-canvas { display: block; position: absolute; inset: 0; cursor: default; touch-action: none; }
+.vp-title { position: absolute; z-index: 2; padding: 1px 7px; color: var(--dim); font-size: 10.5px; cursor: pointer; user-select: none; border-radius: var(--r-s); }
+.vp-title.on { color: var(--ink); background: var(--glass); }
+.vp-window { display: none; position: absolute; z-index: 3; border: 1px solid var(--ink); background: #3366ff1f; pointer-events: none; }
+.vp-window.crossing { border-style: dashed; background: #33cc661f; }
+.vp-snap { display: none; position: absolute; z-index: 4; pointer-events: none; padding: 0 5px; font-size: 10px; color: #fff; background: var(--accent); border-radius: 3px; }
+.vp-north { position: absolute; z-index: 2; color: var(--dim); pointer-events: none; text-align: center; font-size: 9px; line-height: 1; }
+.vp-north svg { display: block; }
+.vp-hud { position: absolute; top: 8px; left: 50%; transform: translateX(-50%); z-index: 5; display: flex; gap: 12px; align-items: center; padding: 4px 12px; white-space: nowrap; background: var(--glass); backdrop-filter: blur(10px); border: 1px solid var(--line); border-radius: 999px; font-size: 11px; font-family: var(--mono); }
+.vp-hud .dim { font-family: var(--font); }
+.vp-tabs { position: absolute; left: 8px; bottom: 62px; z-index: 5; display: flex; gap: 1px; padding: 2px; background: var(--glass); backdrop-filter: blur(10px); border: 1px solid var(--line); border-radius: var(--r-s); }
+.vp-tabs button { border: 0; background: none; padding: 1px 8px; font-size: 10.5px; color: var(--dim); border-radius: 4px; }
+.vp-tabs button.on { background: var(--ink); color: var(--ground); }
+
+.vp-command { position: relative; background: var(--surface); border-top: 1px solid var(--line); }
+.vp-line { display: flex; align-items: center; gap: 6px; padding: 0 10px 0 6px; height: 30px; }
+.vp-logbtn { border: 0; background: none; padding: 0 5px; color: var(--dim); }
+.vp-logbtn.on { color: var(--accent); }
+.vp-line form { display: flex; gap: 6px; align-items: center; flex: 1; min-width: 0; }
+.vp-line label { display: flex; align-items: center; gap: 4px; white-space: nowrap; color: var(--dim); max-width: 72%; overflow: hidden; }
+.vp-line label.asking { color: var(--ink); }
+.vp-line .colon { color: var(--dim); }
+.vp-opt { border: 0; background: var(--hover); padding: 0 6px; border-radius: 3px; font-size: 10.5px; color: var(--ink); text-transform: capitalize; }
+.vp-opt b { font-weight: 500; color: var(--accent); text-transform: none; font-family: var(--mono); }
+.vp-cmd { flex: 1; min-width: 60px; border: 0; outline: none; padding: 2px 0; background: transparent; font-family: var(--mono); font-size: 12px; color: var(--ink); }
+.vp-last { color: var(--dim); font-size: 10.5px; max-width: 30%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vp-history { max-height: 150px; overflow-y: auto; padding: 6px 12px; border-bottom: 1px solid var(--line); color: var(--dim); font-family: var(--mono); font-size: 10.5px; }
+.vp-complete { position: absolute; bottom: 100%; left: 36px; z-index: 8; margin: 0 0 4px; padding: 3px; list-style: none; min-width: 320px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-m); box-shadow: var(--shadow); }
+.vp-complete li { display: flex; gap: 10px; padding: 2px 8px; border-radius: 4px; cursor: pointer; }
+.vp-complete li.on { background: var(--hover); }
+.vp-complete b { font-weight: 500; min-width: 120px; }
+.vp-complete span { color: var(--dim); font-size: 10.5px; }
+
+.vp-status { display: flex; gap: 2px; align-items: center; height: 24px; padding: 0 8px; border-top: 1px solid var(--line); background: var(--surface); color: var(--dim); font-size: 10.5px; }
+.vp-status .coords { margin-left: 10px; min-width: 150px; font-family: var(--mono); color: var(--ink); }
+.vp-status button { border: 0; background: none; padding: 0 6px; color: var(--dim); border-radius: 3px; font-size: 10.5px; }
+.vp-status button:hover { background: var(--hover); }
+.vp-status button.on { color: var(--ink); font-weight: 500; }
+.vp-status .mini { padding: 0 3px; font-size: 9.5px; }
+.vp-status .mini.on { color: var(--accent); font-weight: 400; }
+.vp-gridmenu { position: relative; display: flex; }
+.vp-gridmenu .size { color: var(--ink); font-family: var(--mono); padding-left: 0; }
+.vp-menu { position: absolute; bottom: 22px; right: 0; display: flex; flex-direction: column; padding: 3px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-s); box-shadow: var(--shadow); z-index: 9; }
+.vp-menu button { text-align: right; font-family: var(--mono); padding: 1px 10px; white-space: nowrap; }

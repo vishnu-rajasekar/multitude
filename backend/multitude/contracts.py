@@ -33,7 +33,9 @@ ExecState = Literal["ok", "error"]
 # What kind of number this is. Keeps rules of thumb from posing as calculations.
 ValueKind = Literal["geometric", "declared", "rule_of_thumb", "calculated", "source"]
 
-Family = Literal["court", "bars", "manual"]  # manual: masses drawn or edited by hand
+# court, bars: authored grammar. fill: the zoning envelope filled to the target. manual: no recipe,
+# only what was drawn or saved by hand.
+Family = Literal["court", "bars", "fill", "manual"]
 Facing = Literal["N", "E", "S", "W"]
 
 
@@ -158,6 +160,37 @@ class OperationRecord(BaseModel):
     masses_out: list[str] = []
 
 
+class Edit(BaseModel):
+    """One change made by the designer, kept as a step rather than as its result.
+
+    An option is its recipe plus its edits, played in order. So changing the recipe or the floor
+    height plays the same edits again on the new base, instead of throwing them away. Heights in
+    edits are in storeys, so they follow the floor height.
+
+    kind and params:
+      verb        verb, then that verb's own parameters (verbs.py)
+      add         mass_id, footprint, floors, base_storeys
+      move        dx, dy, dstoreys
+      copy        dx, dy, dstoreys, new_ids (one per target)
+      rotate      angle (degrees, anticlockwise), ox, oy (centre; omitted = each mass's centroid)
+      scale       fu, fv, ox, oy, angle (the axes u and v are turned this many degrees from x and y)
+      mirror      ax, ay, bx, by (a line in plan), copy (bool), new_ids
+      storeys     floors (set), or delta (add)
+      wall        mx, my (middle of the wall), nx, ny (its outward normal), distance
+      outline     footprint (replaces the plan)
+      difference  cutters (ids removed from the targets where their heights overlap)
+      delete      nothing
+    """
+
+    id: str
+    kind: Literal["verb", "add", "move", "copy", "rotate", "scale", "mirror", "storeys", "wall",
+                  "outline", "difference", "delete"]
+    targets: list[str] = []
+    params: dict = {}
+    note: str = ""
+    enabled: bool = True
+
+
 class DesignOption(BaseModel):
     id: str
     site_bbl: str
@@ -170,6 +203,8 @@ class DesignOption(BaseModel):
     trace: list[OperationRecord]
     geometry_hash: str
     generated: bool  # False when the grammar could not produce a valid option
+    edits: list[Edit] = []  # played in order on the recipe's masses to give `masses`
+    base_masses: list[Mass] = []  # family "manual" only: what the edits start from
 
 
 class Metric(BaseModel):

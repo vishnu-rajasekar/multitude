@@ -1,6 +1,6 @@
 // Typed client for the Multitude API. Types come from the generated contract.
 import type {
-  Brief, DesignOption, DesignParams, Mass, Project, RefreshInfo, SiteAppraisal, SiteSummary, StudyRun,
+  Brief, DesignOption, DesignParams, Edit, Mass, Metric, Check, Project, RefreshInfo, SiteAppraisal, SiteSummary, StudyRun,
   ZoningAnalysis,
 } from './contract/types'
 
@@ -71,8 +71,18 @@ export interface OptionView {
   geojson: Fc
   runs: Partial<Record<'metrics' | 'solar' | 'strategies' | 'structure', StudyRun>>
   freshness: Freshness
+  /** Studies an edit left for later. They follow on their own. */
+  pending?: string[]
   solar_points?: Record<string, Fc>
   refresh?: RefreshInfo
+}
+
+export interface Preview {
+  masses: Mass[]
+  generated: boolean
+  metrics?: Metric[]
+  checks?: Check[]
+  trace: DesignOption['trace']
 }
 
 export interface ProjectView {
@@ -143,12 +153,15 @@ export const api = {
   prepare: (bbl: string) => call<PreparedSite>('POST', `/sites/${bbl}/prepare`),
   climate: () => call<ClimateSummary>('GET', '/climate'),
   verbs: () => call<VerbSpec[]>('GET', '/verbs'),
-  applyVerb: (pid: string, oid: string, verb: string, targets: string[], params: Record<string, number | string>, locks: string[]) =>
-    call<OptionView>('POST', `/projects/${pid}/options/${oid}/verb`, { verb, targets, params, locks }),
-  fill: (pid: string) => call<OptionView>('POST', `/projects/${pid}/options/fill`),
+  fill: (pid: string) => call<OptionView>('POST', `/projects/${pid}/options/fill`, { defer: true }),
+  addEdit: (pid: string, oid: string | null, edit: Edit, locks: string[]) =>
+    call<OptionView>('POST', `/projects/${pid}/edits${oid ? `?oid=${oid}` : ''}`, { edit, locks, defer: true }),
+  preview: (pid: string, params: DesignParams, locks: string[], parent_id: string | null, edits: Edit[], metrics = true) =>
+    call<Preview>('POST', `/projects/${pid}/preview?metrics=${metrics}`, { params, locks, parent_id, edits }),
+  rebuild: (pid: string, oid: string) => call<OptionView>('POST', `/projects/${pid}/options/${oid}/rebuild`, { defer: true }),
+  studies: (pid: string, oid: string) => call<OptionView>('POST', `/projects/${pid}/options/${oid}/studies`),
+  optionNow: (pid: string, oid: string) => call<OptionView>('GET', `/projects/${pid}/options/${oid}?lazy=true`),
   local: (bbl: string) => call<LocalSite>('GET', `/sites/${bbl}/local`),
-  manual: (pid: string, masses: Mass[], parent_id: string | null, note: string) =>
-    call<OptionView>('POST', `/projects/${pid}/options/manual`, { masses, parent_id, note }),
   zoning: (bbl: string, track: Track) => call<ZoningView>('GET', `/sites/${bbl}/zoning?track=${track}`),
   appraisal: (brief?: Brief) => call<SiteAppraisal[]>('POST', '/sites/appraisal', brief),
   projects: () => call<{ id: string; name: string; site_bbl: string; options: number }[]>('GET', '/projects'),
@@ -156,8 +169,8 @@ export const api = {
     call<Project>('POST', '/projects', { name, site_bbl, brief }),
   project: (pid: string) => call<ProjectView>('GET', `/projects/${pid}`),
   option: (pid: string, oid: string) => call<OptionView>('GET', `/projects/${pid}/options/${oid}`),
-  generate: (pid: string, params: DesignParams, locks: string[], parent_id: string | null) =>
-    call<OptionView>('POST', `/projects/${pid}/options`, { params, locks, parent_id }),
+  generate: (pid: string, params: DesignParams, locks: string[], parent_id: string | null, edits: Edit[] = []) =>
+    call<OptionView>('POST', `/projects/${pid}/options`, { params, locks, parent_id, edits, defer: true }),
   updateBrief: (pid: string, brief: Brief) => call<RefreshInfo[]>('PUT', `/projects/${pid}/brief`, brief),
   select: (pid: string, oid: string) => call<string>('PUT', `/projects/${pid}/selected`, { option_id: oid }),
   compare: (pid: string, ids: string[]) => call<string[]>('PUT', `/projects/${pid}/compare`, { option_ids: ids }),

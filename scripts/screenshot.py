@@ -4,11 +4,15 @@ Hard assertions, so this is a check and not only pictures:
   - every page's canvas (map) has real size: a collapsed map passes every text check;
   - picking a lot shows its zoning; starting a study lands on Rules with limits listed;
   - reload restores the same study, page and option (pid and page are in the URL);
-  - an explore pick never inherits locks from development mode;
+  - an explore pick never inherits locks or edits;
+  - changing the storeys or the floor height keeps the verbs, and they follow;
+  - the mouse works: gumball drags land on the grid, drawn corners too, a right click repeats;
+  - an edit answers within a second, with the sun study following by itself;
   - no console errors anywhere.
 
   uv run python scripts/screenshot.py [url] [outdir]
 """
+# ruff: noqa: E501 -- long lines here are JavaScript run in the page, kept whole to stay readable.
 
 import sys
 from pathlib import Path
@@ -69,20 +73,24 @@ with sync_playwright() as p:
     page.wait_for_timeout(1000)
     page.screenshot(path=out / "03-brief.png")
 
-    # 4 Design: generate, repair, lock and develop.
-    # The fill recipe: envelope filled to the brief's target, then the Design page.
+    # 4 Design. The fill recipe: envelope filled to the brief's target, then the Design page.
     page.get_by_role("button", name="Fill the envelope to this target →").click()
     page.wait_for_selector(".verdict", timeout=60000)
-    page.locator("summary", has_text="Operations").click()
-    assert "recipe:fill_envelope" in page.locator(".trace").inner_text(), "fill did not run"
+    page.locator("[data-tray=log] .tray-head").click()
+    assert "fill:result" in page.locator(".trace").inner_text(), "fill did not run"
     page.wait_for_timeout(1500)
     page.screenshot(path=out / "04-fill.png")
-    page.locator("summary", has_text="Operations").click()
+    page.locator("[data-tray=log] .tray-head").click()
     page.get_by_role("button", name="Add to comparison").click()  # exported later: it has a court
-    page.get_by_role("button", name="New option", exact=True).click()
-    page.get_by_role("button", name="Generate", exact=True).click()
-    page.wait_for_selector(".verdict", timeout=60000)
-    page.wait_for_timeout(2500)
+    page.wait_for_function("() => document.querySelector('.panel-foot').innerText.includes('In comparison')", timeout=30000)
+    shown = lambda: page.locator(".option-id").inner_text()  # noqa: E731
+    changed = lambda was: page.wait_for_function(  # noqa: E731
+        f"() => document.querySelector('.option-id')?.innerText !== {was!r}", timeout=30000)
+    # A court recipe, whose first version fails: repair it.
+    was = shown()
+    page.locator(".seg.big button", has_text="Court").click()
+    changed(was)
+    page.wait_for_timeout(1500)
     vp = page.locator(".vp-canvas").bounding_box()
     assert vp and vp["width"] > 300 and vp["height"] > 300, f"design: viewport is not visible: {vp}"
     page.screenshot(path=out / "04-design.png")
@@ -90,55 +98,354 @@ with sync_playwright() as p:
         page.get_by_role("button", name="Find the smallest change that passes").click()
         page.wait_for_selector(".repair .link-row", timeout=60000)
         page.screenshot(path=out / "04b-repair.png")
+        was = shown()
         page.locator(".repair .link-row").first.click()
-        page.wait_for_timeout(3500)
+        changed(was)
     page.get_by_role("button", name="Add to comparison").click()
-    # Rhino-like viewport: four views must be drawn; draw a mass by typed commands.
+    page.wait_for_function("() => document.querySelector('.panel-foot').innerText.includes('In comparison')", timeout=30000)
+    # Four views, drawn.
     assert page.locator(".vp-title").count() == 4, "viewport did not show four views"
-    vp = page.locator(".vp-canvas").bounding_box()
-    assert vp["width"] > 300 and vp["height"] > 300, f"viewport is not visible: {vp}"
     page.screenshot(path=out / "04a-viewport.png")
-    before_box = page.locator(".panel h2").filter(has_text="OPT").first.inner_text()
+
     cmd = page.locator("input.vp-cmd")
-    for t in ["Box", "-25,-45", "@8,8", "6"]:
-        cmd.fill(t)
-        cmd.press("Enter")
-        page.wait_for_timeout(150)
-    gone = f"() => !document.querySelector('.panel').innerText.includes('{before_box}')"
-    page.wait_for_function(gone, timeout=30000)
-    assert "Add h" in page.locator(".vp-log").inner_text(), "Box command did not add a mass"
-    page.wait_for_timeout(800)
+    edits = lambda: page.locator(".edit:not(.base)").count()  # noqa: E731
+    pid = page.evaluate("() => new URLSearchParams(location.search).get('pid')")
+    option = lambda: page.evaluate(  # noqa: E731
+        "async ([p, o]) => (await (await fetch(`/api/projects/${p}/options/${o}?lazy=true`)).json()).option",
+        [pid, shown().lower()])
+    typed = lambda *ts: [(cmd.fill(t), cmd.press("Enter"), page.wait_for_timeout(120)) for t in ts]  # noqa: E731
+    settled = lambda: page.wait_for_function(  # noqa: E731
+        "() => !document.querySelector('.vp-hud').innerText.includes('saving')", timeout=30000)
+
+    # The command line: typing anywhere lands in it, and it offers matching commands.
+    page.locator(".vp-canvas").click(position={"x": 8, "y": 8})
+    page.keyboard.type("bo")
+    assert page.evaluate("document.activeElement.className") == "vp-cmd", "typing did not reach it"
+    assert "Box" in page.locator(".vp-complete").inner_text(), "no list of matching commands"
+    page.screenshot(path=out / "04f-command-list.png")
+    page.keyboard.press("Tab")
+    assert cmd.input_value() == "Box", "Tab did not complete the command"
+    cmd.fill("")
+    page.keyboard.press("Escape")
+
+    # Draw a box by typing. It joins the history; Undo and Redo walk it exactly.
+    start, before = shown(), edits()
+    typed("Box", "2,2", "@8,8", "6")
+    page.wait_for_function(f"() => document.querySelectorAll('.edit:not(.base)').length === {before + 1}", timeout=30000)
+    assert page.locator(".edit[data-edit=draw]").count() == 1, "Box did not add a mass"
+    settled()
     page.screenshot(path=out / "04d-viewport-box.png")
-    page.locator("input.vp-cmd").fill("Undo")
-    page.locator("input.vp-cmd").press("Enter")
-    page.wait_for_timeout(2500)
-    # A spatial verb typed at the command line, on everything selected.
-    before_verb = page.locator(".panel h2").filter(has_text="OPT").first.inner_text()
-    for t in ["SelAll", "Notch NE 6 6 2"]:
-        cmd.fill(t)
-        cmd.press("Enter")
-        page.wait_for_timeout(200)
-    gone = f"() => !document.querySelector('.panel').innerText.includes('{before_verb}')"
-    page.wait_for_function(gone, timeout=30000)
-    page.locator("summary", has_text="Operations").click()
-    assert "verb:notch" in page.locator(".trace").inner_text(), "notch verb did not run"
-    page.wait_for_timeout(800)
+    typed("Undo")
+    page.wait_for_function(f"() => document.querySelector('.option-id').innerText === {start!r}", timeout=30000)
+    typed("Redo")
+    page.wait_for_function(f"() => document.querySelector('.option-id').innerText !== {start!r}", timeout=30000)
+    typed("Undo")
+    page.wait_for_function(f"() => document.querySelector('.option-id').innerText === {start!r}", timeout=30000)
+
+    # A verb typed in full, then the regression the designer reported: changing the storeys or
+    # the floor height must keep the verbs, and they must follow.
+    was = shown()
+    typed("SelAll", "Notch NE 6 6 2")
+    changed(was)
+    assert page.locator(".edit[data-edit=notch]").count() == 1, "the notch is not in the history"
+    page.wait_for_timeout(600)
     page.screenshot(path=out / "04e-verb-notch.png")
-    page.locator("summary", has_text="Operations").click()
-    cmd.fill("Undo")
+    typed("SelNone")
+    opt = option()
+    notched = [m["id"] for m in opt["masses"] if ".n" in m["id"]]
+    assert notched, "the notch made no new masses"
+    was = shown()
+    floors = opt["params"]["floors"]
+    slider = page.get_by_label("Storeys", exact=True)
+    slider.focus()
+    page.keyboard.press("ArrowLeft")  # one storey fewer
+    changed(was)
+    settled()
+    opt2 = option()
+    assert opt2["params"]["floors"] == floors - 1, "the storeys slider did not rebuild"
+    assert [e["kind"] for e in opt2["edits"]] == ["verb"], "regenerating threw the verb away"
+    assert set(notched) <= {m["id"] for m in opt2["masses"]}, "the notch is gone from the model"
+    assert not page.locator(".edit.skipped").count(), "the notch was skipped after the rebuild"
+    was = shown()
+    ftf = page.get_by_label("Floor height", exact=True)
+    ftf.focus()
+    page.keyboard.press("ArrowRight")  # 3.0 to 3.1 m
+    changed(was)
+    settled()
+    opt3 = option()
+    assert [e["kind"] for e in opt3["edits"]] == ["verb"], "a new floor height threw the verb away"
+    assert all(abs(m["height_m"] / m["floors"] - 3.1) < 1e-6 for m in opt3["masses"]), "floor height"
+    print("verbs survive a rebuild:", notched[:2])
+
+    # An edit answers quickly: the sun study does not hold it up, and follows by itself.
+    import time as _time
+
+    was = shown()
+    typed("SelAll")
+    t0 = _time.perf_counter()
+    cmd.fill("Lift 1")
     cmd.press("Enter")
-    back = f"() => document.querySelector('.panel').innerText.includes('{before_verb}')"
-    page.wait_for_function(back, timeout=30000)  # Undo steps back over a server verb
-    page.locator("summary", has_text="Masses and locks").click()
+    changed(was)
+    took = _time.perf_counter() - t0
+    print(f"edit to answer: {took * 1000:.0f} ms")
+    assert took < 1.0, f"an edit took {took:.2f} s"
+    assert "sun study" in page.locator(".vp-hud").inner_text() or not option()
+    page.wait_for_function("() => !document.querySelector('.vp-hud').innerText.includes('sun study')",
+                           timeout=30000)
+    typed("Undo", "SelNone")
+    page.wait_for_timeout(500)
+
+    # A verb one question at a time: the prompt offers its values, Enter applies.
+    typed("SelAll", "Carve")
+    assert "Side=" in page.locator(".vp-line label").inner_text(), "the verb did not ask"
+    typed("Depth=3")
+    assert "Depth=3" in page.locator(".vp-line label").inner_text(), "the option did not change"
+    page.screenshot(path=out / "04g-verb-prompt.png")
+    was = shown()
+    cmd.press("Enter")
+    changed(was)
+    assert page.locator(".edit[data-edit=carve]").count() == 1, "carve did not apply"
+    settled()
+    # In the history: change a value, switch it off and on, take it out.
+    was = shown()
+    page.locator(".edit[data-edit=carve] .edit-name").click()
+    field = page.locator(".edit[data-edit=carve] .edit-form label", has_text="depth").locator("input")
+    assert field.input_value() == "3"
+    field.fill("2")
+    field.press("Enter")
+    changed(was)
+    settled()
+    was = shown()
+    page.get_by_role("button", name="Switch carve off").click(force=True)
+    changed(was)
+    settled()
+    assert page.locator(".edit.off").count() == 1, "switching off did not show"
+    was = shown()
+    page.get_by_role("button", name="Take out carve").click(force=True)
+    changed(was)
+    settled()
+    assert page.locator(".edit[data-edit=carve]").count() == 0
+    typed("SelNone")
+
+    # The mouse, in the Top view on its own: a gumball drag moves by whole grid steps.
+    engine = "window.__multitude"
+    typed("Top", "SelAll")
+    page.wait_for_timeout(300)
+    box = page.locator(".vp-canvas").bounding_box()
+    at = lambda h, along=0.75: page.evaluate(  # noqa: E731
+        f"([h, a]) => {engine}.probe('top', h, a)", [h, along])
+    x, y = at("x")
+    was = shown()
+    page.mouse.move(box["x"] + x, box["y"] + y)
+    page.mouse.down()
+    for i in range(1, 6):
+        page.mouse.move(box["x"] + x + i * 11, box["y"] + y)
+        page.wait_for_timeout(16)
+    assert "~" in page.locator(".vp-hud").inner_text(), "numbers do not follow during a drag"
+    page.mouse.up()
+    changed(was)
+    settled()
+    moved = option()["edits"][-1]
+    assert moved["kind"] == "move", f"the drag made {moved['kind']}"
+    dist = (moved["params"]["dx"] ** 2 + moved["params"]["dy"] ** 2) ** 0.5
+    assert dist > 0.5 and abs(dist - round(dist)) < 1e-6, f"not on the 1 m grid: {dist}"
+    # Clicking a handle instead of dragging it asks for a value.
+    was = shown()
+    x, y = at("x")
+    page.mouse.click(box["x"] + x, box["y"] + y)
+    page.wait_for_timeout(120)
+    assert "Distance along X" in page.locator(".vp-line label").inner_text(), "handle did not ask"
+    typed("3")
+    changed(was)
+    settled()
+    typed("Undo")
+    page.wait_for_timeout(600)
+    typed("Undo", "SelNone")
+    page.wait_for_timeout(600)
+
+    # Drawing with the mouse: corners land on the grid of the construction plane, and a right
+    # click repeats the command.
+    typed("Box")
+    lot = page.evaluate(f"() => {{ const e = {engine}; const p = e.fromCP(3.3, 3.3); return e.probe('top', [p.x, p.y, 0]) }}")
+    far = page.evaluate(f"() => {{ const e = {engine}; const p = e.fromCP(11.4, 9.2); return e.probe('top', [p.x, p.y, 0]) }}")
+    page.mouse.move(box["x"] + lot[0], box["y"] + lot[1])
+    page.mouse.click(box["x"] + lot[0], box["y"] + lot[1])
+    page.mouse.move(box["x"] + far[0], box["y"] + far[1])
+    page.mouse.click(box["x"] + far[0], box["y"] + far[1])
+    was = shown()
+    typed("6")
+    changed(was)
+    settled()
+    drawn = option()["edits"][-1]
+    assert drawn["kind"] == "add"
+    ring = drawn["params"]["footprint"][0]
+    corners = page.evaluate(
+        "(ring) => ring.map(([x, y]) => { const e = window.__multitude;"
+        " const d = e.fromCP(0, 0); const a = Math.atan2(e.fromCP(1, 0).y - d.y, e.fromCP(1, 0).x - d.x);"
+        " const u = (x - d.x) * Math.cos(a) + (y - d.y) * Math.sin(a);"
+        " const v = -(x - d.x) * Math.sin(a) + (y - d.y) * Math.cos(a); return [u, v] })", ring)
+    off = max(abs(c - round(c)) for pt in corners for c in pt)
+    assert off < 1e-3, f"drawn corners are not on the grid: {corners}"
+    box_right = page.evaluate(f"() => {{ const e = {engine}; const p = e.fromCP(20, 20); return e.probe('top', [p.x, p.y, 0]) }}")
+    page.mouse.click(box["x"] + box_right[0], box["y"] + box_right[1], button="right")
+    page.wait_for_timeout(120)
+    assert "First corner" in page.locator(".vp-line label").inner_text(), "right click did not repeat"
+    page.keyboard.press("Escape")
+    typed("Undo", "SelNone")
+    page.wait_for_timeout(500)
+
+    # Push one wall: Ctrl+Shift+click picks a face in Perspective, the arrow pushes it.
+    typed("Perspective")
+    page.wait_for_timeout(300)
+    candidates = page.evaluate(
+        "(ms) => ms.flatMap((m) => m.footprint[0].slice(0, -1).map((a, i) => {"
+        " const b = m.footprint[0][i + 1];"
+        " return window.__multitude.probe('perspective', [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, m.base_m + m.height_m / 2]) }))",
+        option()["masses"])
+    was = shown()
+    pushed = False
+    for cx, cy in candidates:
+        page.keyboard.down("Control")
+        page.keyboard.down("Shift")
+        page.mouse.click(box["x"] + cx, box["y"] + cy)
+        page.keyboard.up("Shift")
+        page.keyboard.up("Control")
+        page.wait_for_timeout(60)
+        if "Wall of" in page.locator(".vp-line label").inner_text():
+            pushed = True
+            break
+    assert pushed, "no wall could be picked"
+    page.wait_for_timeout(150)
+    page.screenshot(path=out / "04h-push-wall.png")
+    hx, hy = page.evaluate(f"() => {engine}.probe('perspective', 'sub', 0.6)")
+    ox, oy = page.evaluate(f"() => {engine}.probe('perspective', 'sub', 0.1)")
+    page.mouse.move(box["x"] + hx, box["y"] + hy)
+    page.mouse.down()
+    for i in range(1, 7):
+        page.mouse.move(box["x"] + hx + (hx - ox) * i * 0.4, box["y"] + hy + (hy - oy) * i * 0.4)
+        page.wait_for_timeout(16)
+    page.mouse.up()
+    changed(was)
+    settled()
+    wall = option()["edits"][-1]
+    assert wall["kind"] == "wall" and abs(wall["params"]["distance"]) >= 1, f"wall push: {wall}"
+    print(f"wall pushed {wall['params']['distance']} m")
+    page.keyboard.press("Escape")
+    typed("Undo", "4View", "SelNone")
+    page.wait_for_timeout(600)
+
+    # Rhino's commands, by typing points. Each one, and what it did in the model.
+    def did(kind, *cmds):
+        was = shown()
+        typed(*cmds)
+        changed(was)
+        settled()
+        last = option()["edits"][-1]
+        assert last["kind"] == kind, f"{cmds[0]} made {last['kind']}"
+        return last
+
+    first = option()["masses"][0]["id"]
+    select_first = lambda: page.evaluate(f"(i) => {engine}.select([i])", first)  # noqa: E731
+    select_first()
+    m = did("move", "Move", "0,0", "@2,1")
+    assert abs((m["params"]["dx"] ** 2 + m["params"]["dy"] ** 2) ** 0.5 - 5 ** 0.5) < 1e-6
+    select_first()
+    was = shown()
+    typed("Copy", "0,0", "@40,0")
+    changed(was)
+    settled()
+    typed("")  # Enter ends Copy
+    c = option()["edits"][-1]
+    assert c["kind"] == "copy" and len(c["params"]["new_ids"]) == 1, c
+    select_first()
+    r = did("rotate", "Rotate", "0,0", "15")
+    assert r["params"]["angle"] == 15
+    select_first()
+    sc = did("scale", "Scale", "0,0", "1.1")
+    assert sc["params"]["fu"] == 1.1 and sc["params"]["fv"] == 1.1
+    select_first()
+    mi = did("mirror", "Mirror", "0,0", "@0,10")
+    assert mi["params"]["copy"] is True, "Mirror keeps the original by default, as in Rhino"
+    select_first()
+    st = did("storeys", "Storeys 1")
+    assert st["params"]["floors"] == 1
+    # Grid size from the command line changes where a drag lands.
+    typed("SnapSize 0.5", "SnapSize 1")
+    # What the viewport shows at once must match what the server then builds, to the centimetre.
+    agree = page.evaluate(
+        "async ([p, oid]) => {"
+        " const opt = (await (await fetch(`/api/projects/${p}/options/${oid}?lazy=true`)).json()).option;"
+        " const e = window.__multitude, ftf = opt.masses[0].height_m / opt.masses[0].floors;"
+        " const base = opt.masses.filter((m) => m.floors >= 1); const t = [base[0].id];"
+        " const r0 = base[0].footprint[0], a = r0[0], b = r0[1];"
+        " const L = Math.hypot(b[0] - a[0], b[1] - a[1]);"
+        " const nx = (b[1] - a[1]) / L, ny = -(b[0] - a[0]) / L;"
+        " const tests = ["
+        "  ['move', {dx: 3.25, dy: -1.5, dstoreys: 1}], ['copy', {dx: 3, dy: 3, dstoreys: 0, new_ids: ['hz']}],"
+        "  ['rotate', {angle: 33, ox: 5, oy: 7}], ['scale', {fu: 1.2, fv: 0.8, ox: 4, oy: 2, angle: 27}],"
+        "  ['mirror', {ax: 1, ay: 2, bx: 9, by: 5}], ['mirror', {ax: 1, ay: 2, bx: 9, by: 5, copy: true, new_ids: ['hy']}],"
+        "  ['storeys', {delta: 1}], ['storeys', {floors: 2}], ['delete', {}],"
+        "  ['wall', {mx: (a[0] + b[0]) / 2, my: (a[1] + b[1]) / 2, nx, ny, distance: 1.5}],"
+        " ]; const out = [];"
+        " for (const [kind, params] of tests) {"
+        "  const edit = {id: 'x', kind, targets: t, params, note: '', enabled: true};"
+        "  const local = e.localResult(opt.masses, edit, ftf);"
+        "  const r = await fetch(`/api/projects/${p}/preview?metrics=false`, {method: 'POST', headers: {'Content-Type': 'application/json'},"
+        "   body: JSON.stringify({params: opt.params, locks: [], parent_id: oid, edits: [...opt.edits, edit]})});"
+        "  const server = (await r.json()).masses;"
+        "  const area = (m) => { let s = 0; for (const [ri, q] of m.footprint.entries()) { let k = 0;"
+        "   for (let i = 0; i < q.length - 1; i++) k += q[i][0] * q[i+1][1] - q[i+1][0] * q[i][1]; s += (ri ? -1 : 1) * Math.abs(k) / 2 } return s };"
+        "  const box = (m) => { const f = m.footprint[0].flat(); const xs = m.footprint[0].map((q) => q[0]), ys = m.footprint[0].map((q) => q[1]);"
+        "   return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)] };"
+        "  const key = (m) => [m.id, m.floors, m.base_m.toFixed(2), m.height_m.toFixed(2), area(m).toFixed(1), ...box(m).map((v) => v.toFixed(2))].join(' ');"
+        "  const A = local.map(key).sort(), B = server.map(key).sort();"
+        "  const bad = A.filter((x, i) => x !== B[i]).concat(A.length === B.length ? [] : ['count']);"
+        "  if (bad.length) out.push(kind + ': ' + bad[0] + ' vs ' + B[A.indexOf(bad[0])]);"
+        " } return out }", [pid, shown().lower()])
+    assert not agree, f"the viewport's quick sums differ from the server: {agree}"
+    print("viewport and server agree on every edit")
+    for _ in range(7):
+        typed("Undo")
+        page.wait_for_timeout(250)
+    typed("SelNone")
+    page.wait_for_timeout(500)
+
+    # Trays fold with one button, and the panel as a whole too.
+    head = page.locator("[data-tray=massing] .tray-head")
+    head.click()
+    assert page.locator("[data-tray=massing] .tray-body").count() == 0, "tray did not fold"
+    head.click()
+    page.get_by_role("button", name="Hide design tray").click()
+    assert page.locator(".panel").count() == 0, "panel did not fold"
+    page.get_by_role("button", name="Show design tray").click()
+    page.get_by_role("button", name="Hide the verbs").click()
+    assert page.locator(".vp-verbs").count() == 0, "verbs tray did not fold"
+    page.get_by_role("button", name="Spatial verbs").click()
+
+    # Light theme, for those who want it.
+    page.locator(".top .theme").click()
+    page.wait_for_timeout(500)
+    page.screenshot(path=out / "04i-light.png")
+    page.locator(".top .theme").click()
+    page.wait_for_timeout(300)
+
+    # A lock survives a rebuild.
+    was = shown()
     page.locator(".lock").first.click()
-    page.get_by_role("button", name="parallel bars", exact=True).click()
-    page.get_by_role("button", name="Regenerate, keep locks").click()
-    page.wait_for_timeout(3500)
+    changed(was)
+    settled()
+    was = shown()
+    slider = page.get_by_label("Storeys", exact=True)
+    slider.focus()
+    page.keyboard.press("ArrowLeft")
+    changed(was)
+    settled()
+    assert page.locator(".lock.on").count() == 1, "the lock did not survive a rebuild"
     page.get_by_role("button", name="Add to comparison").click()
+    page.wait_for_timeout(1500)
     page.screenshot(path=out / "04c-develop-locked.png")
 
     # Reload restores the study, the page and the shown option.
-    shown = lambda: page.locator(".panel h2").filter(has_text="OPT").first.inner_text()  # noqa: E731
     before = shown()
     page.reload()
     page.wait_for_selector(".verdict", timeout=60000)
@@ -146,15 +453,17 @@ with sync_playwright() as p:
     print("reload restores option:", before == after, "|", after)
     assert before == after, "reload did not restore the shown option"
 
-    # An explore pick made while developing must not inherit locks.
+    # An explore pick starts clean: no locks, no edits.
     page.get_by_role("button", name="Explore 40").click()
     page.wait_for_selector("details.more .link-row", timeout=60000)
+    was = shown()
     page.locator("details.more .link-row").first.click()
-    page.wait_for_timeout(3000)
-    page.locator("summary", has_text="Masses and locks").click()
+    changed(was)
+    settled()
     locked = page.locator(".lock.on").count()
     print("explore pick locked masses:", locked)
     assert locked == 0, "an explore pick inherited locks from development mode"
+    assert edits() == 0, "an explore pick inherited edits"
 
     # Previewing another lot on the Site page must not change the open study's site.
     page.locator(".top nav button", has_text="Site").click()
@@ -167,7 +476,7 @@ with sync_playwright() as p:
     lead = page.locator(".panel .lead").first.inner_text()
     assert "1090 ASHFORD" in lead, "previewing a lot changed the open study"
     page.locator(".top nav button", has_text="Design").click()
-    page.wait_for_selector(".verdict", timeout=30000)
+    page.wait_for_selector(".vp-canvas", timeout=30000)
 
     # 5 Evaluate: three tabs.
     page.get_by_role("button", name="Evaluate →").click()

@@ -6,7 +6,9 @@ Projects are kept in memory and written to data/projects/<id>.json after every c
 from __future__ import annotations
 
 import json
+import os
 import random
+import threading
 import time
 import uuid
 from datetime import UTC, datetime
@@ -15,6 +17,7 @@ from pathlib import Path
 
 from shapely.geometry import LineString, Point
 
+from . import edits as edits_mod
 from . import graph
 from . import verbs as verbs_mod
 from . import zoning as zoning_mod
@@ -24,6 +27,7 @@ from .contracts import (
     Declared,
     DesignOption,
     DesignParams,
+    Edit,
     Mass,
     Metric,
     OperationRecord,
@@ -34,7 +38,7 @@ from .contracts import (
 )
 from .data.nyc import ROOT
 from .geometry import from_geojson, to_polygon, to_rings
-from .grammar import generate, geometry_hash, option_id
+from .grammar import generate, geometry_hash
 from .metrics import run_metrics, volume_difference
 from .sites import (
     candidates,
@@ -50,6 +54,18 @@ from .sites import (
 PROJECTS_DIR = ROOT / "data" / "projects"
 _PROJECTS: dict[str, Project] = {}
 _BASELINE: dict = {}
+_LOCKS: dict[str, threading.RLock] = {}
+_LOCKS_GUARD = threading.Lock()
+# The sun study takes about 90% of the time of a small edit, and the strategies read it. These
+# run after the edit has answered, so modelling never waits for them.
+DEFERRED = ("solar", "strategies")
+HISTORY_LIMIT = 200
+
+
+def _lock(pid: str) -> threading.RLock:
+    """Requests run on several threads, and the deferred studies finish while the designer edits."""
+    with _LOCKS_GUARD:
+        return _LOCKS.setdefault(pid, threading.RLock())
 
 
 # ------------------------------------------------------------------ helpers
@@ -118,8 +134,13 @@ def _path(pid: str) -> Path:
 
 
 def save(p: Project) -> None:
-    PROJECTS_DIR.mkdir(parents=True, exist_ok=True)
-    _path(p.id).write_text(p.model_dump_json(indent=1))
+    """Write to the side, then swap: a crash or a second thread never leaves half a file."""
+    with _lock(p.id):
+        PROJECTS_DIR.mkdir(parents=True, exist_ok=True)
+        path = _path(p.id)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(p.model_dump_json())
+        os.replace(tmp, path)
 
 
 def get(pid: str) -> Project:
@@ -174,27 +195,131 @@ def create_project(name: str, site_bbl: str, brief: Brief | None = None) -> Proj
     return p
 
 
-def generate_option(pid: str, params: DesignParams, locks: list[str] | None = None,
-                    parent_id: str | None = None) -> tuple[DesignOption, RefreshInfo]:
-    p = get(pid)
-    parent = p.options.get(parent_id) if parent_id else None
-    if parent_id and parent is None:
-        raise KeyError(parent_id)
-    opt = generate(p.site_bbl, site_polygon(p.site_bbl), p.brief, params, locks, parent)
+def _base_of(parent: DesignOption | None) -> list[Mass]:
+    """What a hand-made option's edits start from. Options saved before edits existed have only
+    their result, so that result is their starting point."""
+    if parent is None or parent.family != "manual":
+        return []
+    return parent.base_masses or ([] if parent.edits else parent.masses)
+
+
+def _store(p: Project, opt: DesignOption, parent: DesignOption | None, note: str,
+           defer: bool) -> RefreshInfo:
+    """Record an option and bring its studies up to date (the slow ones later, if deferred)."""
     p.options[opt.id] = opt
+    known = p.runs.get(opt.id, {})
     # Start from the parent's results so the report can say what changed and reuse what did not.
-    seed_runs = p.runs.get(opt.id) or (p.runs.get(parent.id, {}) if parent else {})
+    seed_runs = known or (p.runs.get(parent.id, {}) if parent else {})
     seed_hashes = p.run_hashes.get(opt.id) or (p.run_hashes.get(parent.id, {}) if parent else {})
+    skip = DEFERRED if defer else ()
     runs, hashes, rep = graph.refresh(opt, study_ctx(p, parent), seed_runs, seed_hashes,
-                                      p.history if opt.id in p.runs else [])
+                                      p.history if known else [], skip)
+    for study in skip:  # coming back to an option keeps what it already had
+        if study in known:
+            runs[study] = known[study]
+            hashes[study] = p.run_hashes.get(opt.id, {}).get(study, {})
     p.runs[opt.id], p.run_hashes[opt.id] = runs, hashes
     p.selected = opt.id
-    p.log.append(f"Generated {opt.id} ({params.family}) from {parent_id or 'scratch'}")
+    del p.history[:-HISTORY_LIMIT]
+    p.log.append(note)
     save(p)
-    return opt, RefreshInfo(option_id=opt.id, rerun=rep.rerun, reused=rep.reused)
+    return RefreshInfo(option_id=opt.id, rerun=rep.rerun, reused=rep.reused)
 
 
-MANUAL_VERSION = "manual/0.1.0"
+def generate_option(pid: str, params: DesignParams, locks: list[str] | None = None,
+                    parent_id: str | None = None, edits: list[Edit] | None = None,
+                    defer: bool = False) -> tuple[DesignOption, RefreshInfo]:
+    """An option from a recipe and any edits. The edits play again on whatever the recipe makes."""
+    with _lock(pid):
+        p = get(pid)
+        parent = p.options.get(parent_id) if parent_id else None
+        if parent_id and parent is None:
+            raise KeyError(parent_id)
+        opt = edits_mod.compose(p.site_bbl, site_polygon(p.site_bbl), p.brief, p.zoning, params,
+                                edits, locks, parent, _base_of(parent))
+        info = _store(p, opt, parent, f"Built {opt.id} ({params.family}) from "
+                      f"{parent_id or 'scratch'} with {len(opt.edits)} edit(s)", defer)
+        return opt, info
+
+
+def preview_option(pid: str, params: DesignParams, locks: list[str] | None = None,
+                   parent_id: str | None = None, edits: list[Edit] | None = None,
+                   with_metrics: bool = True) -> dict:
+    """What an option would be, saving nothing: masses and quick numbers, while a slider moves."""
+    p = get(pid)
+    parent = p.options.get(parent_id) if parent_id else None
+    site = site_polygon(p.site_bbl)
+    opt = edits_mod.compose(p.site_bbl, site, p.brief, p.zoning, params, edits, locks, parent,
+                            _base_of(parent))
+    out: dict = {"masses": [m.model_dump() for m in opt.masses],
+                 "generated": opt.generated,
+                 "trace": [t.model_dump() for t in opt.trace]}
+    if with_metrics:
+        m = run_metrics(opt, site, p.brief, "preview", parent, p.zoning)
+        out["metrics"] = [x.model_dump() for x in m.metrics]
+        out["checks"] = [x.model_dump() for x in m.checks]
+    return out
+
+
+def add_edit(pid: str, oid: str | None, edit: Edit, locks: list[str] | None = None,
+             defer: bool = False) -> tuple[DesignOption, RefreshInfo]:
+    """One new edit on an option (or on an empty lot). Unlike a replay, a new edit that cannot
+    apply is refused: the designer is looking at it and needs to know why, now."""
+    with _lock(pid):
+        p = get(pid)
+        base = p.options[oid] if oid else None
+        held = list(base.locks if base and locks is None else locks or [])
+        cutters = edit.params.get("cutters", []) if edit.kind == "difference" else []
+        stuck = [t for t in [*edit.targets, *cutters] if t in held]
+        if stuck:
+            raise edits_mod.EditError(f"locked masses cannot change: {', '.join(stuck)}")
+        params = base.params if base else DesignParams(family="manual")
+        all_edits = [*(base.edits if base else []), edit]
+        opt = edits_mod.compose(p.site_bbl, site_polygon(p.site_bbl), p.brief, p.zoning, params,
+                                all_edits, held, base, _base_of(base))
+        last = next((t for t in reversed(opt.trace) if t.params.get("edit") == edit.id), None)
+        if last is None or not last.applied:
+            raise edits_mod.EditError((last.reason if last else "The edit did not run.")
+                                      .removeprefix("Skipped: "))
+        info = _store(p, opt, base, f"{edit.kind} on {oid or 'an empty lot'}: {last.reason}", defer)
+        return opt, info
+
+
+def rebuild_option(pid: str, oid: str, defer: bool = False) -> tuple[DesignOption, RefreshInfo]:
+    """The same recipe and edits under the current brief (a new floor height, say)."""
+    p = get(pid)
+    base = p.options[oid]
+    return generate_option(pid, base.params, base.locks, oid, base.edits, defer)
+
+
+def ensure_studies(pid: str, oid: str) -> RefreshInfo:
+    """Run whatever this option's studies still need. The long part runs outside the lock, so
+    edits made meanwhile do not wait for it."""
+    with _lock(pid):
+        p = get(pid)
+        opt = p.options[oid]
+        parent = p.options.get(opt.parent_id) if opt.parent_id else None
+        own = dict(p.runs.get(oid, {}))
+        hashes = dict(p.run_hashes.get(oid, {}))
+        seed = dict(own)
+        for study in graph.STUDIES:  # a study can be reused from the parent if its inputs match
+            if study not in seed and parent and study in p.runs.get(parent.id, {}):
+                seed[study] = p.runs[parent.id][study]
+                hashes.setdefault(study, p.run_hashes.get(parent.id, {}).get(study, {}))
+        ctx = study_ctx(p, parent)
+    stale: list = []
+    runs, new_hashes, rep = graph.refresh(opt, ctx, seed, hashes, stale)
+    with _lock(pid):
+        changed = bool(rep.rerun) or set(runs) != set(own)
+        p.runs[oid], p.run_hashes[oid] = runs, new_hashes
+        if changed:
+            p.history.extend(r for r in stale if r.option_id == oid)
+            del p.history[:-HISTORY_LIMIT]
+            save(p)
+    return RefreshInfo(option_id=oid, rerun=rep.rerun, reused=rep.reused)
+
+
+MANUAL_VERSION = edits_mod.MANUAL_VERSION
 
 
 def manual_option(pid: str, masses: list[Mass], parent_id: str | None = None,
@@ -228,7 +353,7 @@ def manual_option(pid: str, masses: list[Mass], parent_id: str | None = None,
     opt = DesignOption(id=oid, site_bbl=p.site_bbl, parent_id=parent.id if parent else None,
                        family="manual", params=DesignParams(family="manual"), locks=locks,
                        method_version=MANUAL_VERSION, masses=clean, geometry_hash=gh,
-                       generated=bool(clean),
+                       generated=bool(clean), base_masses=clean,
                        trace=[op or OperationRecord(op="manual_edit", params={"masses": len(clean)},
                                                     applied=bool(clean),
                                                     reason=note or "Edited by hand in the viewport",
@@ -246,39 +371,29 @@ def manual_option(pid: str, masses: list[Mass], parent_id: str | None = None,
 
 
 def apply_verb(pid: str, oid: str, verb: str, targets: list[str], params: dict,
-               locks: list[str] | None = None) -> tuple[DesignOption, RefreshInfo]:
-    """Apply a spatial verb to some masses of an option; the result is a new option.
+               locks: list[str] | None = None, defer: bool = False
+               ) -> tuple[DesignOption, RefreshInfo]:
+    """A spatial verb on some masses of an option, as an edit that later changes will replay.
 
     Masses named in `locks` (locked in the panel) count as locked: the verb refuses to change
     them and they stay locked in the result.
     """
-    p = get(pid)
-    base = p.options[oid]
-    # An explicit lock list (the panel's) is the truth, including unlocking; None keeps the
-    # stored flags (review round 5: unlocking in the panel did not unlock for verbs).
-    current = (base.masses if locks is None else
-               [m.model_copy(update={"locked": m.id in set(locks)}) for m in base.masses])
-    masses, sentence = verbs_mod.apply(verb, current, targets, params,
-                                       p.brief.floor_to_floor_m)
-    op = OperationRecord(op=f"verb:{verb}", params={"targets": targets, **params}, applied=True,
-                         reason=f"{sentence} ({verbs_mod.VERBS_VERSION})",
-                         masses_out=[m.id for m in masses])
-    # Masses the verb did not touch keep their lock; everything else is free.
-    return manual_option(pid, masses, oid, sentence, op)
+    if verb not in verbs_mod.BY_NAME:
+        raise verbs_mod.VerbError(f"unknown verb {verb!r}")
+    edit = Edit(id="e-" + uuid.uuid4().hex[:8], kind="verb", targets=targets,
+                params={"verb": verb, **params})
+    return add_edit(pid, oid, edit, locks, defer)
 
 
-def fill_option(pid: str) -> tuple[DesignOption, RefreshInfo]:
+def fill_option(pid: str, defer: bool = False) -> tuple[DesignOption, RefreshInfo]:
     """The envelope filled to the brief's target floor area (fill.py), saved as an option."""
-    from .fill import FILL_VERSION, fill
-
-    p = get(pid)
-    masses, trace = fill(p.zoning, p.brief)
-    if not masses:
-        raise ValueError(trace[-1].reason if trace else "nothing to fill")
-    summary = "; ".join(t.reason for t in trace)
-    op = OperationRecord(op="recipe:fill_envelope", params={"steps": len(trace)}, applied=True,
-                         reason=f"{summary} ({FILL_VERSION})", masses_out=[m.id for m in masses])
-    return manual_option(pid, masses, None, "Fill the envelope to the target", op)
+    with _lock(pid):
+        p = get(pid)
+        opt = edits_mod.compose(p.site_bbl, site_polygon(p.site_bbl), p.brief, p.zoning,
+                                DesignParams(family="fill"))
+        if not opt.masses:
+            raise ValueError(opt.trace[-1].reason if opt.trace else "nothing to fill")
+        return opt, _store(p, opt, None, "Filled the envelope to the target", defer)
 
 
 def local_context(bbl: str, radius: float = 200.0) -> dict:
@@ -293,38 +408,52 @@ def local_context(bbl: str, radius: float = 200.0) -> dict:
 
 
 def update_brief(pid: str, brief: Brief) -> list[RefreshInfo]:
-    """Change the brief and bring every option's studies up to date, reporting what reran."""
-    p = get(pid)
-    if p.zoning is None or brief.housing_track != p.zoning.track:
-        p.zoning = zoning_for(p.site_bbl, brief.housing_track)
-        if p.brief.housing_track != brief.housing_track:
-            brief = apply_zoning(brief, p.zoning)  # the track changes which limits apply
-    p.brief = brief
-    out = []
-    for oid, opt in p.options.items():
-        parent = p.options.get(opt.parent_id) if opt.parent_id else None
-        runs, hashes, rep = graph.refresh(opt, study_ctx(p, parent), p.runs.get(oid, {}),
-                                          p.run_hashes.get(oid, {}), p.history)
-        p.runs[oid], p.run_hashes[oid] = runs, hashes
-        out.append(RefreshInfo(option_id=oid, rerun=rep.rerun, reused=rep.reused))
-    p.log.append("Brief updated")
-    save(p)
-    return out
+    """Change the brief and bring the options in view up to date, reporting what reran. Other
+    options catch up when they are opened; until then their freshness says they are stale."""
+    with _lock(pid):
+        p = get(pid)
+        if p.zoning is None or brief.housing_track != p.zoning.track:
+            p.zoning = zoning_for(p.site_bbl, brief.housing_track)
+            if p.brief.housing_track != brief.housing_track:
+                brief = apply_zoning(brief, p.zoning)  # the track changes which limits apply
+        p.brief = brief
+        out = []
+        for oid in dict.fromkeys([p.selected, *p.compare]):
+            opt = p.options.get(oid) if oid else None
+            if opt is None:
+                continue
+            parent = p.options.get(opt.parent_id) if opt.parent_id else None
+            runs, hashes, rep = graph.refresh(opt, study_ctx(p, parent), p.runs.get(oid, {}),
+                                              p.run_hashes.get(oid, {}), p.history)
+            p.runs[oid], p.run_hashes[oid] = runs, hashes
+            out.append(RefreshInfo(option_id=oid, rerun=rep.rerun, reused=rep.reused))
+        del p.history[:-HISTORY_LIMIT]
+        p.log.append("Brief updated")
+        save(p)
+        return out
+
+
+def geometry_current(p: Project, opt: DesignOption) -> bool:
+    """Would the recipe and edits still build this? They read the brief (floor height, target)
+    and zoning. Masses saved by hand have no recipe, but their heights still follow storeys."""
+    if opt.family == "manual" and not opt.edits:
+        ftf = p.brief.floor_to_floor_m
+        return all(m.locked or abs(m.height_m - m.floors * ftf) < 1e-3 for m in opt.masses)
+    parent = p.options.get(opt.parent_id) if opt.parent_id else None
+    return opt.id == edits_mod.option_key(p.site_bbl, opt.params, p.brief, p.zoning, opt.edits,
+                                          opt.locks, parent, opt.base_masses)
+
+
+def freshness_of(p: Project, oid: str) -> dict[str, str]:
+    opt = p.options[oid]
+    parent = p.options.get(opt.parent_id) if opt.parent_id else None
+    f = graph.check_freshness(opt, study_ctx(p, parent), p.runs.get(oid, {}))
+    return {"geometry": "current" if geometry_current(p, opt) else "stale", **f}
 
 
 def freshness(pid: str) -> dict[str, dict[str, str]]:
     p = get(pid)
-    out = {}
-    for oid, opt in p.options.items():
-        parent = p.options.get(opt.parent_id) if opt.parent_id else None
-        f = graph.check_freshness(opt, study_ctx(p, parent), p.runs.get(oid, {}))
-        # The grammar reads some brief fields (floor height, court width, bar spacing). If they
-        # changed since generation, the geometry itself is stale and must be regenerated.
-        # Hand-edited geometry is authored, not derived from the brief, so it is never stale.
-        same = opt.family == "manual" or option_id(
-            p.site_bbl, opt.params, p.brief, opt.locks, parent) == opt.id
-        out[oid] = {"geometry": "current" if same else "stale", **f}
-    return out
+    return {oid: freshness_of(p, oid) for oid in p.options}
 
 
 def set_compare(pid: str, option_ids: list[str]) -> Project:
@@ -536,11 +665,11 @@ def repair(pid: str, oid: str, locks: list[str] | None = None, max_evals: int = 
     """
     p = get(pid)
     base = p.options[oid]
-    if base.family == "manual":
+    if base.family in ("manual", "fill"):
         return {"method": "none", "exhaustive": False, "size": 0, "evaluated": 0, "passing": 0,
-                "statement": "Repair searches recipe parameters, and this option was edited by "
-                             "hand. Change it in the viewport, or lock what you like and "
-                             "regenerate from a recipe.", "results": []}
+                "statement": "Repair searches a court or bar recipe's settings, and this option "
+                             "has none to search. Change it in the viewport, or lower the target.",
+                "results": []}
     if not base.generated:
         return {"method": "none", "exhaustive": False, "size": 0, "evaluated": 0, "passing": 0,
                 "statement": "Nothing to repair: this option was not generated. See its trace.",
@@ -572,7 +701,9 @@ def repair(pid: str, oid: str, locks: list[str] | None = None, max_evals: int = 
     evaluated, rows, seen_geom = 0, [], set()
     for prm in grid[:max_evals]:
         evaluated += 1
-        opt = generate(p.site_bbl, site, p.brief, prm, locks, base if locks else None)
+        # The designer's edits come along: repair changes the recipe underneath them.
+        opt = edits_mod.compose(p.site_bbl, site, p.brief, p.zoning, prm, base.edits, locks,
+                                base if locks else None)
         if not opt.generated or opt.geometry_hash in seen_geom:
             continue
         seen_geom.add(opt.geometry_hash)

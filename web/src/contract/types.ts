@@ -169,7 +169,9 @@ export interface Declared9 {
  * via the `definition` "DesignOption".
  */
 export interface DesignOption {
-  family: "court" | "bars" | "manual";
+  base_masses: Mass[];
+  edits: Edit[];
+  family: "court" | "bars" | "fill" | "manual";
   generated: boolean;
   geometry_hash: string;
   id: string;
@@ -198,6 +200,52 @@ export interface Mass {
   role: "wing" | "bar" | "connector" | "manual";
 }
 /**
+ * One change made by the designer, kept as a step rather than as its result.
+ *
+ * An option is its recipe plus its edits, played in order. So changing the recipe or the floor
+ * height plays the same edits again on the new base, instead of throwing them away. Heights in
+ * edits are in storeys, so they follow the floor height.
+ *
+ * kind and params:
+ *   verb        verb, then that verb's own parameters (verbs.py)
+ *   add         mass_id, footprint, floors, base_storeys
+ *   move        dx, dy, dstoreys
+ *   copy        dx, dy, dstoreys, new_ids (one per target)
+ *   rotate      angle (degrees, anticlockwise), ox, oy (centre; omitted = each mass's centroid)
+ *   scale       fu, fv, ox, oy, angle (the axes u and v are turned this many degrees from x and y)
+ *   mirror      ax, ay, bx, by (a line in plan), copy (bool), new_ids
+ *   storeys     floors (set), or delta (add)
+ *   wall        mx, my (middle of the wall), nx, ny (its outward normal), distance
+ *   outline     footprint (replaces the plan)
+ *   difference  cutters (ids removed from the targets where their heights overlap)
+ *   delete      nothing
+ *
+ * This interface was referenced by `Contracts`'s JSON-Schema
+ * via the `definition` "Edit".
+ */
+export interface Edit {
+  enabled: boolean;
+  id: string;
+  kind:
+    | "verb"
+    | "add"
+    | "move"
+    | "copy"
+    | "rotate"
+    | "scale"
+    | "mirror"
+    | "storeys"
+    | "wall"
+    | "outline"
+    | "difference"
+    | "delete";
+  note: string;
+  params: {
+    [k: string]: unknown;
+  };
+  targets: string[];
+}
+/**
  * This interface was referenced by `Contracts`'s JSON-Schema
  * via the `definition` "DesignParams".
  */
@@ -206,7 +254,7 @@ export interface DesignParams {
   connector: boolean;
   depth_m: number;
   edge_offset_m: number;
-  family: "court" | "bars" | "manual";
+  family: "court" | "bars" | "fill" | "manual";
   floors: number;
   passage_side: ("N" | "E" | "S" | "W") | null;
   passage_width_m: number;

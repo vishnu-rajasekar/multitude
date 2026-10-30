@@ -1,6 +1,6 @@
 # Multitude task ledger
 
-Status as of 28 Oct 2026, 23:30 GMT. Owner "Claude" means Claude Code in this repo. Codex is the
+Status as of 30 Oct 2026. Owner "Claude" means Claude Code in this repo. Codex is the
 reviewer for now (no live channel; reviews are run with the Codex CLI and recorded in
 `docs/reviews/`).
 
@@ -33,6 +33,12 @@ reviewer for now (no live channel; reviews are run with the Codex CLI and record
 | MT-25 | Codex review rounds 4 and 5 | Codex (run by Claude) | round 4 done and fixed; round 5 waiting for the Codex usage limit to reset | `docs/reviews/` |
 | MT-26 | Recipe from the envelope, aimed at the brief's target floor area | Claude | done | `fill.py`, `test_fill.py`; fill buttons on Brief and Design |
 | MT-27 | Export .3dm and .glb from the browser | Claude | done | `viewport/export.ts`; browser check reads the .3dm back with Python rhino3dm |
+| MT-28 | Edits as replayable steps: rebuilding keeps verbs and hand edits | Claude | done, needs review | `edits.py`, `test_edits.py`, eval E10; decision D16 |
+| MT-29 | Fast rebuild: previews, deferred studies, only changed masses redrawn | Claude | done, needs review | `service.py`, `study.ts`, eval E11; decision D17 |
+| MT-30 | Rhino-style commands: prompts with options, autocomplete, repeat, typed points, object snaps by name, push a wall | Claude | done, needs review | `viewport/engine.ts`, `viewport/Viewport.tsx`; browser check |
+| MT-31 | Grid snap on a construction plane lined up with the lot | Claude | done | `engine.ts`; browser check lands drags and drawn corners on the grid |
+| MT-32 | Rayon-like look, folding trays, history tray | Claude | done | `index.css`, `ui.tsx`, `pages/EditList.tsx`; light and dark |
+| MT-33 | Check hackathon projects for anything to borrow | Claude | done | D15: nothing reusable as code; the modifier-stack idea used |
 
 ## Task record template
 
