@@ -14,7 +14,7 @@ interface Props {
   verbs: VerbSpec[]
   selected: string[]
   hud?: ReactNode
-  onEdit: (e: Edit) => void
+  onEdit: (e: Edit, done?: (accepted: boolean) => void) => void
   onSelect: (ids: string[]) => void
   onLock: (ids: string[] | 'all', locked: boolean) => void
   onUndo: () => void
@@ -76,7 +76,7 @@ export function Viewport({ scene, masses, floorToFloor, theme, verbs, selected, 
     if (!host.current) return
     const e = new Engine(host.current, {
       onSelect: (ids) => handlers.current.onSelect(ids),
-      onEdit: (x) => handlers.current.onEdit(x),
+      onEdit: (x, done) => handlers.current.onEdit(x, done),
       onLock: (ids, l) => handlers.current.onLock(ids, l),
       onUndo: () => handlers.current.onUndo(),
       onRedo: () => handlers.current.onRedo(),

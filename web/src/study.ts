@@ -82,7 +82,14 @@ export function useStudy() {
   const [error, setError] = useState<string | null>(null)
 
   const live = useRef<string | null>(null)
-  const current = (p: string) => live.current === p
+  // Each opening of a project is its own session, known to the render that made a callback. A and
+  // then A again are different sessions, so old work cannot come back to life (review round 10).
+  const session = useRef(0)
+  const [openSession, setOpenSession] = useState(0)
+  const current = (p: string) => live.current === p && session.current === openSession
+  // Bumped either side of a brief change. A studies answer asked for before the bump describes the
+  // old brief, even if it arrives after, so it is dropped (review round 10).
+  const briefRev = useRef(0)
   const latest = useRef(0)
   const choice = useRef(0)
   const pidRef = useRef<string | null>(null)
@@ -122,8 +129,8 @@ export function useStudy() {
     setSaving(true)
     // Work queued for a project the designer has since left is dropped, not run against the new
     // one (review round 9: it sent project A's edit with project B's option).
-    const owner = live.current
-    const guarded = () => (live.current === owner ? fn() : Promise.resolve())
+    const owner = session.current
+    const guarded = () => (session.current === owner ? fn() : Promise.resolve())
     const next = queue.current.then(guarded, guarded)
     const done = () => { inQueue.current--; if (!inQueue.current) setSaving(false) }
     queue.current = next.then(done, done)
@@ -146,13 +153,15 @@ export function useStudy() {
     if (!p || !shown?.pending?.length) return
     if (studyRunning.current || inQueue.current) { studySoon(300); return }
     studyRunning.current = true
+    const rev = briefRev.current
     try {
       const v = await api.studies(p, shown.option.id)
+      if (rev !== briefRev.current) { studySoon(); return }
       if (viewRef.current?.option.id === shown.option.id && current(p)) {
         viewRef.current = v
         setView(v)
       }
-      setCompare((cs) => cs.map((c) => (c.option.id === v.option.id ? v : c)))
+      if (current(p)) setCompare((cs) => cs.map((c) => (c.option.id === v.option.id ? v : c)))
     } catch (e) {
       if (current(p)) setError(`studies: ${(e as Error).message}`)
     } finally {
@@ -196,20 +205,20 @@ export function useStudy() {
 
   const startStudy = useCallback((bbl: string) => run('starting study', async () => {
     const ticket = ++latest.current
-    live.current = null; setPid(null); resetStudy()
+    live.current = null; session.current++; setPid(null); resetStudy()
     const s = previewSite?.site.bbl === bbl ? previewSite : await api.prepare(bbl)
     const p = await api.createProject(`Study · ${s.site.address ?? bbl}`, bbl)
     if (ticket !== latest.current) return
     const loc = await api.local(bbl)
     if (ticket !== latest.current) return
-    live.current = p.id; setPid(p.id); setSite(s); setZoning(s.zoning); setLocal(loc)
+    live.current = p.id; setOpenSession(session.current); setPid(p.id); setSite(s); setZoning(s.zoning); setLocal(loc)
     setBrief(p.brief); setSavedBrief(JSON.stringify(p.brief))
     setPageState('rules'); writeUrl('rules', p.id)
   }), [run, previewSite])
 
   const openProject = useCallback((id: string, toPage?: Page) => run('opening study', async () => {
     const ticket = ++latest.current
-    live.current = null; setPid(null); resetStudy()
+    live.current = null; session.current++; setPid(null); resetStudy()
     const pv = await api.project(id)
     const p = pv.project
     const [s, views, sel] = await Promise.all([
@@ -219,7 +228,7 @@ export function useStudy() {
     ])
     const [z, loc] = await Promise.all([api.zoning(p.site_bbl, p.brief.housing_track), api.local(p.site_bbl)])
     if (ticket !== latest.current) return
-    live.current = id; setPid(id); setSite(s); setZoning(z); setLocal(loc)
+    live.current = id; setOpenSession(session.current); setPid(id); setSite(s); setZoning(z); setLocal(loc)
     setBrief(p.brief); setSavedBrief(JSON.stringify(p.brief)); setCompare(views)
     if (sel) { install(sel); setParams(sel.option.params); setLocks(sel.option.locks) }
     const pg = toPage ?? readUrl().page
@@ -278,13 +287,15 @@ export function useStudy() {
   }
 
   /** One new edit from the viewport. */
-  const addEdit = (edit: Edit) => pid && enqueue(async () => {
+  const addEdit = (edit: Edit, done?: (accepted: boolean) => void) => pid && enqueue(async () => {
     const ticket = ++choice.current
     try {
       const v = await track(api.addEdit(pid, viewRef.current?.option.id ?? null, edit, locksRef.current))
-      if (!current(pid) || ticket !== choice.current) return
+      if (!current(pid) || ticket !== choice.current) { done?.(false); return }
       adopt(v)
+      done?.(true)
     } catch (e) {
+      done?.(false)
       if (!current(pid)) return
       setError(friendly(e))
       setResync((n) => n + 1)
@@ -335,7 +346,9 @@ export function useStudy() {
   })
 
   const applyBrief = (next: Brief = brief!) => pid && run('updating brief', () => enqueue(async () => {
+    briefRev.current++
     const info = await api.updateBrief(pid, next)
+    briefRev.current++
     const pv = await api.project(pid)
     const z = site ? await api.zoning(site.site.bbl, pv.project.brief.housing_track) : null
     if (!current(pid)) return
@@ -403,7 +416,9 @@ export function useStudy() {
 
   // The comparison shows every study, so an option joins it with its studies finished.
   const pin = () => view && pid && run('adding to comparison', async () => {
+    const rev = briefRev.current
     const full = await api.option(pid, view.option.id)
+    if (!current(pid) || rev !== briefRev.current) return
     const next = [...compare.filter((c) => c.option.id !== view.option.id), full].slice(-4)
     setCompare(next)
     if (viewRef.current?.option.id === full.option.id) { viewRef.current = full; setView(full) }
