@@ -42,7 +42,8 @@ def sheet_payload(pid: str, oid: str) -> dict:
         # Execution problems are reported separately from failed checks, never as "none".
         problems = [f"{k} error" for k, run in r.items() if run.exec_state == "error"]
         problems += [f"{k} {v}" for k, v in fresh.items() if v != "current"]
-        return {"id": o_id, "family": o.family, "floors": o.params.floors,
+        return {"id": o_id, "family": o.family,
+                "floors": max((m.floors for m in o.masses), default=0),
                 "depth_m": o.params.depth_m, "locks": len(o.locks), "far": m.get("far"),
                 "units_est": m.get("units_est"), "coverage": m.get("coverage"),
                 "sun2h_mar21": s.get("sun2h_mar21"), "fails": fails, "problems": problems}

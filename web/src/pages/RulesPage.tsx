@@ -3,6 +3,7 @@ import { MapView } from '../MapView'
 import { fmt } from '../format'
 import type { ZoningAnalysis } from '../contract/types'
 import type { Study } from '../study'
+import { SidePanel } from '../ui'
 
 export function RulesPage({ s }: { s: Study }) {
   const z = s.zoning
@@ -17,7 +18,7 @@ export function RulesPage({ s }: { s: Study }) {
         <MapView context={s.site.context} siteBbl={s.site.site.bbl} envelope={z.envelope_geojson} streets={z.streets_geojson} />
         <div className="canvas-note">Blue volume: the zoning envelope. Blue lines: street frontages (thicker = wide street).</div>
       </div>
-      <aside className="panel">
+      <SidePanel id="rules" label="rules">
         <h1>What may be built</h1>
         <p className="lead">{s.site.site.address} · {za.district} · {za.lot_kind} lot · {fmt(za.lot_area_m2, 'm2')}</p>
         {!za.supported ? <p className="warn">{za.notes.join(' ')}</p> : (
@@ -47,7 +48,7 @@ export function RulesPage({ s }: { s: Study }) {
           <p className="note">{za.as_of}. Values were read from the text and have not been checked by a zoning professional.</p>
         </details>
         <button type="button" className="primary wide" onClick={() => s.go('brief')}>Set the brief →</button>
-      </aside>
+      </SidePanel>
     </div>
   )
 }

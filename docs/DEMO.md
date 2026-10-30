@@ -6,7 +6,7 @@ For a live demo or a screen recording. Start the app first:
 uv run uvicorn multitude.api:app --port 8000   # then open http://127.0.0.1:8000
 ```
 
-Numbers below were checked on 29 Oct 2026 (about 00:00 GMT) against the code at that time.
+Numbers below were checked on 30 Oct 2026 against the code at that time.
 Screenshots of each step are in `docs/screens/` (made by `scripts/check.sh --ui`).
 
 ## The point in one sentence
@@ -44,21 +44,26 @@ repair proposes the smallest change.
 - Drag the target to 5,000 m² (about 57 homes at 70 m², 80% net). Save.
 - Press **Fill the envelope to this target**.
 
-## 4. Design (90 s) — `04-fill.png`, `04a-viewport.png`, `04e-verb-notch.png`
+## 4. Design (90 s) — `04-fill.png`, `04a-viewport.png`, `04g-verb-prompt.png`
 
 - The fill recipe started from the envelope, thinned the wings to 8 m to open the court, used the
-  allowed 4 storeys and stopped at 4,999 m². All checks pass; the envelope is "unassessed" for the
-  reason above. Open **Operations** to read each step.
+  allowed storeys and stopped at 4,999 m². Open **Operations** to read each step.
 - The viewport behaves like Rhino: four views, right-drag to orbit, wheel to zoom at the cursor,
-  window and crossing selection, a gumball, a command line.
-- Type `SelAll`, then `Notch NE 6 6 2`: a spatial verb from Operative Design cuts the corners of the
-  top two storeys. A new option, every study rerun. `Undo` brings back the exact previous option.
-- Type `Box`, click two corners in Top, move up in Perspective, click: a new mass, with storey
-  lines, checked against the envelope.
-- The repair story (new option, court, 5 storeys, 10 m deep, **Generate**): FAR 3.51 fails, and it
-  breaks the setback above the 45 ft base. **Find the smallest change that passes**: 450 variants in
-  about 7 s, 81 pass; the best drops a storey, opens a south passage and lowers the north wing:
-  FAR 2.19, and open ground with 2 h of sun on 21 March goes from 58% to 77%.
+  window and crossing selection, a gumball, grid snap on a plane lined up with the lot, named
+  object snaps. Start typing anywhere and it lands in the command line, with matching commands
+  listed. Enter, Space or a right-click repeats the last command.
+- Type `SelAll`, then `Notch`: the verb asks its questions in the command line, with its values
+  as buttons. Point at a corner and the ghost follows. Click to apply.
+- **The point of the page:** drag **Storeys** in the Massing tray, or **Floor height**. The model
+  follows at once and the notch stays, because an option is a recipe plus its edits. The History
+  tray lists them; switch one off, change its depth, reorder, take it out.
+- Watch the numbers at the top while dragging a gumball arrow: they follow the hand (`~`), the
+  server confirms on release, and "sun study…" finishes by itself a moment later. Modelling never
+  waits for it. Click an arrow instead of dragging it to type an exact distance.
+- Ctrl+Shift+click (Cmd+Shift on a Mac) a wall, then drag its arrow to push it. Or a roof, for storeys.
+- The repair story: **Court**, 5 storeys, 10 m deep. FAR 3.51 fails, and it breaks the setback.
+  **Find the smallest change that passes**: 450 variants in about 7 s, 81 pass; pick one and any
+  edits you made stay on it.
 
 ## 5. Evaluate (60 s) — `05-evaluate-climate.png`, `05b-...facade.png`, `05c-...structure.png`
 
@@ -78,11 +83,13 @@ repair proposes the smallest change.
 
 ## If asked "how do you know it is right?"
 
-- 100 tests, many with answers worked out by hand; 9 evals (sun position within 0.013° of pvlib;
-  the study graph reruns exactly what changed in 6 of 6 cases); a browser check of all six pages.
+- 138 tests, many with answers worked out by hand; 11 evals (sun position within 0.013° of pvlib;
+  the study graph reruns exactly what changed in 6 of 6 cases; edits survive 12 of 12 rebuilds); a
+  browser check of all six pages that also drags with the mouse.
 - Eight rounds of review by a second model, stopped when a round found nothing new and serious:
   round 4 found 22 defects in this work, most of them defaults that quietly allowed a bigger
   building; rounds 5 to 7 found partial fixes and edge cases; round 8 found none serious. All were reproduced
   and fixed; the response is in `docs/reviews/`.
 - Limits, said plainly: R6 and R7 only, not checked by a zoning professional; clear-sky sun and
-  rules of thumb, not energy or structural analysis; nobody but the author has used it yet.
+  rules of thumb, not energy or structural analysis; masses are straight extrusions (no kernel, on
+  purpose: see D15); nobody but the author has used it yet.

@@ -248,10 +248,25 @@
   },
   "DesignOption": {
    "properties": {
+    "base_masses": {
+     "default": [],
+     "items": {
+      "$ref": "#/$defs/Mass"
+     },
+     "type": "array"
+    },
+    "edits": {
+     "default": [],
+     "items": {
+      "$ref": "#/$defs/Edit"
+     },
+     "type": "array"
+    },
     "family": {
      "enum": [
       "court",
       "bars",
+      "fill",
       "manual"
      ],
      "type": "string"
@@ -316,7 +331,9 @@
     "masses",
     "trace",
     "geometry_hash",
-    "generated"
+    "generated",
+    "edits",
+    "base_masses"
    ],
    "title": "DesignOption",
    "type": "object"
@@ -353,6 +370,7 @@
      "enum": [
       "court",
       "bars",
+      "fill",
       "manual"
      ],
      "type": "string"
@@ -423,6 +441,61 @@
     "connector"
    ],
    "title": "DesignParams",
+   "type": "object"
+  },
+  "Edit": {
+   "description": "One change made by the designer, kept as a step rather than as its result.\n\nAn option is its recipe plus its edits, played in order. So changing the recipe or the floor\nheight plays the same edits again on the new base, instead of throwing them away. Heights in\nedits are in storeys, so they follow the floor height.\n\nkind and params:\n  verb        verb, then that verb's own parameters (verbs.py)\n  add         mass_id, footprint, floors, base_storeys\n  move        dx, dy, dstoreys\n  copy        dx, dy, dstoreys, new_ids (one per target)\n  rotate      angle (degrees, anticlockwise), ox, oy (centre; omitted = each mass's centroid)\n  scale       fu, fv, ox, oy, angle (the axes u and v are turned this many degrees from x and y)\n  mirror      ax, ay, bx, by (a line in plan), copy (bool), new_ids\n  storeys     floors (set), or delta (add)\n  wall        mx, my (middle of the wall), nx, ny (its outward normal), distance\n  outline     footprint (replaces the plan)\n  difference  cutters (ids removed from the targets where their heights overlap)\n  delete      nothing",
+   "properties": {
+    "enabled": {
+     "default": true,
+     "type": "boolean"
+    },
+    "id": {
+     "type": "string"
+    },
+    "kind": {
+     "enum": [
+      "verb",
+      "add",
+      "move",
+      "copy",
+      "rotate",
+      "scale",
+      "mirror",
+      "storeys",
+      "wall",
+      "outline",
+      "difference",
+      "delete"
+     ],
+     "type": "string"
+    },
+    "note": {
+     "default": "",
+     "type": "string"
+    },
+    "params": {
+     "additionalProperties": true,
+     "default": {},
+     "type": "object"
+    },
+    "targets": {
+     "default": [],
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    }
+   },
+   "required": [
+    "id",
+    "kind",
+    "targets",
+    "params",
+    "note",
+    "enabled"
+   ],
+   "title": "Edit",
    "type": "object"
   },
   "EnvelopeTier": {

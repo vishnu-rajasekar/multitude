@@ -16,7 +16,7 @@ The build log, written for learning, is `NOTEBOOK.md`.
 2. **Rules**: FAR, heights, setbacks, rear yard, coverage from the Zoning Resolution (City of Yes,
    Dec 2024), with section numbers and a 3D envelope.
 3. **Brief**: target floor area under the zoning maximum, programme values.
-4. **Design**: Rhino-like viewport (four views, gumball, snaps, command line), ten spatial verbs
+4. **Design**: Rhino-style viewport (four views, gumball, grid and object snaps, a command line with prompts), ten spatial verbs, a history of edits that rebuilds keep
    from Operative Design, recipes (fill the envelope, court, bars), explore and repair.
 5. **Evaluate**: climate (NREL TMY3 weather file), facade sun and strategies, structure screen.
 6. **Decide**: comparison, decision sheet, .3dm and .glb export, bake into Rhino.

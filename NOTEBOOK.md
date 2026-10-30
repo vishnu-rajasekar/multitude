@@ -541,3 +541,44 @@ their own. The human-readable versions are still checked, but correctness no lon
 remembering to bump them.
 **Lesson:** when a rule keeps being broken by hand, move it into the key. Caches should be keyed
 on what determines the answer, and the code is part of what determines the answer.
+
+### 45. When a bug report is really about the data model
+**What the user saw:** "regenerate to reduce the floor height removes the verbs."
+**What was wrong:** nothing in the regenerate button. A verb saved only its result, so there was
+nothing to regenerate from. The fix could not be a patch: the option had to become its recipe plus
+a list of steps, played in order. This is sometimes called event sourcing: keep the changes, and
+work out the state from them. Blender's modifier stack and Rhino's history work the same way.
+**Choosing what a step stores:** the step decides what survives. Heights are stored in storeys,
+so a new floor height carries through. A wall is found by its direction and nearest middle, not
+by its position in a list, so it survives a plan changing slightly. What cannot survive says why,
+instead of disappearing.
+**Lesson:** when a user reports losing work, ask what the program actually remembers.
+
+### 46. Measure before speeding anything up
+**The complaint:** regenerating on the smallest change felt bad. The instinct would have been to
+add caching, or debounce everything. **Measured:** geometry 4 ms, metrics 75 ms, sun study 700 ms.
+So one study was about 90% of the wait, and no cache helps because the geometry really had changed.
+**The fix was about order, not speed:** answer with what is quick, run the slow study when the
+designer pauses. The sun study is no faster, but nobody waits for it.
+**Three smaller things turned up by looking:** a brief change recomputed every option ever made;
+freshness was worked out for all options on every view; and one project file had reached 18 MB
+because old results kept their full data. None of these were guessable from the code alone.
+**Lesson:** the slow part is rarely where you assume, and "feels slow" can be fixed by not waiting.
+
+### 47. Borrowing code: the licence comes first
+The user asked me to look for hackathon projects to borrow. Several looked relevant, but most
+had no licence, and no licence means nobody gave you the right to reuse it, however public it is.
+Rhino Anywhere has a good licence but solves a different problem. So nothing was taken as code,
+one idea was (a stack of modifiers), and the record says why in `docs/DECISIONS.md` D15.
+**Lesson:** check the licence before reading the code closely. An honest "nothing was worth
+borrowing, here is what I checked" is a real result. So is "we do not need a kernel yet": the
+masses are extrusions, so a kernel would add weight and make exact numbers approximate.
+
+### 48. Testing what the hand does
+The old browser check typed commands; it never moved a mouse, so gumball dragging had no test
+at all (the status page said so). The new one aims the mouse with a small probe the engine exposes,
+drags a real handle, and asserts the result landed on the grid. It also compares the sums the
+viewport shows before the server answers with what the server then builds, for ten kinds of edit.
+That is the kind of bug that shows only as a small jump on release, and nobody files a report for it.
+**Lesson:** if two places compute the same thing for speed, make a check that they agree.
+

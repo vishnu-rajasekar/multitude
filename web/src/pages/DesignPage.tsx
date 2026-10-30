@@ -1,59 +1,102 @@
-// Use case: shape options. The model in 3D, the recipe, locks, and a short verdict per option.
+// Use case: shape options. The model fills the page; everything else sits in trays that fold away.
+// An option is a recipe plus the edits made on it, so any change to the recipe keeps the edits.
 import { useCallback, useMemo, useState } from 'react'
-import type { DesignParams, Mass } from '../contract/types'
+import { api } from '../api'
+import type { DesignParams, Edit } from '../contract/types'
 import { fmt, metric } from '../format'
 import { MapView } from '../MapView'
 import type { Study } from '../study'
-import { CheckRow, Chip, Seg } from '../ui'
+import { CheckRow, Chip, Seg, SidePanel, Tray } from '../ui'
 import { Viewport } from '../viewport/Viewport'
-import type { SceneData } from '../viewport/engine'
+import { planArea } from '../viewport/edit-local'
+import type { SceneData, Theme, VMass } from '../viewport/engine'
+import { EditList } from './EditList'
 import { Empty } from './RulesPage'
-import { Verbs } from './Verbs'
 
 type Side = NonNullable<DesignParams['passage_side']>
 const SIDES: [Side | null, string][] = [[null, 'none'], ['N', 'N'], ['E', 'E'], ['S', 'S'], ['W', 'W']]
+const FAMILIES: [NonNullable<DesignParams['family']>, string][] = [['court', 'Court'], ['bars', 'Bars'], ['fill', 'Fill'], ['manual', 'Draw']]
 
-export function DesignPage({ s }: { s: Study }) {
+export function DesignPage({ s, theme }: { s: Study; theme: Theme }) {
   const [canvas, setCanvas] = useState<'model' | 'map'>('model')
   const [sel, setSel] = useState<string[]>([])
+  const [live, setLive] = useState<VMass[] | null>(null)
   const scene = useMemo<SceneData | null>(() => (s.local ? {
     site: s.local.site, context: s.local.context,
     envelope: (s.zoning?.analysis.envelope ?? []).map((t) => ({ footprint: t.footprint as [number, number][][], base_m: t.base_m, top_m: t.top_m })),
   } : null), [s.local, s.zoning])
   // One lock state: a mass locked in the panel is locked in the viewport too, so verbs and hand
-  // edits cannot move it (review round 4).
-  const masses = useMemo(() => (s.view?.option.masses ?? []).map((m) => ({ ...m, locked: s.locks.includes(m.id) })), [s.view, s.locks])
-  const { manualEdit, setSelectedMass } = s
-  const onCommit = useCallback((ms: Mass[], note: string) => manualEdit(ms, note), [manualEdit])
+  // edits cannot move it (review round 4). `resync` puts back an edit the server refused.
+  const { resync, draft } = s
+  const masses = useMemo(() => {
+    void resync
+    return (draft?.masses ?? s.view?.option.masses ?? []).map((m) => ({ ...m, locked: s.locks.includes(m.id) }))
+  }, [s.view, s.locks, draft, resync])
+  const { setSelectedMass, pid, locks, view } = s
   const onSelect = useCallback((ids: string[]) => { setSel(ids); setSelectedMass(ids[0] ?? null) }, [setSelectedMass])
-  const { verbs, applyVerb } = s
-  // Typed verbs: "Notch NE 6 6 2" fills the verb's parameters in catalogue order.
-  const onUnknown = useCallback((text: string, ids: string[]) => {
-    const [word, ...args] = text.trim().split(/\s+/)
-    const spec = verbs.find((v) => v.name === word.toLowerCase())
-    if (!spec) return false
-    const keys = Object.keys(spec.params)
-    const params: Record<string, number | string> = Object.fromEntries(keys.map((k) => [k, spec.params[k].default]))
-    args.forEach((a, i) => { if (keys[i]) params[keys[i]] = Number.isNaN(Number(a)) ? a.toUpperCase() : Number(a) })
-    applyVerb(spec.name, ids, params)
-    return true
-  }, [verbs, applyVerb])
+  const previewVerb = useCallback(async (verb: string, targets: string[], params: Record<string, number | string>) => {
+    if (!pid || !view) return null
+    const edit: Edit = { id: 'preview', kind: 'verb', targets, params: { verb, ...params }, note: '', enabled: true }
+    const r = await api.preview(pid, view.option.params, locks, view.option.id, [...(view.option.edits ?? []), edit], false)
+    return r.masses as VMass[]
+  }, [pid, view, locks])
   if (!s.site || !s.pid) return <Empty go={() => s.go('site')} />
+
   const p = s.params
-  const set = <K extends keyof DesignParams>(k: K, v: DesignParams[K]) => s.setParams({ ...p, [k]: v })
   const v = s.view
-  const m = v?.runs.metrics
-  const checks = [...(m?.checks ?? []), ...(v?.runs.solar?.checks ?? [])]
+  // Numbers come from the server, or from the slider's preview; during a drag, a quick sum here.
+  const runMetrics = s.draft?.metrics ?? v?.runs.metrics?.metrics
+  const lot = s.zoning?.analysis.lot_area_m2 ?? 0
+  const maxFa = s.zoning?.analysis.max_floor_area_m2 ?? null
+  const liveGfa = live ? live.reduce((t, m) => t + planArea(m) * m.floors, 0) : null
+  const checks = [...(s.draft?.checks ?? v?.runs.metrics?.checks ?? []), ...(s.draft ? [] : v?.runs.solar?.checks ?? [])]
   const fails = checks.filter((c) => c.assessment === 'fail')
-  const develop = s.mode === 'develop' && v
+  const pending = v?.pending ?? []
   const pinned = !!v && s.compare.some((c) => c.option.id === v.option.id)
+  const hudFar = liveGfa !== null && lot ? liveGfa / lot : metric(runMetrics, 'far')?.value ?? null
+  const hudGfa = liveGfa ?? metric(runMetrics, 'gfa')?.value ?? null
+  const hudTop = live ? Math.max(0, ...live.map((m) => m.base_m + m.height_m)) : metric(runMetrics, 'max_height')?.value ?? null
+  const shownMasses = live ?? s.draft?.masses ?? v?.option.masses ?? []
+  const storeyTop = Math.max(0, ...shownMasses.map((m) => m.floors))
+
+  const hud = (
+    <>
+      <span title={live ? 'A quick sum while you drag; the server confirms when you let go' : 'Floor area ratio'}>
+        <span className="dim">FAR</span> {hudFar === null ? '–' : `${live ? '~' : ''}${hudFar.toFixed(2)}`}{maxFa && lot ? <span className="dim"> / {(maxFa / lot).toFixed(2)}</span> : null}
+      </span>
+      <span><span className="dim">Area</span> {hudGfa === null ? '–' : `${Math.round(hudGfa).toLocaleString('en-GB')} m²`}</span>
+      <span><span className="dim">Top</span> {hudTop === null ? '–' : `${hudTop.toFixed(1)} m`}</span>
+      {live ? null : fails.length ? <span className="bad">✕ {fails.length} fail</span> : v ? <span className="good">✓ pass</span> : null}
+      {s.saving ? <span className="dim">saving…</span> : pending.length ? <span className="dim" title={`Running after your edit: ${pending.join(', ')}`}>sun study…</span> : null}
+    </>
+  )
+
+  const slider = <K extends keyof DesignParams>(k: K, label: string, min: number, max: number, step: number, unit = '') => {
+    const value = Number(p[k] ?? 0)
+    return (
+      <label className="row2"><span>{label}</span>
+        <input type="range" min={min} max={max} step={step} value={value} aria-label={label}
+          onChange={(e) => s.previewParams({ ...p, [k]: Number(e.target.value) })}
+          onPointerUp={() => s.commitParams()} onKeyUp={(e) => { if (e.key.startsWith('Arrow')) s.commitParams() }} /><b>{value}{unit}</b></label>
+    )
+  }
+  const choose = <K extends keyof DesignParams>(k: K, x: DesignParams[K]) => s.commitParams({ ...p, [k]: x })
+  const family = p.family ?? 'court'
+  const ftf = s.brief?.floor_to_floor_m ?? 3
+  const target = s.brief?.target_floor_area_m2.value ?? null
+  const selected = v?.option.masses.filter((m) => sel.includes(m.id)) ?? []
+  const setStoreys = (delta: number) => {
+    if (selected.some((m) => m.floors + delta < 1)) return
+    s.addEdit({ id: `e-${Date.now().toString(36)}`, kind: 'storeys', targets: selected.map((m) => m.id), params: { delta }, note: '', enabled: true })
+  }
 
   return (
-    <div className="page">
+    <div className="page page-model">
       <div className="canvas">
         {canvas === 'model' && scene ? (
-          <Viewport scene={scene} masses={masses as never} optionKey={String(s.epoch)} floorToFloor={s.brief?.floor_to_floor_m ?? 3}
-            onCommit={onCommit as never} onSelect={onSelect} selected={sel} onUnknown={onUnknown} />
+          <Viewport scene={scene} masses={masses as VMass[]} floorToFloor={ftf} theme={theme} verbs={s.verbs} selected={sel}
+            hud={hud} onEdit={s.addEdit} onSelect={onSelect} onLock={s.lockMasses} onUndo={s.undo} onRedo={s.redo}
+            onLive={setLive} previewVerb={previewVerb} undoState={s.undoState} />
         ) : (
           <>
             <MapView context={s.site.context} siteBbl={s.site.site.bbl} masses={v?.geojson ?? null}
@@ -66,133 +109,141 @@ export function DesignPage({ s }: { s: Study }) {
           <button type="button" className={canvas === 'map' ? 'on' : ''} onClick={() => setCanvas('map')}>Map</button>
         </div>
       </div>
-      <aside className="panel">
+      <SidePanel id="design" label="design tray">
         <h1>Shape options</h1>
-        <div className="seg big">
-          <button type="button" className={s.mode === 'explore' ? 'on' : ''} onClick={() => s.setMode('explore')}>New option</button>
-          <button type="button" className={s.mode === 'develop' ? 'on' : ''} disabled={!v} onClick={() => s.setMode('develop')}>Develop this one</button>
-        </div>
 
-        <div className="fill-row">
-          <button type="button" className="primary" disabled={!!s.busy} onClick={s.fillEnvelope}>Fill the envelope to the target</button>
-          <small className="dim">{s.brief?.target_floor_area_m2.value ? `target ${Math.round(s.brief.target_floor_area_m2.value).toLocaleString('en-GB')} m²` : 'no target: up to the zoning maximum'}</small>
-        </div>
-        <div className="recipe">
-          <div className="row2"><span>Type</span>
-            <Seg value={p.family ?? 'court'} options={[['court', 'court block'], ['bars', 'parallel bars']]} onChange={(x) => set('family', x)} /></div>
-          <div className="row2"><span>Storeys</span>
-            <input type="range" min={2} max={12} value={p.floors} onChange={(e) => set('floors', Number(e.target.value))} /><b>{p.floors}</b></div>
-          <div className="row2"><span>Depth</span>
-            <input type="range" min={8} max={16} step={0.5} value={p.depth_m} onChange={(e) => set('depth_m', Number(e.target.value))} /><b>{p.depth_m} m</b></div>
-          <div className="row2"><span>Edge offset</span>
-            <input type="range" min={0} max={6} step={0.5} value={p.edge_offset_m} onChange={(e) => set('edge_offset_m', Number(e.target.value))} /><b>{p.edge_offset_m} m</b></div>
-          {p.family === 'court' ? (
+        <Tray id="massing" title="Massing" aside={v ? <span className="dim">{v.option.edits?.length ? `${v.option.edits.length} edit${v.option.edits.length > 1 ? 's' : ''} kept` : ''}</span> : null}>
+          <div className="seg big" role="group" aria-label="Starting point">
+            {FAMILIES.map(([f, label]) => (
+              <button key={f} type="button" className={family === f ? 'on' : ''} disabled={!!s.busy}
+                title={f === 'fill' ? 'The zoning envelope filled to your target' : f === 'manual' ? 'No recipe: draw masses with Box or Polyline' : `A ${label.toLowerCase()} recipe`}
+                onClick={() => (f === 'fill' && !v ? s.fillEnvelope() : s.commitParams({ ...p, family: f }))}>{label}</button>
+            ))}
+          </div>
+          {family === 'court' || family === 'bars' ? (
             <>
-              <div className="row2"><span>Passage</span><Seg value={p.passage_side ?? null} options={SIDES} onChange={(x) => set('passage_side', x)} /></div>
-              <div className="row2"><span>Lower a side</span><Seg value={p.step_side ?? null} options={SIDES} onChange={(x) => set('step_side', x)} /></div>
-              {p.step_side ? (
-                <div className="row2"><span>by storeys</span>
-                  <input type="range" min={1} max={Math.max(1, (p.floors ?? 2) - 1)} value={p.step_floors} onChange={(e) => set('step_floors', Number(e.target.value))} /><b>{p.step_floors}</b></div>
-              ) : null}
+              {slider('floors', 'Storeys', 1, 12, 1)}
+              {slider('depth_m', 'Depth', 8, 16, 0.5, ' m')}
+              {slider('edge_offset_m', 'Edge offset', 0, 6, 0.5, ' m')}
             </>
-          ) : (
+          ) : null}
+          {family === 'court' ? (
+            <>
+              <div className="row2"><span>Passage</span><Seg value={p.passage_side ?? null} options={SIDES} onChange={(x) => choose('passage_side', x)} /></div>
+              <div className="row2"><span>Lower a side</span><Seg value={p.step_side ?? null} options={SIDES} onChange={(x) => choose('step_side', x)} /></div>
+              {p.step_side ? slider('step_floors', 'by storeys', 1, Math.max(1, (p.floors ?? 2) - 1), 1) : null}
+            </>
+          ) : null}
+          {family === 'bars' ? (
             <>
               <div className="row2"><span>Bar direction</span>
-                <Seg value={p.bar_axis ?? 'east_west'} options={[['east_west', 'E–W'], ['north_south', 'N–S'], ['site_long', 'along lot']]} onChange={(x) => set('bar_axis', x)} /></div>
+                <Seg value={p.bar_axis ?? 'east_west'} options={[['east_west', 'E–W'], ['north_south', 'N–S'], ['site_long', 'along lot']]} onChange={(x) => choose('bar_axis', x)} /></div>
               <div className="row2"><span>Link bars</span>
-                <Seg value={p.connector ? 'y' : 'n'} options={[['n', 'no'], ['y', 'yes']]} onChange={(x) => set('connector', x === 'y')} /></div>
+                <Seg value={p.connector ? 'y' : 'n'} options={[['n', 'no'], ['y', 'yes']]} onChange={(x) => choose('connector', x === 'y')} /></div>
             </>
-          )}
-        </div>
-        <div className="actions">
-          <button type="button" className="primary" disabled={!!s.busy} onClick={() => s.generate()}>{develop ? 'Regenerate, keep locks' : 'Generate'}</button>
-          <button type="button" disabled={!!s.busy} onClick={s.runExplore}>Explore 40</button>
-        </div>
-
-        {s.explore ? (
-          <details className="more" open>
-            <summary>{s.explore.counts.acceptable} of {s.explore.counts.sampled} variants pass · pick one</summary>
-            {s.explore.shortlist.map((r) => (
-              <button type="button" key={r.option_id} className="link-row" onClick={() => { s.setMode('explore'); s.generate(r.params, 'explore') }}>
-                {r.signature.split('|').slice(0, 3).join(' ')} <span className="dim">FAR {fmt(r.far, 'ratio')} · {fmt(r.units_est, 'count')} homes</span>
-              </button>
-            ))}
-          </details>
-        ) : null}
-
-        {v && v.option.masses.some((m) => sel.includes(m.id)) ? (
-          <div className="props">
-            <h2>Properties</h2>
-            {v.option.masses.filter((m) => sel.includes(m.id)).map((m) => (
-              <dl key={m.id}>
-                <dt>Object</dt><dd>{m.id} · {m.role}{m.locked ? ' · locked' : ''}</dd>
-                <dt>Storeys</dt><dd>{m.floors} ({m.height_m.toFixed(1)} m)</dd>
-                <dt>Base</dt><dd>{m.base_m.toFixed(1)} m</dd>
-              </dl>
-            ))}
-            <p className="note">Gumball: arrows move, boxes scale (blue box = storeys), arc rotates. Or type Floors 6, Lift 1, Copy, Lock, Delete.</p>
+          ) : null}
+          {family === 'fill' ? (
+            <p className="note">Filled to {target ? `${Math.round(target).toLocaleString('en-GB')} m²` : 'the zoning maximum'}. Change the target on the Brief page; your edits are played again on the new fill.</p>
+          ) : null}
+          {family === 'manual' ? <p className="note">Nothing but what you draw. Type Box or Polyline.</p> : null}
+          <label className="row2"><span>Floor height</span>
+            <input type="range" min={2.7} max={4.5} step={0.1} value={ftf} aria-label="Floor height"
+              onChange={(e) => s.previewFloorHeight(Number(e.target.value))}
+              onPointerUp={() => s.applyBrief()} onKeyUp={(e) => { if (e.key.startsWith('Arrow')) s.applyBrief() }} /><b>{ftf.toFixed(1)} m</b></label>
+          {v && !v.option.generated && family !== 'manual' ? <p className="warn">Not built: {v.option.trace.find((t) => !t.applied)?.reason}</p> : null}
+          {!v ? (
+            <div className="actions">
+              <button type="button" className="primary" disabled={!!s.busy} onClick={() => s.commitParams({ ...p })}>Build this</button>
+            </div>
+          ) : null}
+          <div className="actions small">
+            <button type="button" disabled={!!s.busy || !v} title="The same recipe with none of the edits" onClick={() => s.generate(p, false)}>Start clean</button>
+            <button type="button" disabled={!!s.busy} onClick={s.runExplore}>Explore 40</button>
           </div>
-        ) : null}
+          {s.explore ? (
+            <details className="more" open>
+              <summary>{s.explore.counts.acceptable} of {s.explore.counts.sampled} variants pass · pick one</summary>
+              {s.explore.shortlist.map((r) => (
+                <button type="button" key={r.option_id} className="link-row" onClick={() => s.generate(r.params, false)}>
+                  {r.signature.split('|').slice(0, 3).join(' ')} <span className="dim">FAR {fmt(r.far, 'ratio')} · {fmt(r.units_est, 'count')} homes</span>
+                </button>
+              ))}
+            </details>
+          ) : null}
+        </Tray>
 
-        {v && canvas === 'model' ? (
-          <Verbs verbs={s.verbs} selected={sel} busy={!!s.busy} onApply={(name, params) => s.applyVerb(name, sel, params)} />
-        ) : null}
+        <Tray id="history" title="History" aside={v?.option.edits?.length ? (
+          <button type="button" className="link dim" onClick={() => s.setEdits([])}>clear</button>
+        ) : null}>
+          <EditList view={v} verbs={s.verbs} onChange={s.setEdits} />
+        </Tray>
 
         {v ? (
           <>
-            <h2>{v.option.id} {v.option.generated ? null : <Chip state="fail" />}</h2>
-            {!v.option.generated ? <p className="warn">Not generated: {v.option.trace.find((t) => !t.applied)?.reason}</p> : null}
-            <div className="headline small">
-              {(['gfa', 'far', 'units_est', 'max_height'] as const).map((k) => {
-                const x = metric(m?.metrics, k)
-                return <div key={k}><small>{x?.label ?? k}</small><b>{x ? fmt(x.value, x.unit, k) : '–'}</b></div>
-              })}
-            </div>
-            <div className="verdict">
-              {fails.length ? <span className="bad">{fails.length} check{fails.length > 1 ? 's' : ''} fail</span> : <span className="good">All checks pass</span>}
-              <span className="dim"> · {checks.filter((c) => c.assessment === 'unassessed').length} not assessed</span>
-            </div>
-            {fails.map((c) => <CheckRow key={c.key} c={c} />)}
-            {fails.length && m?.checks.some((c) => c.assessment === 'fail') ? (
-              <div className="repair">
-                <button type="button" disabled={!!s.busy} onClick={s.runRepair}>Find the smallest change that passes</button>
-                {s.repair ? (
-                  <>
-                    <p className="note">{s.repair.statement}</p>
-                    {s.repair.results.map((r) => (
-                      <button type="button" key={r.option_id} className="link-row" onClick={() => { s.setMode('develop'); s.generate(r.params, 'develop') }}>
-                        {r.changes.join(' · ') || 'no change'} <span className="dim">change {Math.round(r.disruption * 100)}% · FAR {r.far.toFixed(2)}</span>
-                      </button>
-                    ))}
-                  </>
-                ) : null}
-              </div>
-            ) : null}
-            <details className="more">
-              <summary>Masses and locks ({v.option.masses.length})</summary>
+            <Tray id="selection" title={selected.length ? `Selection (${selected.length})` : 'Masses'} aside={<span className="dim">{storeyTop} st max</span>}>
+              {selected.length ? (
+                <dl className="props">
+                  <dt>Object</dt><dd>{selected.length === 1 ? selected[0].id : `${selected.length} masses`}</dd>
+                  <dt>Storeys</dt>
+                  <dd className="stepper">
+                    <button type="button" aria-label="One storey fewer" onClick={() => setStoreys(-1)}>−</button>
+                    <b>{selected.every((m) => m.floors === selected[0].floors) ? selected[0].floors : '·'}</b>
+                    <button type="button" aria-label="One storey more" onClick={() => setStoreys(1)}>+</button>
+                    {selected.length === 1 ? <span className="dim">{selected[0].height_m.toFixed(1)} m, base {selected[0].base_m.toFixed(1)} m</span> : null}
+                  </dd>
+                  <dt>Plan</dt><dd>{selected.reduce((t, m) => t + planArea(m as VMass), 0).toFixed(0)} m²</dd>
+                </dl>
+              ) : null}
               {v.option.masses.map((ms) => (
-                <div key={ms.id} className={`mass ${s.selectedMass === ms.id ? 'on' : ''}`} onClick={() => s.setSelectedMass(ms.id)}>
-                  <span>{ms.id}</span><span className="dim">{ms.floors} st · {ms.height_m} m</span>
+                <div key={ms.id} className={`mass ${sel.includes(ms.id) ? 'on' : ''}`} onClick={() => { if (!s.locks.includes(ms.id)) onSelect([ms.id]) }}>
+                  <span>{ms.id}</span><span className="dim">{ms.floors} st</span>
                   <button type="button" className={s.locks.includes(ms.id) ? 'lock on' : 'lock'}
-                    onClick={(e) => { e.stopPropagation(); s.toggleLock(ms.id) }}>{s.locks.includes(ms.id) ? 'locked' : 'lock'}</button>
+                    onClick={(e) => { e.stopPropagation(); s.toggleLock(ms.id); if (sel.includes(ms.id)) onSelect(sel.filter((x) => x !== ms.id)) }}>{s.locks.includes(ms.id) ? 'locked' : 'lock'}</button>
                 </div>
               ))}
-            </details>
-            <details className="more">
-              <summary>All checks ({checks.length})</summary>
-              {checks.map((c) => <CheckRow key={c.key} c={c} />)}
-            </details>
-            <details className="more">
-              <summary>Operations</summary>
+            </Tray>
+
+            <Tray id="checks" title={fails.length ? `Checks · ${fails.length} fail` : 'Checks'} aside={<Chip state={fails.length ? 'fail' : 'pass'} />}>
+              <div className="verdict">
+                {fails.length ? <span className="bad">{fails.length} check{fails.length > 1 ? 's' : ''} fail</span> : <span className="good">All checks pass</span>}
+                <span className="dim"> · {checks.filter((c) => c.assessment === 'unassessed').length} not assessed</span>
+              </div>
+              {fails.map((c) => <CheckRow key={c.key} c={c} />)}
+              {fails.length && v.runs.metrics?.checks.some((c) => c.assessment === 'fail') ? (
+                <div className="repair">
+                  <button type="button" disabled={!!s.busy} onClick={s.runRepair}>Find the smallest change that passes</button>
+                  {s.repair ? (
+                    <>
+                      <p className="note">{s.repair.statement}</p>
+                      {s.repair.results.map((r) => (
+                        <button type="button" key={r.option_id} className="link-row" onClick={() => s.generate(r.params, true)}>
+                          {r.changes.join(' · ') || 'no change'} <span className="dim">change {Math.round(r.disruption * 100)}% · FAR {r.far.toFixed(2)}</span>
+                        </button>
+                      ))}
+                    </>
+                  ) : null}
+                </div>
+              ) : null}
+              <details className="more">
+                <summary>All checks ({checks.length})</summary>
+                {checks.map((c) => <CheckRow key={c.key} c={c} />)}
+              </details>
+            </Tray>
+
+            <Tray id="log" title="Operations" open={false}>
               <ol className="trace">{v.option.trace.map((t, i) => <li key={i} className={t.applied ? '' : 'dim'}><b>{t.op}</b> {t.reason}</li>)}</ol>
-            </details>
-            <div className="actions">
-              <button type="button" onClick={s.pin} disabled={pinned}>{pinned ? 'In comparison' : 'Add to comparison'}</button>
-              <button type="button" onClick={() => s.go('evaluate')}>Evaluate →</button>
-            </div>
+            </Tray>
+
+            <footer className="panel-foot">
+              <h2 className="option-id">{v.option.id}</h2>
+              <div className="actions">
+                <button type="button" onClick={s.pin} disabled={pinned}>{pinned ? 'In comparison' : 'Add to comparison'}</button>
+                <button type="button" className="primary" onClick={() => s.go('evaluate')}>Evaluate →</button>
+              </div>
+            </footer>
           </>
-        ) : <p className="note">Set a recipe and press Generate.</p>}
-      </aside>
+        ) : null}
+      </SidePanel>
     </div>
   )
 }

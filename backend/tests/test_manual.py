@@ -54,7 +54,7 @@ def test_bad_footprint_is_refused_not_fixed(pid):
 def test_repair_explains_it_does_not_apply_to_hand_edits(pid):
     opt, _ = service.manual_option(pid, [_box("m1", 9)])
     r = service.repair(pid, opt.id)
-    assert r["results"] == [] and "by hand" in r["statement"]
+    assert r["results"] == [] and "none to search" in r["statement"]
 
 
 def test_saving_untouched_locked_masses_keeps_the_lock_check_passing(pid):
@@ -71,10 +71,8 @@ def test_saving_untouched_locked_masses_keeps_the_lock_check_passing(pid):
 
 def test_verbs_refuse_masses_locked_in_the_panel(pid):
     """Regression (review round 4): panel locks were a separate list the verbs never saw."""
-    from multitude.verbs import VerbError
-
     opt, _ = service.manual_option(pid, [_box("m1", 4)])
-    with pytest.raises(VerbError):
+    with pytest.raises(ValueError, match="locked"):
         service.apply_verb(pid, opt.id, "notch", ["m1"], {}, locks=["m1"])
 
 

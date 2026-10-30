@@ -3,12 +3,16 @@ import { useEffect, useRef } from 'react'
 import type { Fc, SiteContext } from './api'
 import { SUN_SCALE } from './format'
 
-// Blank white style: no basemap tiles, only the project's own data.
-const STYLE: maplibregl.StyleSpecification = {
+// Blank style: no basemap tiles, only the project's own data, in the app's light or dark.
+const PAINT = {
+  dark: { bg: '#17171b', lot: '#2b2b32', cand: '#8c8c96', siteFill: '#22222a', site: '#f2f2f4', building: '#3a3a42', mass: '#d8d8dd', locked: '#75757e', zoning: '#6a97ff' },
+  light: { bg: '#f1f1f3', lot: '#d6d6dc', cand: '#16161a', siteFill: '#fafafb', site: '#16161a', building: '#e4e4e8', mass: '#c9c9cf', locked: '#4a4a4a', zoning: '#1f5fbf' },
+}
+const styleFor = (c: typeof PAINT.dark): maplibregl.StyleSpecification => ({
   version: 8,
   sources: {},
-  layers: [{ id: 'bg', type: 'background', paint: { 'background-color': '#ffffff' } }],
-}
+  layers: [{ id: 'bg', type: 'background', paint: { 'background-color': c.bg } }],
+})
 
 const EMPTY: Fc = { type: 'FeatureCollection', features: [] }
 
@@ -46,8 +50,9 @@ export function MapView({ context, siteBbl, masses = null, sun = null, envelope 
 
   useEffect(() => {
     if (!el.current) return
+    const col = PAINT[document.documentElement.dataset.theme === 'light' ? 'light' : 'dark']
     const m = new maplibregl.Map({
-      container: el.current, style: STYLE, center: [-73.8755, 40.6565], zoom: 17.2,
+      container: el.current, style: styleFor(col), center: [-73.8755, 40.6565], zoom: 17.2,
       pitch: 55, bearing: -28, attributionControl: false, maxPitch: 75,
     })
     m.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'top-right')
@@ -63,30 +68,30 @@ export function MapView({ context, siteBbl, masses = null, sun = null, envelope 
       m.addSource('masses', { type: 'geojson', data: EMPTY, promoteId: 'id' })
       m.addSource('sun', { type: 'geojson', data: EMPTY })
       m.addLayer({ id: 'lots', type: 'line', source: 'lots',
-        paint: { 'line-color': '#d6d6d6', 'line-width': 0.5 } })
+        paint: { 'line-color': col.lot, 'line-width': 0.5 } })
       m.addLayer({ id: 'candidates', type: 'line', source: 'lots', filter: ['==', ['get', 'candidate'], true],
-        paint: { 'line-color': '#000', 'line-width': 1, 'line-dasharray': [2, 2] } })
-      m.addLayer({ id: 'site-fill', type: 'fill', source: 'site', paint: { 'fill-color': '#f4f4f4' } })
+        paint: { 'line-color': col.cand, 'line-width': 1, 'line-dasharray': [2, 2] } })
+      m.addLayer({ id: 'site-fill', type: 'fill', source: 'site', paint: { 'fill-color': col.siteFill } })
       m.addLayer({ id: 'sun', type: 'circle', source: 'sun', paint: {
         'circle-radius': ['interpolate', ['exponential', 2], ['zoom'], 16, 1.2, 19, 6],
         'circle-color': ['interpolate', ['linear'], ['get', 'h'], ...SUN_SCALE.flat()] as never,
       } })
-      m.addLayer({ id: 'site', type: 'line', source: 'site', paint: { 'line-color': '#000', 'line-width': 2 } })
+      m.addLayer({ id: 'site', type: 'line', source: 'site', paint: { 'line-color': col.site, 'line-width': 2 } })
       m.addLayer({ id: 'buildings', type: 'fill-extrusion', source: 'buildings', paint: {
-        'fill-extrusion-color': '#eeeeee', 'fill-extrusion-height': ['coalesce', ['get', 'height_m'], 0],
+        'fill-extrusion-color': col.building, 'fill-extrusion-height': ['coalesce', ['get', 'height_m'], 0],
         'fill-extrusion-opacity': 0.85,
       } })
       m.addLayer({ id: 'streets', type: 'line', source: 'streets', paint: {
-        'line-color': '#1f5fbf', 'line-width': ['case', ['==', ['get', 'wide'], true], 4, 2],
+        'line-color': col.zoning, 'line-width': ['case', ['==', ['get', 'wide'], true], 4, 2],
       } })
       m.addLayer({ id: 'envelope', type: 'fill-extrusion', source: 'envelope', paint: {
-        'fill-extrusion-color': '#1f5fbf', 'fill-extrusion-height': ['get', 'top_m'],
+        'fill-extrusion-color': col.zoning, 'fill-extrusion-height': ['get', 'top_m'],
         'fill-extrusion-base': ['get', 'base_m'], 'fill-extrusion-opacity': 0.18,
       } })
       m.addLayer({ id: 'masses', type: 'fill-extrusion', source: 'masses', paint: {
         'fill-extrusion-color': ['case',
           ['boolean', ['feature-state', 'selected'], false], '#ff5a1f',
-          ['get', 'locked'], '#4a4a4a', '#c9c9c9'],
+          ['get', 'locked'], col.locked, col.mass],
         // Top above ground is base + height (review round 4: raised masses drew too short).
         'fill-extrusion-height': ['+', ['get', 'base_m'], ['get', 'height_m']],
         'fill-extrusion-base': ['get', 'base_m'],

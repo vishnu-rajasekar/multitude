@@ -40,7 +40,7 @@ export function DecidePage({ s }: { s: Study }) {
                 {views.map((v) => (
                   <th key={v.option.id} className={v.option.id === s.view?.option.id ? 'on' : ''}>
                     <button type="button" className="link" onClick={() => s.openOption(v.option.id)}>{v.option.id}</button>
-                    <div className="dim">{v.option.family} · {v.option.params.floors} st{v.option.locks.length ? ` · ${v.option.locks.length} locked` : ''}</div>
+                    <div className="dim">{v.option.family} · {Math.max(0, ...v.option.masses.map((m) => m.floors))} st{v.option.locks.length ? ` · ${v.option.locks.length} locked` : ''}</div>
                     {s.compare.some((c) => c.option.id === v.option.id) ? (
                       <button type="button" className="link dim" onClick={() => s.saveCompare(s.compare.filter((c) => c.option.id !== v.option.id))}>remove</button>
                     ) : null}
