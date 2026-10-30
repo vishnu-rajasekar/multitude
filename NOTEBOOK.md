@@ -595,3 +595,13 @@ work remembers who it belongs to. A hash used as an identity must cover everythi
 the result (it left out an id that names a mass).
 **Lesson:** after a big change, ask the reviewer to break the order of events, not only the sums.
 
+### 50. Fixes have bugs too, so review the fixes
+Round 10 confirmed ten of twelve fixes, called two partial, and found that one of my fixes had made a
+new bug: a picked wall moved before the server said yes, so a refused push aimed the next one at a
+different wall. Round 11 then found a callback holding on to the project it was born in. The counts
+went 12, 3, 1. Each round looked only at the previous fixes, so this is not a measure of the whole
+program's quality, but the findings did get smaller and less harmful, which is what the stopping
+rule waits for. **Lesson:** "optimistic" code, which acts before it has an answer, needs a plan for
+the answer being no. And a callback that outlives its context should read the present from one
+place, not trust what it remembers.
+

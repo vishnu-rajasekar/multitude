@@ -641,9 +641,47 @@ with sync_playwright() as p:
     page.wait_for_timeout(1500)
     page.unroute("**/edits?oid=*")
     assert len(posts) == sent, f"reopening revived abandoned edits: {posts[sent:]}"
+    # Review round 11: a late studies reply from A must not stop B's studies from running.
+    held = []
+    studies_of_a = f"**/projects/{made[0]}/options/*/studies"
+    page.route(studies_of_a, lambda r: held.append(r))
+    page.locator(".top nav button", has_text="Design").click()
+    page.wait_for_selector(".vp-canvas", timeout=30000)
+    page.wait_for_timeout(800)
+    for t in ["SelAll", "Lift 1"]:
+        page.locator("input.vp-cmd").fill(t)
+        page.locator("input.vp-cmd").press("Enter")
+        page.wait_for_timeout(150)
+    page.wait_for_function("() => !document.querySelector('.vp-hud').innerText.includes('saving')", timeout=30000)
+    for _ in range(40):
+        if held:
+            break
+        page.wait_for_timeout(100)
+    assert held, "A's studies were never asked for"
+    page.locator(".top nav button", has_text="Site").click()
+    page.wait_for_selector(".lot-list button", timeout=10000)
+    if not page.locator(".float details.saved .link-row").first.is_visible():
+        page.locator(".float details.saved summary").click()
+    page.locator(".float details.saved .link-row", has_text="second B").first.click()
+    page.wait_for_function(f"() => location.search.includes('{made[1]}')", timeout=30000)
+    page.wait_for_timeout(800)
+    page.locator(".top nav button", has_text="Design").click()
+    page.wait_for_selector(".vp-canvas", timeout=30000)
+    page.wait_for_timeout(800)
+    was = page.locator(".option-id").inner_text()
+    for t in ["SelAll", "Lift 1"]:
+        page.locator("input.vp-cmd").fill(t)
+        page.locator("input.vp-cmd").press("Enter")
+        page.wait_for_timeout(100)
+    page.wait_for_function(f"() => document.querySelector('.option-id')?.innerText !== {was!r}", timeout=30000)
+    for r in held:
+        r.continue_()
+    page.wait_for_function("() => !document.querySelector('.vp-hud').innerText.includes('studies')", timeout=30000)
+    page.unroute(studies_of_a)
+    print("a late reply from another project does not stall the studies")
     b_opts = page.evaluate("(p) => fetch(`/api/projects/${p}`).then((r) => r.json()).then((j) => Object.keys(j.project.options))", made[1])
     a_opts = set(page.evaluate("(p) => fetch(`/api/projects/${p}`).then((r) => r.json()).then((j) => Object.keys(j.project.options))", made[0]))
-    wrong = [u for u in posts if "oid=" in u and u.split("oid=")[1] not in a_opts]
+    wrong = [u for u in posts[:sent] if "oid=" in u and u.split("oid=")[1] not in a_opts]
     assert not wrong, f"project A's edit used an option from elsewhere: {wrong}, B has {b_opts}"
     print("console errors:", errors or "none")
     assert not errors, errors
