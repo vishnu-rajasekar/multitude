@@ -38,7 +38,7 @@ from .fill import FILL_VERSION, fill
 from .geometry import polygons, to_polygon, to_rings
 from .grammar import METHOD_VERSION, generate, geometry_hash, option_id
 
-EDITS_VERSION = "edits/0.3.0"
+EDITS_VERSION = "edits/0.4.0"
 MANUAL_VERSION = "manual/0.1.0"
 MIN_AREA = 1.0
 
@@ -347,24 +347,24 @@ def option_key(site_bbl: str, params: DesignParams, brief: Brief, zoning: Zoning
         payload = [_fill_key(zoning, brief), sorted(locks),
                    parent.geometry_hash if parent and locks else None]
     else:
-        if not edits and geom is not None:
+        # The shape's own id is only for a plain shape. Locks and the settings kept for going back
+        # to a recipe make it a different option (review round 12: locking overwrote the unlocked
+        # one and became its own parent, so there was no undo step).
+        if not edits and not locks and geom is not None and params == DesignParams(family="manual"):
             return "opt-" + geom[:10]
         payload = [geometry_hash(base_masses), brief.floor_to_floor_m, sorted(locks),
-                   parent.geometry_hash if parent and locks else None]
+                   parent.geometry_hash if parent and locks else None, params.model_dump()]
     payload.append(_edits_payload(edits))
     payload.append(EDITS_VERSION)
     return "opt-" + hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()[:10]
 
 
-def compose(site_bbl: str, site: Polygon, brief: Brief, zoning: ZoningAnalysis | None,
-            params: DesignParams, edits: list[Edit] | None = None, locks: list[str] | None = None,
-            parent: DesignOption | None = None, base_masses: list[Mass] | None = None
-            ) -> DesignOption:
-    """Build an option: recipe, then edits, then locks."""
-    edits = list(edits or [])
-    locks = list(locks or [])
+def recipe_base(site_bbl: str, site: Polygon, brief: Brief, zoning: ZoningAnalysis | None,
+                params: DesignParams, edits: list[Edit], locks: list[str],
+                parent: DesignOption | None, base_masses: list[Mass]
+                ) -> tuple[list[Mass], list[OperationRecord], str, list[str]]:
+    """What the edits play on: masses, trace, method, and the locks the recipe took."""
     family = params.family
-    base_masses = list(base_masses or []) if family == "manual" else []
     ftf = brief.floor_to_floor_m
 
     def recipe(recipe_locks: list[str]) -> tuple[list[Mass], list[OperationRecord], str]:
@@ -391,7 +391,21 @@ def compose(site_bbl: str, site: Polygon, brief: Brief, zoning: ZoningAnalysis |
         touched |= {t for e in edits if e.enabled for t in e.targets}
         touched |= {m.id for m in raw} - {m.id for m in played}  # deleted or used up as a cutter
         early = [x for x in locks if x not in touched]
-    base, trace, method = recipe(early)
+    return (*recipe(early), early)
+
+
+def compose(site_bbl: str, site: Polygon, brief: Brief, zoning: ZoningAnalysis | None,
+            params: DesignParams, edits: list[Edit] | None = None, locks: list[str] | None = None,
+            parent: DesignOption | None = None, base_masses: list[Mass] | None = None
+            ) -> DesignOption:
+    """Build an option: recipe, then edits, then locks."""
+    edits = list(edits or [])
+    locks = list(locks or [])
+    family = params.family
+    base_masses = list(base_masses or []) if family == "manual" else []
+    ftf = brief.floor_to_floor_m
+    base, trace, method, early = recipe_base(site_bbl, site, brief, zoning, params, edits, locks,
+                                             parent, base_masses)
     masses, log = replay(base, edits, ftf)
     masses = _apply_late_locks(masses, locks, early, parent, log)
     masses = [m.model_copy(update={"locked": m.id in set(locks)}) for m in masses]

@@ -710,12 +710,19 @@ export class Engine {
 
   toggleMax(kind: ViewKind) {
     this.maxed = this.maxed === kind ? null : kind
+    this.activate()
     this.layout()
     this.pushState()
   }
 
+  /** The active view is always one on screen: keys act on it, and a hidden view has no size. */
+  private activate() {
+    if (this.maxed) this.active = this.views.find((v) => v.kind === this.maxed) ?? this.active
+  }
+
   setMax(kind: ViewKind | null) {
     this.maxed = kind
+    this.activate()
     this.layout()
     this.pushState()
   }
@@ -1272,6 +1279,7 @@ export class Engine {
       this.heldMasses = null
       if (held && !d.moved) this.setMasses(held)
       if (d.mode === 'move-free') {
+        this.snapCache = null
         this.snapMarker.visible = false
         this.snapEl.style.display = 'none'
       }
