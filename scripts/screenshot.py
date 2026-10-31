@@ -466,9 +466,21 @@ with sync_playwright() as p:
     page.get_by_role("button", name="Hide design tray").click()
     assert page.locator(".panel").count() == 0, "panel did not fold"
     page.get_by_role("button", name="Show design tray").click()
+    # The verbs float over the views, so opening them leaves every view exactly as it was.
+    verbs_tray = page.locator(".vp-verbs")
+    size = lambda: page.evaluate("() => [document.querySelector('.vp-canvas').clientWidth, document.querySelector('.vp-canvas').clientHeight]")  # noqa: E731
+    if "open" not in (verbs_tray.get_attribute("class") or ""):
+        page.get_by_role("button", name="Spatial verbs").click()
+    page.wait_for_timeout(250)
+    assert verbs_tray.is_visible(), "the verbs did not open"
+    opened = size()
     page.get_by_role("button", name="Hide the verbs").click()
-    assert page.locator(".vp-verbs").count() == 0, "verbs tray did not fold"
+    page.wait_for_timeout(250)
+    assert not verbs_tray.is_visible(), "verbs tray did not fold"
+    assert size() == opened, "the verbs tray resized the views"
     page.get_by_role("button", name="Spatial verbs").click()
+    page.wait_for_timeout(250)
+    assert size() == opened, "the verbs tray resized the views"
 
     # Light theme, for those who want it.
     page.locator(".top .theme").click()

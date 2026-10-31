@@ -6,7 +6,7 @@ For a live demo or a screen recording. Start the app first:
 uv run uvicorn multitude.api:app --port 8000   # then open http://127.0.0.1:8000
 ```
 
-Numbers below were checked on 30 Oct 2026 against the code at that time.
+Numbers below were checked on 31 Oct 2026 against the code at that time.
 Screenshots of each step are in `docs/screens/` (made by `scripts/check.sh --ui`).
 
 ## The point in one sentence
@@ -48,21 +48,25 @@ repair proposes the smallest change.
 
 - The fill recipe started from the envelope, thinned the wings to 8 m to open the court, used the
   allowed storeys and stopped at 4,999 m². Open **Operations** to read each step.
-- The viewport behaves like Rhino: four views, right-drag to orbit, wheel to zoom at the cursor,
-  window and crossing selection, a gumball, grid snap on a plane lined up with the lot, named
-  object snaps. Start typing anywhere and it lands in the command line, with matching commands
+- The viewport behaves like Rhino: four views, right-drag to rotate, wheel to zoom at the cursor,
+  drag an object to move it, window and crossing selection, a gumball, grid snap on a plane lined
+  up with the lot, named object snaps. Start typing anywhere and it lands in the command line, with matching commands
   listed. Enter, Space or a right-click repeats the last command.
 - Type `SelAll`, then `Notch`: the verb asks its questions in the command line, with its values
-  as buttons. Point at a corner and the ghost follows. Click to apply.
-- **The point of the page:** drag **Storeys** in the Massing tray, or **Floor height**. The model
-  follows at once and the notch stays, because an option is a recipe plus its edits. The History
-  tray lists them; switch one off, change its depth, reorder, take it out.
+  as buttons. Point at a corner and the ghost follows. Click to apply. The verbs are also in a
+  panel that floats over the views: the button under the tools opens it.
+- **The point of the page:** pick **Court**, then drag **Storeys** or choose several **Passages**.
+  The model previews at once, and **Regenerate** keeps it as one undo step, with the notch still
+  there, because an option is a recipe plus its edits. The History tray lists them; switch one
+  off, change its depth, reorder, take it out.
+- Press **Draw**: the massing stays, ready to model on with any command. Pick a recipe again and
+  what you drew is still there.
 - Watch the numbers at the top while dragging a gumball arrow: they follow the hand (`~`), the
   server confirms on release, and "sun study…" finishes by itself a moment later. Modelling never
   waits for it. Click an arrow instead of dragging it to type an exact distance.
 - Ctrl+Shift+click (Cmd+Shift on a Mac) a wall, then drag its arrow to push it. Or a roof, for storeys.
 - The repair story: **Court**, 5 storeys, 10 m deep. FAR 3.51 fails, and it breaks the setback.
-  **Find the smallest change that passes**: 450 variants in about 7 s, 81 pass; pick one and any
+  **Find the smallest change that passes**: 450 variants in about 9 s, 81 pass; pick one and any
   edits you made stay on it.
 
 ## 5. Evaluate (60 s) — `05-evaluate-climate.png`, `05b-...facade.png`, `05c-...structure.png`
@@ -83,13 +87,13 @@ repair proposes the smallest change.
 
 ## If asked "how do you know it is right?"
 
-- 146 tests, many with answers worked out by hand; 11 evals (sun position within 0.013° of pvlib;
+- 171 tests, many with answers worked out by hand; 11 evals (sun position within 0.013° of pvlib;
   the study graph reruns exactly what changed in 6 of 6 cases; edits survive 12 of 12 rebuilds); a
   browser check of all six pages that also drags with the mouse.
-- Eight rounds of review by a second model, stopped when a round found nothing new and serious:
-  round 4 found 22 defects in this work, most of them defaults that quietly allowed a bigger
-  building; rounds 5 to 7 found partial fixes and edge cases; round 8 found none serious. All were reproduced
-  and fixed; the response is in `docs/reviews/`.
+- Seventeen rounds of review by a second model. Round 4 found 22 defects in the zoning work, most
+  of them defaults that quietly allowed a bigger building; round 8 found none serious. The later
+  modelling rounds found 12, 3, 1, then 8, 4, 5, 3, 2, 1, and stopped by judgement, without an empty
+  round. All were reproduced and fixed bar a few old-data cases; the response is in `docs/reviews/`.
 - Limits, said plainly: R6 and R7 only, not checked by a zoning professional; clear-sky sun and
   rules of thumb, not energy or structural analysis; masses are straight extrusions (no kernel, on
   purpose: see D15); nobody but the author has used it yet.

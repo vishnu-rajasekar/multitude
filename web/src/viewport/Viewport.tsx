@@ -69,7 +69,7 @@ export function Viewport({ scene, masses, floorToFloor, theme, verbs, selected, 
   const [pastAt, setPastAt] = useState(-1)
   const [logOpen, setLogOpen] = useStored('vp:log', false)
   const [railOpen, setRailOpen] = useStored('vp:rail', true)
-  const [verbsOpen, setVerbsOpen] = useStored('vp:verbs', true)
+  const [verbsOpen, setVerbsOpen] = useStored('vp:verbs-flyout', false)
   const [gridMenu, setGridMenu] = useState(false)
 
   useEffect(() => {
@@ -194,8 +194,8 @@ export function Viewport({ scene, masses, floorToFloor, theme, verbs, selected, 
           <button type="button" title="Redo (Ctrl+Y)" aria-label="Redo" disabled={!undoState.future} onClick={onRedo}>{I('M13 5l4 4-4 4 M17 9H8a4 4 0 0 0 0 8h4')}</button>
         </div>
       ) : <button type="button" className="vp-unfold" title="Show the tools" aria-label="Show the tools" onClick={() => setRailOpen(true)}>›</button>}
-      {railOpen && verbsOpen ? (
-        <div className="vp-verbs" role="toolbar" aria-label="Spatial verbs">
+      {railOpen ? (
+        <div className={`vp-verbs ${verbsOpen ? 'open' : ''}`} role="toolbar" aria-label="Spatial verbs" aria-hidden={!verbsOpen} inert={!verbsOpen}>
           <div className="vp-verbs-head"><small>Verbs</small><button type="button" className="vp-fold" title="Hide the verbs" aria-label="Hide the verbs" onClick={() => setVerbsOpen(false)}>‹</button></div>
           {verbs.map((v) => (
             <button key={v.name} type="button" title={`${v.name}: ${v.summary}`} onClick={() => run(v.name)}>

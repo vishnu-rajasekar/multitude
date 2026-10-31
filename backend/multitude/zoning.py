@@ -34,7 +34,7 @@ from shapely.geometry import LineString, Point, Polygon
 from .contracts import EnvelopeTier, StreetEdge, ZoningAnalysis, ZoningLimit
 from .geometry import polygons, to_rings
 
-ADAPTER_VERSION = "zoning/0.3.0"  # 0.3: setback stations at wall corners, coverage bound
+ADAPTER_VERSION = "zoning/0.4.0"  # 0.4: yards and setbacks offset a bent lot line as one line
 ZR_AS_OF = "Zoning Resolution, sections last amended 5 Dec 2024 (City of Yes), read 28 Oct 2026"
 FT = 0.3048
 WIDE_STREET_FT = 75.0  # ZR 12-10: a wide street is 75 feet or more wide
@@ -198,9 +198,51 @@ def lot_kind(fronts: list[list[StreetEdge]]) -> str:
     return "through" if dot < -0.8 and len(fronts) == 2 else "corner"
 
 
-def _band(edges: list[StreetEdge], depth: float) -> Polygon:
-    """Area within `depth` of the given edges, on the lot side."""
+def _band(edges: list[StreetEdge], depth: float, lot: Polygon | None = None) -> Polygon:
+    """Area within `depth` of the given edges, on the lot side.
+
+    Connected edges are offset as one line. A rectangle for each alone splays apart where the lot
+    line bends, leaving thin slivers of buildable land standing inside the yard or setback. Where
+    the line ends at a skewed lot line, the band runs on to meet it, for the same reason.
+    """
     parts = []
+    starts = {tuple(e.a): e for e in edges}
+    ends = {tuple(e.b) for e in edges}
+    ring = list(shapely.geometry.polygon.orient(lot, 1.0).exterior.coords)[:-1] if lot else []
+    at = {tuple(p): i for i, p in enumerate(ring)}
+
+    def reach_side(v, n, step: int) -> None:
+        """The wedge from a band's end along the lot line that continues from v."""
+        i = at.get(tuple(v))
+        if i is None:
+            return
+        w = ring[(i + step) % len(ring)]
+        side = math.dist(v, w)
+        if side < 1e-6:
+            return
+        ux, uy = (w[0] - v[0]) / side, (w[1] - v[1]) / side
+        inward = -(ux * n[0] + uy * n[1])
+        if inward < 0.5 or depth / inward > side:  # turns away, or is no plain end of a band
+            return
+        tip = (v[0] + ux * depth / inward, v[1] + uy * depth / inward)
+        parts.append(Polygon([v, (v[0] - n[0] * depth, v[1] - n[1] * depth), tip]).buffer(0))
+
+    for e in edges:
+        if tuple(e.a) not in ends:
+            reach_side(e.a, e.normal, -1)
+        after = starts.get(tuple(e.b))
+        if after is None:
+            reach_side(e.b, e.normal, 1)
+            continue
+        n1, n2 = e.normal, after.normal
+        turn = 1 + n1[0] * n2[0] + n1[1] * n2[1]
+        if turn < 0.2:  # a sharp corner: its own two rectangles are the reasonable reading
+            continue
+        v = e.b
+        tip = (v[0] - (n1[0] + n2[0]) / turn * depth, v[1] - (n1[1] + n2[1]) / turn * depth)
+        corner = Polygon([v, (v[0] - n1[0] * depth, v[1] - n1[1] * depth), tip,
+                          (v[0] - n2[0] * depth, v[1] - n2[1] * depth)])
+        parts.append(corner if corner.is_valid else corner.buffer(0))
     for e in edges:
         nx, ny = e.normal
         a, b = e.a, e.b
@@ -321,8 +363,8 @@ def analyse(
         rears = _rear_edges(lot, fronts)
         width = sum(s.length_m for s in fronts[0])
         d_low = 30 * FT if width < 40 * FT else 20 * FT
-        rear_low = lot.intersection(_band(rears, d_low))
-        rear_high = lot.intersection(_band(rears, 30 * FT))
+        rear_low = lot.intersection(_band(rears, d_low, lot))
+        rear_high = lot.intersection(_band(rears, 30 * FT, lot))
         rear_note = (
             f"{d_low / FT:.0f} ft along {len(rears)} rear lot line(s) up to 75 ft, 30 ft above."
         )
@@ -400,8 +442,8 @@ def analyse(
         # The setback is measured from each street wall: 10 ft on wide streets, 15 ft on narrow.
         street_band = shapely.union_all(
             [
-                _band([e for e in streets if e.wide], SETBACK_WIDE_FT * FT),
-                _band([e for e in streets if not e.wide], SETBACK_NARROW_FT * FT),
+                _band([e for e in streets if e.wide], SETBACK_WIDE_FT * FT, lot),
+                _band([e for e in streets if not e.wide], SETBACK_NARROW_FT * FT, lot),
             ]
         )
         zs = sorted({0.0, max_base, 75 * FT, max_h})

@@ -11,6 +11,10 @@ Steps, each recorded in the option's trace:
      under the brief's target. Without a target, nothing is trimmed: the result is the most the
      envelope holds at this depth.
 
+Every storey fits the envelope over its whole height, so a storey crossing 75 ft, where the rear
+yard deepens, stands on the deeper yard's plan. Plans are tidied inward: thin slivers and small
+jogs that come from a noisy lot line are taken out, because they are not buildable walls.
+
 The result is an ordinary option (family "manual", made by this recipe) that every study and
 check runs on. It is a starting point to edit with the verbs or by hand, not an optimum.
 """
@@ -19,20 +23,32 @@ from __future__ import annotations
 
 import math
 
+from shapely import affinity
 from shapely.geometry import Polygon, box
+from shapely.ops import unary_union
 
 from .contracts import Brief, Mass, OperationRecord, ZoningAnalysis
-from .geometry import mass_depth, polygons, to_polygon, to_rings
+from .geometry import long_axis_deg, mass_depth, polygons, to_polygon, to_rings, trim_corners
 from .zoning import envelope_at
 
-FILL_VERSION = "fill/0.1.0"
+FILL_VERSION = "fill/0.2.0"
 MIN_DEPTH_M = 8.0
 MIN_PIECE_M2 = 20.0
+MIN_WALL_M = 2.0  # anything narrower than this is a sliver, not a piece of building
+MIN_COURT_ARM_M = 8.0  # a narrower arm of a court is a spur left by the lot line
 
 
 def _limit(za: ZoningAnalysis, key: str) -> float | None:
     vals = [x.value for x in za.limits if x.key == key and x.value is not None]
     return min(vals) if vals else None
+
+
+def _tidy(plan):
+    """The plan without slivers and small jogs. Only ever smaller, so it stays inside its limits."""
+    r = MIN_WALL_M / 2
+    opened = plan.buffer(-r, join_style="mitre").buffer(r, join_style="mitre").intersection(plan)
+    parts = [trim_corners(q) for q in polygons(opened) if q.area >= 1.0]
+    return unary_union(parts) if parts else Polygon()
 
 
 def fill(za: ZoningAnalysis, brief: Brief) -> tuple[list[Mass], list[OperationRecord]]:
@@ -54,7 +70,7 @@ def fill(za: ZoningAnalysis, brief: Brief) -> tuple[list[Mass], list[OperationRe
             )
         ]
 
-    ground = envelope_at(0.01, za)
+    ground = _tidy(envelope_at(0.01, za))
     trace.append(
         OperationRecord(
             op="fill:plan",
@@ -66,7 +82,33 @@ def fill(za: ZoningAnalysis, brief: Brief) -> tuple[list[Mass], list[OperationRe
 
     def cut(d: float):
         inner = ground.buffer(-d, join_style="mitre")
+        # The court's walls need not copy every jog of the lot line: they can be straight. A court
+        # that is narrow all over is still a court, and thin wings depend on it.
+        r = MIN_COURT_ARM_M / 2
+        opened = inner.buffer(-r, join_style="mitre").buffer(r, join_style="mitre")
+        if opened.area >= 0.8 * inner.area:
+            inner = opened
+        inner = inner.simplify(0.3)
         return ground.difference(inner) if not inner.is_empty and inner.area > 4 * d else ground
+
+    def fit(pl, z0: float, z1: float):
+        """The part of a plan inside the envelope at every height from z0 to z1."""
+        for z in sorted(
+            {z0 + 0.01, z1 - 0.01, *[t.base_m + 0.01 for t in za.envelope if z0 < t.base_m < z1]}
+        ):
+            pl = pl.intersection(envelope_at(z, za))
+        return pl
+
+    def base_plans(storeys: int) -> list:
+        """Each base storey's plan, each inside the one below. One plan goes on being used until
+        the envelope really changes, so a storey that loses nothing is not a new mass."""
+        out, pl = [], plan
+        for i in range(storeys):
+            nxt = fit(pl, i * ftf, (i + 1) * ftf)
+            if pl.difference(nxt).area >= 0.25:
+                pl = _tidy(nxt)
+            out.append(pl)
+        return out
 
     # Heights first: the storeys the envelope allows (used to see whether a thinner plan at full
     # height already meets the target, which keeps more of the lot open).
@@ -121,12 +163,7 @@ def fill(za: ZoningAnalysis, brief: Brief) -> tuple[list[Mass], list[OperationRe
     # the base height, and the rear yard deepens above 75 ft), so intersect the plans there.
     upper = Polygon()
     if k_up:
-        z0, z1 = k_base * ftf, k_base * ftf + k_up * ftf
-        upper = plan
-        for z in sorted(
-            {z0 + 0.01, *[t.base_m + 0.01 for t in za.envelope if z0 < t.base_m < z1], z1 - 0.01}
-        ):
-            upper = upper.intersection(envelope_at(z, za))
+        upper = _tidy(fit(base_plans(k_base)[-1], k_base * ftf, (k_base + k_up) * ftf))
     trace.append(
         OperationRecord(
             op="fill:stack",
@@ -138,15 +175,7 @@ def fill(za: ZoningAnalysis, brief: Brief) -> tuple[list[Mass], list[OperationRe
     )
 
     def area(kb: int, ku: int) -> float:
-        return plan.area * kb + (upper.area * ku if ku else 0.0)
-
-    def fit(pl, z0: float, z1: float):
-        """The part of a plan inside the envelope at every height from z0 to z1."""
-        for z in sorted(
-            {z0 + 0.01, z1 - 0.01, *[t.base_m + 0.01 for t in za.envelope if z0 < t.base_m < z1]}
-        ):
-            pl = pl.intersection(envelope_at(z, za))
-        return pl
+        return sum(q.area for q in base_plans(kb)) + (upper.area * ku if ku else 0.0)
 
     partial = Polygon()
     if target is not None:
@@ -154,29 +183,38 @@ def fill(za: ZoningAnalysis, brief: Brief) -> tuple[list[Mass], list[OperationRe
             k_up -= 1
         while k_base > 1 and k_up == 0 and area(k_base, 0) > target + 1e-6:
             k_base -= 1
-        if k_up == 0 and plan.area * k_base > target + 1e-6:
+        if k_up == 0 and area(k_base, 0) > target + 1e-6:
             plan = _part(plan, target - 0.5)  # one storey is already too much: shorten it
         # Whole storeys overshoot by up to a storey; add part of one more storey, inside the
         # envelope over its whole height and never above the maximum height (review round 5).
         short = target - area(k_base, k_up)
         z = k_base * ftf + k_up * ftf
         if short >= MIN_PIECE_M2 and z + ftf <= top + 1e-6:
-            top_plan = fit(upper if k_up else plan, z, z + ftf)
+            top_plan = _tidy(fit(upper if k_up else base_plans(k_base)[-1], z, z + ftf))
             if top_plan.area >= MIN_PIECE_M2:
                 partial = _part(top_plan, min(short - 0.5, top_plan.area * 0.999))
 
     masses: list[Mass] = []
-    for i, p in enumerate(q for q in polygons(plan) if q.area >= MIN_PIECE_M2):
-        masses.append(
-            Mass(
-                id=f"fill.base{i}",
-                role="manual",
-                footprint=to_rings(p),
-                floors=k_base,
-                height_m=k_base * ftf,
-                created_by="fill:stack",
+    # Storeys that share a plan are one mass; the first run keeps the plain name.
+    runs: list[tuple] = []
+    for i, pl in enumerate(base_plans(k_base)):
+        if runs and runs[-1][0] is pl:
+            runs[-1][2] += 1
+        else:
+            runs.append([pl, i, 1])
+    for r, (pl, first, count) in enumerate(runs):
+        for i, p in enumerate(q for q in polygons(pl) if q.area >= MIN_PIECE_M2):
+            masses.append(
+                Mass(
+                    id=f"fill.base{i}" if r == 0 else f"fill.base{i}.step{r}",
+                    role="manual",
+                    footprint=to_rings(p),
+                    floors=count,
+                    height_m=count * ftf,
+                    base_m=first * ftf,
+                    created_by="fill:stack",
+                )
             )
-        )
     if k_up:
         for i, p in enumerate(q for q in polygons(upper) if q.area >= MIN_PIECE_M2):
             masses.append(
@@ -211,7 +249,6 @@ def fill(za: ZoningAnalysis, brief: Brief) -> tuple[list[Mass], list[OperationRe
 def _result(masses, za, brief, target, max_depth) -> OperationRecord:
     """Measure what was actually built (after filtering and snapping) and say what, if
     anything, is not met (review round 5: the recipe used to report its plan, not its result)."""
-    from shapely.ops import unary_union
 
     from .contracts import DesignOption
     from .metrics import envelope_check, gfa
@@ -263,7 +300,6 @@ def _result(masses, za, brief, target, max_depth) -> OperationRecord:
 
 
 def _portions(za: ZoningAnalysis):
-    from shapely.ops import unary_union
 
     for cp in za.coverage_portions:
         yield unary_union([Polygon(r[0], r[1:]) for r in cp["parts"]]), cp["limit"]
@@ -287,25 +323,20 @@ def _fit_coverage(plan, za: ZoningAnalysis):
 
 
 def _part(plan: Polygon, want: float) -> Polygon:
-    """The part of a plan from its west (or south) end with about `want` m2, by bisection."""
-    x0, y0, x1, y1 = plan.bounds
-    along_x = (x1 - x0) >= (y1 - y0)
+    """The part of a plan from one end with about `want` m2, by bisection. Cut square to the plan's
+    long side, not to map north, so the end wall lines up with the building."""
+    ang = long_axis_deg(plan)
+    o = plan.centroid
+    x0, y0, x1, y1 = affinity.rotate(plan, -ang, origin=o).bounds
+
+    def upto(t: float):
+        return affinity.rotate(box(x0 - 1, y0 - 1, x0 + (x1 - x0) * t, y1 + 1), ang, origin=o)
+
     lo, hi = 0.0, 1.0
     for _ in range(40):
         t = (lo + hi) / 2
-        cut = (
-            box(x0 - 1, y0 - 1, x0 + (x1 - x0) * t, y1 + 1)
-            if along_x
-            else box(x0 - 1, y0 - 1, x1 + 1, y0 + (y1 - y0) * t)
-        )
-        if plan.intersection(cut).area > want:
+        if plan.intersection(upto(t)).area > want:
             hi = t
         else:
             lo = t
-    t = lo
-    cut = (
-        box(x0 - 1, y0 - 1, x0 + (x1 - x0) * t, y1 + 1)
-        if along_x
-        else box(x0 - 1, y0 - 1, x1 + 1, y0 + (y1 - y0) * t)
-    )
-    return plan.intersection(cut)
+    return plan.intersection(upto(lo))
