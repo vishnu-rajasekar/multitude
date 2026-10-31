@@ -198,16 +198,24 @@ export function useStudy() {
   }
 
   const keepRef = useRef<() => boolean>(() => false)
-  // A preview kept on leaving the page is a promise: opening another project waits for it, however
-  // long it takes, since that drops whatever is still queued for this one (reviews 12 and 13).
+  // A preview kept on leaving the page is a promise: opening another project waits for it, since
+  // that drops whatever is still queued for this one. A slow save is waited for (review 13); one
+  // that never answers must not stop every later opening, so after a minute the designer is told
+  // the settings may not be saved, and the project opens (review 14).
   const leaving = useRef<Promise<unknown> | null>(null)
   const go = useCallback((p: Page) => {
     if (keepRef.current()) leaving.current = queue.current
     setPageState(p); writeUrl(p, pidRef.current)
   }, [])
   const afterLeaving = async () => {
-    if (leaving.current) await leaving.current
+    const wait = leaving.current
     leaving.current = null
+    if (!wait) return
+    const timedOut = await Promise.race([
+      wait.then(() => false, () => false),
+      new Promise<boolean>((ok) => window.setTimeout(() => ok(true), 60000)),
+    ])
+    if (timedOut) setError('The last project was still saving after a minute. Its latest settings may not be saved.')
   }
 
   const run = useCallback(async (label: string, fn: () => Promise<void>) => {
@@ -452,17 +460,21 @@ export function useStudy() {
     locksRef.current = next
     if (!pid) return
     locksWaiting.current++
+    // The count belongs to this opening of the project: a late reply must not touch the next one's
+    // (review round 14: it went to -1 there, and a lock on show was lost).
+    const owner = session.current
+    const settled = () => { if (session.current === owner) locksWaiting.current-- }
     void enqueue(async () => {
       const shown = viewRef.current
-      if (!shown) { locksWaiting.current--; return }
+      if (!shown) { settled(); return }
       const ticket = ++choice.current
       try {
         const v = await track(api.generate(pid, shown.option.params, next, shown.option.id, shown.option.edits ?? []))
-        locksWaiting.current--
+        settled()
         if (!current(pid) || ticket !== choice.current) return
         adopt(v)
       } catch (e) {
-        locksWaiting.current--
+        settled()
         if (current(pid)) {
           setError(friendly(e)); setResync((n) => n + 1)
           if (!locksWaiting.current) setLocks(viewRef.current?.option.locks ?? [])

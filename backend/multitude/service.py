@@ -203,9 +203,15 @@ def _base_of(parent: DesignOption | None) -> list[Mass]:
     return parent.base_masses or ([] if parent.edits else parent.masses)
 
 
-def project_lock(pid: str):
-    """For reading a whole project while edits may be saving."""
-    return _lock(pid)
+def project_snapshot(pid: str) -> Project:
+    """A project to read while edits may be saving. Saved options are replaced, never changed, so
+    copying the lists around them is enough. Only the copying holds the lock, so a long read does
+    not hold up an edit (review round 14)."""
+    with _lock(pid):
+        p = get(pid)
+        return p.model_copy(update={"options": dict(p.options), "runs": dict(p.runs),
+                                    "run_hashes": dict(p.run_hashes), "history": list(p.history),
+                                    "log": list(p.log), "compare": list(p.compare)})
 
 
 def _start_of(p: Project, params: DesignParams, parent: DesignOption | None,
@@ -491,7 +497,7 @@ def freshness_of(p: Project, oid: str) -> dict[str, str]:
 
 
 def freshness(pid: str) -> dict[str, dict[str, str]]:
-    p = get(pid)
+    p = project_snapshot(pid)
     return {oid: freshness_of(p, oid) for oid in p.options}
 
 
