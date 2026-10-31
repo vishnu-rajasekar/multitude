@@ -11,7 +11,7 @@ import pytest
 from fastapi.testclient import TestClient
 from shapely.geometry import box
 
-from multitude import climate, daylight, energy, performance, service
+from multitude import climate, codeprint, daylight, energy, performance, service
 from multitude.api import app
 from multitude.contracts import Brief, DesignParams, Mass
 from multitude.geometry import to_rings
@@ -170,9 +170,10 @@ def test_rooms_are_solved_independently():
 
 
 def test_adaptive_limit_is_the_ashrae_line():
-    # 20 C for a week: 0.31 x 20 + 17.8 + 3.5 = 27.5. Below 10 C it is held at 10 C's value.
+    # 20 C for a week: 0.31 x 20 + 17.8 + 3.5 = 27.5.
     assert energy.adaptive_limit(np.full(8760, 20.0))[100] == pytest.approx(27.5)
-    assert energy.adaptive_limit(np.full(8760, -5.0))[100] == pytest.approx(24.4)
+    # Below 10 C the standard does not apply, so there is no limit to break.
+    assert np.isnan(energy.adaptive_limit(np.full(8760, -5.0))[100])
 
 
 # ------------------------------------------------------------------ rooms on a massing
@@ -184,6 +185,7 @@ def test_room_walls_add_up_to_the_outside_walls():
     assert {r["facing"] for r in rooms} == {"N", "E", "S", "W"}
     assert all(r["top"] == (r["storey"] == 4) for r in rooms)
     assert all(r["bottom"] == (r["storey"] == 1) for r in rooms)
+    assert not any(r["soffit"] for r in rooms)
 
 
 def test_rooms_face_outwards():
@@ -231,7 +233,128 @@ def test_unknown_neighbour_height_is_assumed_not_ignored():
 
 def test_massing_with_no_long_walls_says_so_and_does_not_fail():
     run = performance.run_performance(option_of(mass("a", box(0, 0, 2, 2))), [], "k")
-    assert run.exec_state == "ok" and run.data["rooms"] == [] and run.metrics == []
+    assert run.exec_state == "ok" and run.data["rooms"] == []
+    assert [(m.key, m.value) for m in run.metrics] == [("walls_assessed", 0.0)]
+
+
+# ------------------------------------------------------------------ review round 19
+def test_a_lifted_slab_overhead_hides_the_sky():
+    # A ray can go in through the underside and out above the roof without crossing a wall.
+    slab = (box(-100, -100, 100, 100), 3.0, 6.0)
+    m = daylight.sky_mask((0, 0, 1.5), (0, -1), [slab])
+    v, _ = daylight.patch_vectors()
+    alt = np.degrees(np.arcsin(v[:, 2]))
+    assert m[(alt > 30) & (v[:, 1] < 0)].max() == 0.0
+
+
+def test_no_outlook_means_no_light_and_no_sun():
+    sky = np.load(daylight.SKY_PATH)["sky"][:, daylight.OCCUPIED_IDX]
+    none = np.zeros(146)
+    lux = daylight.annual_lux(daylight.table_for((0.0, -1.0)), none, sky)
+    assert lux.max() == 0.0
+    a = _room()
+    win, op = daylight.window_sun(
+        none[None, :],
+        [(0.0, -1.0)],
+        np.array([False]),
+        daylight.load_solar_sky(),
+        daylight.patch_vectors(),
+        a,
+    )
+    assert win.max() == 0.0 and op.max() == 0.0
+
+
+def test_a_party_wall_gets_no_room_and_says_so():
+    plan = box(0, 0, 30, 12)
+    neighbour = (box(30, -10, 50, 30), 40.0)  # flush against the east wall, taller than the mass
+    r = performance.analyse(option_of(mass("a", plan)), [neighbour])
+    assert not [x for x in r["rooms"] if x["facing"] == "E"]
+    assert 0.5 < r["assessed_share"] < 1.0
+
+
+def test_masses_of_different_floor_heights_keep_their_own_storeys():
+    a, b = box(0, 0, 20, 12), box(40, 0, 60, 12)
+    tall = mass("b", b, floors=3).model_copy(update={"height_m": 12.0})
+    opt = option_of(mass("a", a, floors=3), tall)
+    rooms = performance.place_rooms(opt, target=800)
+    assert {r["z"] for r in rooms if r["x"] < 30} == {0.0, 3.0, 6.0}
+    assert {r["z"] for r in rooms if r["x"] > 30} == {0.0, 4.0, 8.0}
+    assert sum(r["wall_m2"] for r in rooms) == pytest.approx(64 * 9 + 64 * 12, rel=0.02)
+    assert performance.outside_wall_m2(opt) == pytest.approx(64 * 9 + 64 * 12)
+
+
+def test_a_gap_between_masses_is_open_air_not_a_shared_floor():
+    plan = box(0, 0, 30, 12)
+    low = mass("a", plan, floors=1)
+    high = mass("b", plan, floors=1, base=9.0)
+    rooms = performance.place_rooms(option_of(low, high), target=400)
+    lower = [r for r in rooms if r["z"] < 1]
+    upper = [r for r in rooms if r["z"] > 1]
+    assert all(r["top"] for r in lower), "the gap is open air above the lower mass"
+    assert all(r["soffit"] and not r["bottom"] for r in upper), "the upper floor is exposed"
+    assert sum(r["wall_m2"] for r in rooms) == pytest.approx(84 * 3 * 2, rel=0.02)
+
+
+def test_a_lifted_mass_is_not_on_the_ground_and_loses_heat_through_its_floor():
+    rooms = performance.place_rooms(option_of(mass("a", box(0, 0, 30, 12), floors=1, base=6.0)))
+    assert all(not r["bottom"] and r["soffit"] for r in rooms)
+    zero = np.zeros((1, 8760))
+    a = energy.room_areas(np.array([False]), np.array([False]), np.array([True]))
+    open_below = energy.simulate(**a, window_sun_w=zero, opaque_sun_w=zero)
+    closed = energy.simulate(**_room(), window_sun_w=zero, opaque_sun_w=zero)
+    assert open_below["heating_kwh"][0] > closed["heating_kwh"][0]
+
+
+def test_a_plan_too_narrow_for_the_room_is_not_assessed():
+    r = performance.analyse(option_of(mass("a", box(0, 0, 30, 2))), [])
+    assert r["rooms"] == [] and r["assessed_share"] == 0.0
+    run = performance.run_performance(option_of(mass("a", box(0, 0, 30, 2))), [], "k")
+    assert [m.key for m in run.metrics] == ["walls_assessed"]
+
+
+def test_rooms_all_fit_inside_the_plan():
+    plan = box(0, 0, 40, 40).difference(box(14, 14, 26, 26))  # a court, with inner walls
+    rooms = performance.place_rooms(option_of(mass("a", plan)), target=300)
+    assert any(14 <= r["x"] <= 26 and 14 <= r["y"] <= 26 for r in rooms), "inner walls have rooms"
+    for r in rooms:
+        depth = daylight.ROOM["wall_m"] + daylight.ROOM["depth_m"]
+        back = (r["x"] - r["nx"] * depth, r["y"] - r["ny"] * depth)
+        assert plan.buffer(0.01).contains(box(back[0], back[1], back[0] + 0.001, back[1] + 0.001))
+
+
+def test_overheating_counts_only_when_the_standard_applies():
+    a = _room()
+    hot = np.full((1, 8760), 3000.0)
+    r = energy.simulate(**a, window_sun_w=hot, opaque_sun_w=np.zeros((1, 8760)))
+    t = np.array([row["t"] for row in climate._rows()])
+    assert r["over_hours"][0] <= np.isfinite(energy.adaptive_limit(t)).sum() < 8760
+
+
+def test_a_shaded_roof_takes_less_sun():
+    tops = np.array([True])
+    a = energy.room_areas(tops, np.array([False]))
+    sky, vec = daylight.load_solar_sky(), daylight.patch_vectors()
+    mask = np.ones((1, 146))
+    _, open_roof = daylight.window_sun(mask, [(0.0, -1.0)], tops, sky, vec, a)
+    _, shaded = daylight.window_sun(
+        mask, [(0.0, -1.0)], tops, sky, vec, a, roof_masks=np.zeros((1, 146))
+    )
+    assert shaded.sum() < open_roof.sum()
+    # And the mask for it sees what stands over the roof.
+    scene = daylight.SkyScene([(box(-5, 5, 5, 15), 0.0, 40.0)])
+    assert scene.mask_up((0, 0, 10)).min() < 0.5 and scene.mask_up((0, 0, 50)).min() == 1.0
+
+
+def test_the_study_key_covers_weather_and_the_code_that_reads_it():
+    assert "weather" in performance.ROOM_AND_SKY
+    assert "climate.py" in codeprint.STUDY_CODE["performance"]
+
+
+def test_a_stored_reference_run_goes_out_of_date_with_its_inputs(monkeypatch):
+    before = performance.reference_fingerprint("energy")
+    changed = {**performance.ROOM_AND_SKY, "envelope": {**energy.ENVELOPE, "u_window": 200.0}}
+    monkeypatch.setattr(performance, "ROOM_AND_SKY", changed)
+    assert performance.reference_fingerprint("energy") != before
 
 
 # ------------------------------------------------------------------ the study graph

@@ -80,7 +80,7 @@ export interface WindSeason { sectors: number[][]; calm: number; hours: number }
 /** One assumed room behind a wall of the massing, and how it performs. */
 export interface RoomResult {
   x: number; y: number; z: number; nx: number; ny: number; dx: number; dy: number
-  storey: number; facing: string; wall_m2: number; top: boolean; bottom: boolean
+  storey: number; facing: string; wall_m2: number; h: number; top: boolean; bottom: boolean; soffit: boolean
   sda: number; sky: number; heat: number; cool: number; over: number
 }
 

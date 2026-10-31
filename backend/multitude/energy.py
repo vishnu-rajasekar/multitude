@@ -19,7 +19,7 @@ import numpy as np
 from .climate import _rows
 from .daylight import ROOM
 
-ADAPTER_VERSION = "energy/0.1.0"
+ADAPTER_VERSION = "energy/0.2.0"
 
 # Declared values, in line with IECC 2021 climate zone 4A. This is not a code check.
 ENVELOPE = {
@@ -50,14 +50,15 @@ def _weather() -> tuple[np.ndarray, np.ndarray]:
 
 def adaptive_limit(out_c: np.ndarray) -> np.ndarray:
     """ASHRAE 55 adaptive model, 80% acceptability: the upper limit of comfortable indoor heat
-    from the running mean of outdoor temperature over the previous 7 days. Valid from 10 to 33.5 C,
-    held at those ends outside that range."""
+    from the running mean of outdoor temperature over the previous 7 days. The standard applies
+    only when that mean is from 10 to 33.5 C; outside it the limit is not a number, and no hour
+    counts against it."""
     daily = out_c.reshape(-1, 24).mean(axis=1)
     run = np.empty_like(daily)
     for i in range(len(daily)):
         idx = [(i - k) % len(daily) for k in range(1, 8)]
         run[i] = daily[idx].mean()
-    run = np.clip(run, 10.0, 33.5)
+    run = np.where((run >= 10.0) & (run <= 33.5), run, np.nan)
     return np.repeat(0.31 * run + 17.8 + 3.5, 24)
 
 
@@ -71,11 +72,13 @@ def simulate(
     window_sun_w: np.ndarray,
     opaque_sun_w: np.ndarray,
     env: dict | None = None,
+    exposed_floor_m2: np.ndarray | None = None,
 ) -> dict:
     """Every argument is per room; the two sun arrays are rooms x 8760 in watts.
 
-    Returns per-room heating and cooling (kWh a year) and free-running hours over the adaptive limit
-    (windows opened when that helps).
+    Returns per-room heating and cooling (kWh a year) and free-running hours when the operative
+    temperature is over the adaptive limit (windows opened when that helps). A floor open to the air
+    below, under a lifted mass, loses heat like a roof but takes no sun.
 
     The method's equations are linear, so everything that does not depend on the previous hour is
     worked out once, for the whole year, and the hourly loop only does a handful of array sums.
@@ -83,7 +86,8 @@ def simulate(
     e = {**ENVELOPE, **(env or {})}
     out_c, _ = _weather()
     h_w = e["u_window"] * window_m2
-    h_op = e["u_wall"] * wall_m2 + e["u_roof"] * roof_m2
+    exposed = np.zeros_like(wall_m2) if exposed_floor_m2 is None else exposed_floor_m2
+    h_op = e["u_wall"] * wall_m2 + e["u_roof"] * (roof_m2 + exposed)
     # Ground loss is against the year's mean air temperature, so it does not swing with the hour.
     h_g = e["u_ground"] * ground_m2
     t_ground = float(out_c.mean()) + e["ground_c_offset"]
@@ -131,10 +135,15 @@ def simulate(
         ) / (h_is + h_ve)[:, None]
         dp = h3 * h1 / (h_ve * h2) / den  # per watt added to the air
         k = x * 0.5 * dp + (h_is * h1 / (h_ve * w) + 1.0) / (h_is + h_ve)
-        return a, p.T, x, y.T, dp, k
+        # The surface node, for operative temperature (ISO 13790 C.12: 0.3 air + 0.7 surface).
+        s_m = h_ms / w
+        s_u = (phi_st + h_w[:, None] * out_c + h1[:, None] * (out_c + phi_ia / h_ve[:, None])) / w[
+            :, None
+        ]
+        return a, p.T, x, y.T, dp, k, s_m, s_u.T
 
-    a_b, p_b, x_b, y_b, dp_b, k_b = coeffs(e["air_changes"])
-    a_o, p_o, x_o, y_o, _, _ = coeffs(e["vent_air_changes"])
+    a_b, p_b, x_b, y_b, dp_b, k_b, sm_b, su_b = coeffs(e["air_changes"])
+    a_o, p_o, x_o, y_o, _, _, sm_o, su_o = coeffs(e["vent_air_changes"])
     limit = adaptive_limit(out_c)
     n = len(wall_m2)
     heat_wh, cool_wh, over = np.zeros(n), np.zeros(n), np.zeros(n)
@@ -155,22 +164,25 @@ def simulate(
             cool_wh += np.maximum(-q, 0.0)
         # Free-running room: windows open when the room is warm and the air outside is cooler.
         tn = a_b * tm_f + p_b[t]
-        ta = x_b * 0.5 * (tm_f + tn) + y_b[t]
+        mean = 0.5 * (tm_f + tn)
+        ta = x_b * mean + y_b[t]
+        ts = sm_b * mean + su_b[t]
         opening = (ta > 24.0) & (out_c[t] < ta)
         if opening.any():
             tn2 = a_o * tm_f + p_o[t]
-            ta2 = x_o * 0.5 * (tm_f + tn2) + y_o[t]
+            mean2 = 0.5 * (tm_f + tn2)
+            ta = np.where(opening, x_o * mean2 + y_o[t], ta)
+            ts = np.where(opening, sm_o * mean2 + su_o[t], ts)
             tn = np.where(opening, tn2, tn)
-            ta = np.where(opening, ta2, ta)
         tm_f = tn
         if counted:
-            over += ta > limit[t]
+            over += (0.3 * ta + 0.7 * ts) > limit[t]
     return {"heating_kwh": heat_wh / 1000.0, "cooling_kwh": cool_wh / 1000.0, "over_hours": over}
 
 
-def room_areas(top: np.ndarray, bottom: np.ndarray) -> dict:
-    """Areas of the assumed room for each room, given whether it has a roof and whether it is on the
-    ground. Wall share comes from the room in daylight.py."""
+def room_areas(top: np.ndarray, bottom: np.ndarray, soffit: np.ndarray | None = None) -> dict:
+    """Areas of the assumed room for each room, given whether it has a roof, whether it is on the
+    ground and whether its floor is open to the air. Wall share comes from the room."""
     w, d, h = ROOM["width_m"], ROOM["depth_m"], ROOM["height_m"]
     n = len(top)
     win = (ROOM["head_m"] - ROOM["sill_m"]) * ROOM["window_w_m"]
@@ -180,6 +192,7 @@ def room_areas(top: np.ndarray, bottom: np.ndarray) -> dict:
         "window_m2": np.full(n, win),
         "roof_m2": np.where(top, w * d, 0.0),
         "ground_m2": np.where(bottom, w * d, 0.0),
+        "exposed_floor_m2": np.zeros(n) if soffit is None else np.where(soffit, w * d, 0.0),
         "floor_m2": floor,
         "volume_m3": floor * h,
     }

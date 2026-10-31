@@ -20,16 +20,16 @@
   "version": "structure/0.3.0"
  },
  "performance.py": {
-  "fingerprint": "5b44f6f55bb12a6c",
+  "fingerprint": "d93434be1e658ed4",
   "version": "?"
  },
  "daylight.py": {
-  "fingerprint": "727d607c014a5d3f",
-  "version": "daylight/0.1.1"
+  "fingerprint": "fa106f3ca06e73ea",
+  "version": "daylight/0.2.0"
  },
  "energy.py": {
-  "fingerprint": "e8bffd5b827a7852",
-  "version": "energy/0.1.0"
+  "fingerprint": "3ddaee737ad02d16",
+  "version": "energy/0.2.0"
  },
  "zoning.py": {
   "fingerprint": "cc9146b03aa27a3c",
