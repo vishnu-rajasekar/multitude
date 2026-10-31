@@ -750,3 +750,13 @@ def test_a_new_passage_gap_reruns_the_court_measure():
              for t in with_gap.trace]
     without = with_gap.model_copy(update={"trace": trace})
     assert graph.measured_passages(with_gap) != graph.measured_passages(without)
+
+
+def test_pieces_pulled_apart_do_not_invent_a_court():
+    """Review round 15: the space between displaced pieces was filled and passed the check."""
+    from multitude.metrics import run_metrics
+    plain = court(passage_sides=["N"])
+    moved = play(plain.masses, edit("move", ["court.wing.N1.a"], dx=10.0, dy=-12.0))
+    opt = plain.model_copy(update={"masses": list(moved.values())})
+    m = {x.key: x.value for x in run_metrics(opt, box(-20, -20, 80, 80), Brief(), "t").metrics}
+    assert m["court_area"] is None
