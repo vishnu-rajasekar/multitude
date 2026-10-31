@@ -4,11 +4,12 @@ import math
 
 import pytest
 from shapely import affinity
-from shapely.geometry import LineString, Polygon, box
+from shapely.geometry import LineString, Point, Polygon, box
 
 from multitude import service, zoning
 from multitude.contracts import Brief, Declared, DesignOption
 from multitude.fill import _part, fill
+from multitude.geometry import trim_corners
 from multitude.metrics import envelope_check, gfa
 
 FT = 0.3048
@@ -151,3 +152,31 @@ def test_a_partial_storey_is_cut_square_to_the_building():
     sides = [math.degrees(math.atan2(b[1] - a[1], b[0] - a[0])) % 90
              for a, b in zip(pts, pts[1:], strict=False)]
     assert all(abs(s - 37) < 1e-3 for s in sides), sides
+
+
+def test_a_sharp_inside_corner_grants_no_extra_land():
+    """Review round 18: the mitre at a 90 degree corner gave land 35 m from a street the wide-street
+    portion, adding about 112 m2 to the floor area cap."""
+    from multitude.contracts import StreetEdge
+    a = StreetEdge(a=(100, 50), b=(50, 50), length_m=50, normal=(0, 1), width_m=30, wide=True)
+    b = StreetEdge(a=(50, 50), b=(50, 100), length_m=50, normal=(1, 0), width_m=30, wide=True)
+    lot = Polygon([(0, 0), (100, 0), (100, 50), (50, 50), (50, 100), (0, 100)])
+    edges = LineString([(100, 50), (50, 50), (50, 100)])
+    for band in (zoning._band([a, b], 30.48), zoning._band([a, b], 30.48, lot)):
+        assert not band.contains(Point(25, 25)), "35 m from the street"
+        assert band.difference(edges.buffer(30.49)).area < 0.01
+
+
+def test_a_very_short_rear_edge_leaves_no_slit_in_the_yard():
+    """Review round 18: an edge under 0.3 m was dropped, leaving land 0.1 m from the rear line."""
+    lot = Polygon([(0, 0), (60, 0), (60, 32), (30.1, 32), (29.9, 32.1), (0, 32.1)])
+    behind = box(-30, 32.1, 90, 80)
+    nbrs = [box(-30, 0, 0, 32.1), box(60, 0, 90, 32), behind, box(-30, -60, 90, -30)]
+    za = zoning.analyse("x", "R7A", lot, nbrs, track="qualifying_affordable")
+    assert not zoning.envelope_at(0.01, za).buffer(0.01).contains(Point(30, 31.9))
+
+
+def test_tidying_never_adds_land():
+    """Review round 18: a corner turning in by 5 mm was removed, moving the wall outward."""
+    notched = Polygon([(0, 0), (20, 0), (20, 20), (10, 19.995), (0, 20)])
+    assert trim_corners(notched).difference(notched).area < 1e-6

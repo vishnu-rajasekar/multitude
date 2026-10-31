@@ -31,7 +31,7 @@ from .contracts import Brief, Mass, OperationRecord, ZoningAnalysis
 from .geometry import long_axis_deg, mass_depth, polygons, to_polygon, to_rings, trim_corners
 from .zoning import envelope_at
 
-FILL_VERSION = "fill/0.2.0"
+FILL_VERSION = "fill/0.3.0"
 MIN_DEPTH_M = 8.0
 MIN_PIECE_M2 = 20.0
 MIN_WALL_M = 2.0  # anything narrower than this is a sliver, not a piece of building

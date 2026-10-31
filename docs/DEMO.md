@@ -87,10 +87,10 @@ repair proposes the smallest change.
 
 ## If asked "how do you know it is right?"
 
-- 171 tests, many with answers worked out by hand; 11 evals (sun position within 0.013° of pvlib;
+- 174 tests, many with answers worked out by hand; 11 evals (sun position within 0.013° of pvlib;
   the study graph reruns exactly what changed in 6 of 6 cases; edits survive 12 of 12 rebuilds); a
   browser check of all six pages that also drags with the mouse.
-- Seventeen rounds of review by a second model. Round 4 found 22 defects in the zoning work, most
+- Eighteen rounds of review by a second model. Round 4 found 22 defects in the zoning work, most
   of them defaults that quietly allowed a bigger building; round 8 found none serious. The later
   modelling rounds found 12, 3, 1, then 8, 4, 5, 3, 2, 1, and stopped by judgement, without an empty
   round. All were reproduced and fixed bar a few old-data cases; the response is in `docs/reviews/`.
