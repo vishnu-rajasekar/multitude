@@ -179,7 +179,7 @@ def test_narrow_court_is_measured_not_erased():
         o = generate("t", small, Brief(), prm)
         assert o.generated
         m = metrics(run_metrics(o, small, Brief(), "h"))
-        assert m["court_width"] == pytest.approx(12, abs=0.2), prm.passage_side
+        assert m["court_width"] == pytest.approx(12, abs=0.2), prm.passage_sides
         assert checks(run_metrics(o, small, Brief(), "h"))["court_width"].assessment == "pass"
     wider = box(0, 0, 34, 34)
     o = generate("t", wider, Brief(), DesignParams(family="court", depth_m=10))

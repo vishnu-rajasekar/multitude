@@ -38,7 +38,7 @@ from .fill import FILL_VERSION, fill
 from .geometry import polygons, to_polygon, to_rings
 from .grammar import METHOD_VERSION, generate, geometry_hash, option_id
 
-EDITS_VERSION = "edits/0.2.0"
+EDITS_VERSION = "edits/0.3.0"
 MANUAL_VERSION = "manual/0.1.0"
 MIN_AREA = 1.0
 
@@ -363,9 +363,9 @@ def compose(site_bbl: str, site: Polygon, brief: Brief, zoning: ZoningAnalysis |
     """Build an option: recipe, then edits, then locks."""
     edits = list(edits or [])
     locks = list(locks or [])
-    base_masses = list(base_masses or [])
-    ftf = brief.floor_to_floor_m
     family = params.family
+    base_masses = list(base_masses or []) if family == "manual" else []
+    ftf = brief.floor_to_floor_m
 
     def recipe(recipe_locks: list[str]) -> tuple[list[Mass], list[OperationRecord], str]:
         if family in ("court", "bars"):

@@ -6,8 +6,13 @@
 //   - parallel views are wireframe, Perspective is shaded with edges;
 //   - right-drag rotates in Perspective and pans in parallel views, Shift+right pans,
 //     Ctrl+right zooms, the wheel zooms at the cursor; a right-click without dragging is Enter;
-//   - left-click selects, Shift adds, Ctrl removes; dragging left-to-right is a window
-//     selection, right-to-left a crossing selection; selected objects turn yellow;
+//   - rotating turns about the vertical through the target, then tilts about the view's own
+//     horizontal, with no stop at the top, and no easing: the view goes where the hand goes;
+//   - arrow keys rotate Perspective and pan parallel views (Shift pans any view), Page Up and
+//     Page Down zoom, Home and End step back and forward through view changes;
+//   - left-click selects, Shift adds, Ctrl removes; dragging an object moves it; dragging from
+//     empty space left-to-right is a window selection, right-to-left a crossing selection;
+//     selected objects turn yellow;
 //   - a gumball: arrows move, boxes scale, the arc rotates; click a handle instead of dragging it
 //     to type an exact value; Alt+drag copies; Ctrl+Shift+click picks one wall to push or pull;
 //   - commands that ask for one thing at a time, in the command line, with clickable options;
@@ -58,6 +63,8 @@ export interface Callbacks {
 }
 
 export type ViewKind = 'top' | 'front' | 'right' | 'perspective'
+interface ViewPose { position: THREE.Vector3; up: THREE.Vector3; target: THREE.Vector3; zoom: number }
+
 interface View {
   kind: ViewKind
   title: string
@@ -106,6 +113,10 @@ export type Theme = keyof typeof THEMES
 
 const LAYER_ALL = 0
 const LAYER_SHADED = 1 // Perspective only
+const LENS_FOV = 27 // Rhino's 50 mm lens, across the shorter side of a 35 mm frame
+const ROTATE_PER_PX = 0.008
+const ARROW_ROTATE_PX = 13 // about 6 degrees a press
+const ARROW_PAN_PX = 40
 const LAYER_WIRE = 2 // parallel views only
 const ORTHO_H = 70 // half height of a parallel view in metres at zoom 1
 const GUMBALL_PX = 84
@@ -131,7 +142,7 @@ export const COMMANDS: [string, string][] = [
   ['4View', 'Back to four views'], ['Undo', 'Step back'], ['Redo', 'Step forward'],
   ['Grid', 'Grid snap on or off (F9)'], ['SnapSize', 'Grid size in metres'], ['Ortho', 'Ortho on or off (F8)'], ['Osnap', 'Object snap on or off (F3)'],
   ['CPlane', 'Line the grid up with the lot, or with the world'],
-  ['Distance', 'Measure between two points'], ['Area', 'Plan area of the selection'], ['What', 'Describe the selection'],
+  ['UndoView', 'Back to the previous view (Home)'], ['RedoView', 'Forward again (End)'], ['Distance', 'Measure between two points'], ['Area', 'Plan area of the selection'], ['What', 'Describe the selection'],
   ['Help', 'List the commands'],
 ]
 
@@ -243,7 +254,9 @@ export class Engine {
   private ghostTicket = 0
   private ghostTimer = 0
   private shift = false
-  private trackpad = false
+  private viewPast: ViewPose[][] = []
+  private viewFuture: ViewPose[][] = []
+  private lastWheelPose = 0
   private subWaiting = false
   gridSnap = true
   ortho = false
@@ -406,6 +419,16 @@ export class Engine {
 
   /** The sums this viewport shows before the server answers, for the browser check to compare. */
   localResult(masses: VMass[], edit: Edit, ftf: number) { return applyLocal(masses, edit, ftf) }
+  /** Where a view's camera is, and the screen point at its centre. For the browser check. */
+  cameraState(kind: ViewKind) {
+    const v = this.views.find((k) => k.kind === kind)!
+    const xyz = (p: THREE.Vector3) => [p.x, p.y, p.z]
+    return {
+      position: xyz(v.camera.position), target: xyz(v.target), up: xyz(v.camera.up),
+      zoom: v.camera instanceof THREE.OrthographicCamera ? v.camera.zoom : 1,
+      centre: [v.rect.x + v.rect.w / 2, v.rect.y + v.rect.h / 2],
+    }
+  }
 
   /** Where things are on screen, for the browser check to aim its mouse. */
   probe(kind: ViewKind, handle: 'x' | 'y' | 'z' | 'origin' | 'sub' | [number, number, number], along = 0.75): [number, number] | null {
@@ -602,7 +625,7 @@ export class Engine {
 
   private buildViews() {
     const mk = (kind: ViewKind, title: string): View => {
-      const camera = kind === 'perspective' ? new THREE.PerspectiveCamera(36, 1, 0.5, 4000) : new THREE.OrthographicCamera(-1, 1, 1, -1, -2000, 4000)
+      const camera = kind === 'perspective' ? new THREE.PerspectiveCamera(LENS_FOV, 1, 0.5, 4000) : new THREE.OrthographicCamera(-1, 1, 1, -1, -2000, 4000)
       camera.up.set(0, 0, 1)
       camera.layers.disableAll()
       camera.layers.enable(LAYER_ALL)
@@ -987,7 +1010,7 @@ export class Engine {
     }
     for (const r of this.sceneData?.site ?? []) { addRing(r, 0); points.push({ p: this.ringCentre(r), kind: 'Cen' }) }
     for (const m of this.masses) {
-      if (this.hidden.has(m.id)) continue
+      if (this.hidden.has(m.id) || (this.drag?.mode === 'move-free' && this.selected.has(m.id))) continue
       for (const z of [m.base_m, m.base_m + m.height_m]) {
         for (const r of m.footprint) addRing(r, z)
         const c = this.ringCentre(m.footprint[0])
@@ -1149,8 +1172,9 @@ export class Engine {
     this.lastXY = [x, y]
     this.renderer.domElement.setPointerCapture(e.pointerId)
     if (e.button === 2 || e.button === 1) {
-      const zoom = e.ctrlKey && !e.metaKey
-      const mode = e.button === 1 || e.shiftKey || v.kind !== 'perspective' ? 'pan' : zoom ? 'zoom' : 'orbit'
+      const zoom = e.ctrlKey || e.metaKey
+      const mode = zoom && e.shiftKey ? 'orbit' : zoom ? 'zoom' : e.button === 1 || e.shiftKey || v.kind !== 'perspective' ? 'pan' : 'orbit'
+      this.saveView()
       this.drag = { mode, v, x, y, x0: x, y0: y, right: e.button === 2 }
       return
     }
@@ -1176,7 +1200,8 @@ export class Engine {
       const s = this.pickFace(v, x, y)
       if (s) { this.showSub(s); return }
     }
-    this.drag = { mode: 'select', v, x, y, shift: e.shiftKey, ctrl: e.ctrlKey || e.metaKey }
+    const plain = !e.shiftKey && !e.ctrlKey && !e.metaKey
+    this.drag = { mode: 'select', v, x, y, x0: x, y0: y, shift: e.shiftKey, ctrl: e.ctrlKey || e.metaKey, over: plain && !a ? this.pickMass(v, x, y) : null, alt: e.altKey }
   }
 
   private onMove = (e: PointerEvent) => {
@@ -1184,6 +1209,7 @@ export class Engine {
     const v = this.viewAt(x, y)
     this.shift = e.shiftKey
     const d = this.drag
+    this.renderer.domElement.style.cursor = this.ask && this.ask.want !== 'pick' && this.ask.want !== 'enter' ? 'crosshair' : 'default'
     if (v) {
       const a = this.ask
       if (a?.want === 'height') {
@@ -1206,7 +1232,13 @@ export class Engine {
     if (d.mode === 'orbit') this.orbit(dv, dx, dy)
     else if (d.mode === 'pan') this.pan(dv, dx, dy)
     else if (d.mode === 'zoom') this.zoom(dv, Math.exp(dy * 0.01), null)
-    else if (d.mode === 'select') { this.showWindow(d.x as number, d.y as number, x, y); return }
+    else if (d.mode === 'select') {
+      // Dragging an object moves it, as in Rhino. Only a drag from empty space is a window.
+      if (d.over && Math.hypot(x - (d.x0 as number), y - (d.y0 as number)) >= 4) { this.startObjectDrag(d, dv, x, y); return }
+      if (!d.over) this.showWindow(d.x as number, d.y as number, x, y)
+      return
+    }
+    else if (d.mode === 'move-free') { this.objectDrag(dv, x, y); return }
     else { this.gumballDrag(dv, x, y); return }
     d.x = x; d.y = y
   }
@@ -1227,7 +1259,7 @@ export class Engine {
     if (d.mode === 'select') {
       this.boxEl.style.display = 'none'
       const v = d.v as View
-      if (Math.abs(x - (d.x as number)) < 4 && Math.abs(y - (d.y as number)) < 4) {
+      if (d.over || (Math.abs(x - (d.x as number)) < 4 && Math.abs(y - (d.y as number)) < 4)) {
         const id = this.pickMass(v, x, y)
         const s = new Set(d.shift || d.ctrl ? this.selected : [])
         if (id) { if (d.ctrl) s.delete(id); else s.add(id) }
@@ -1239,9 +1271,16 @@ export class Engine {
       const held = this.heldMasses
       this.heldMasses = null
       if (held && !d.moved) this.setMasses(held)
+      if (d.mode === 'move-free') {
+        this.snapMarker.visible = false
+        this.snapEl.style.display = 'none'
+      }
       if (d.edit && d.moved) {
         this.cb.onLog(String(d.note ?? ''))
         this.emitDone(d.edit as Edit)
+      } else if (d.mode === 'move-free') {
+        if (!held) this.setMasses(d.start as VMass[])
+        this.cb.onPrompt({ text: 'Command', options: [], active: false })
       } else if (!d.moved) {
         this.startFlow(this.flowHandleValue(String(d.mode)), '')
       }
@@ -1253,16 +1292,18 @@ export class Engine {
     const { x, y } = this.local(e)
     const v = this.viewAt(x, y)
     if (!v) return
-    // A Mac trackpad sends small wheel events: two fingers orbit (pan in a parallel view, or with
-    // Shift), pinching zooms, as in Rhino for Mac. A real wheel zooms at the cursor.
-    // Once seen, it stays a trackpad, so one gesture cannot flip between orbiting and zooming.
-    if (!e.ctrlKey && e.deltaMode === 0 && (e.deltaX !== 0 || !Number.isInteger(e.deltaY))) this.trackpad = true
-    if (this.trackpad && !e.ctrlKey) {
-      if (v.kind === 'perspective' && !e.shiftKey) this.orbit(v, -e.deltaX * 0.8, -e.deltaY * 0.8)
-      else this.pan(v, -e.deltaX, -e.deltaY)
-      return
-    }
-    this.zoom(v, Math.exp(e.deltaY * (e.ctrlKey ? 0.01 : 0.0015)), { x, y })
+    if (Date.now() - this.lastWheelPose > 600) this.saveView()
+    this.lastWheelPose = Date.now()
+    const line = e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 400 : 1
+    const dx = e.deltaX * line, dy = e.deltaY * line
+    // The wheel always zooms, however the system reports it: a Mac sends fractional steps for a
+    // mouse as well as a trackpad, so the two cannot be told apart reliably. Option+scroll rotates
+    // and Shift+scroll pans, for a trackpad with no right button to drag.
+    if (e.altKey) { this.orbit(v, -dx * 0.8, -dy * 0.8); return }
+    if (e.shiftKey) { this.pan(v, -dx, -dy); return }
+    // A pinch arrives as a small wheel step with Ctrl held, so it needs a stronger factor.
+    const f = e.ctrlKey ? Math.max(-25, Math.min(25, dy)) * 0.01 : dy * 0.0015
+    this.zoom(v, Math.exp(f), { x, y })
   }
 
   private onDbl = (e: MouseEvent) => {
@@ -1273,12 +1314,15 @@ export class Engine {
 
   private orbit(v: View, dx: number, dy: number) {
     if (v.kind !== 'perspective') { this.pan(v, dx, dy); return }
-    const off = v.camera.position.clone().sub(v.target)
-    const s = new THREE.Spherical().setFromVector3(new THREE.Vector3(off.x, off.z, -off.y))
-    s.theta -= dx * 0.008
-    s.phi = Math.min(Math.PI - 0.05, Math.max(0.05, s.phi - dy * 0.008))
-    const o = new THREE.Vector3().setFromSpherical(s)
-    v.camera.position.copy(v.target).add(new THREE.Vector3(o.x, -o.z, o.y))
+    v.camera.updateMatrixWorld()
+    const right = new THREE.Vector3().setFromMatrixColumn(v.camera.matrixWorld, 0)
+    const up = new THREE.Vector3().setFromMatrixColumn(v.camera.matrixWorld, 1)
+    const turn = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), -dx * ROTATE_PER_PX)
+    const tilt = new THREE.Quaternion().setFromAxisAngle(right, -dy * ROTATE_PER_PX)
+    const q = turn.multiply(tilt)
+    // The up direction turns with the view, so it can pass over the top without a jump or a stop.
+    v.camera.position.sub(v.target).applyQuaternion(q).add(v.target)
+    v.camera.up.copy(up.applyQuaternion(q))
     v.camera.lookAt(v.target)
     this.dirty = true
   }
@@ -1314,6 +1358,41 @@ export class Engine {
       v.camera.lookAt(v.target)
     }
     this.dirty = true
+  }
+
+  // ---------------------------------------------------------------- view history
+
+  private poses(): ViewPose[] {
+    return this.views.map((v) => ({
+      position: v.camera.position.clone(), up: v.camera.up.clone(), target: v.target.clone(),
+      zoom: v.camera instanceof THREE.OrthographicCamera ? v.camera.zoom : 1,
+    }))
+  }
+
+  private putPoses(ps: ViewPose[]) {
+    this.views.forEach((v, i) => {
+      v.camera.position.copy(ps[i].position)
+      v.camera.up.copy(ps[i].up)
+      v.target.copy(ps[i].target)
+      if (v.camera instanceof THREE.OrthographicCamera) { v.camera.zoom = ps[i].zoom; v.camera.updateProjectionMatrix() }
+      v.camera.lookAt(v.target)
+      v.camera.updateMatrixWorld()
+    })
+    this.dirty = true
+  }
+
+  private saveView() {
+    this.viewPast.push(this.poses())
+    if (this.viewPast.length > 50) this.viewPast.shift()
+    this.viewFuture = []
+  }
+
+  private stepView(back: boolean) {
+    const from = back ? this.viewPast : this.viewFuture, to = back ? this.viewFuture : this.viewPast
+    const ps = from.pop()
+    if (!ps) return
+    to.push(this.poses())
+    this.putPoses(ps)
   }
 
   // ---------------------------------------------------------------- selection
@@ -1432,6 +1511,52 @@ export class Engine {
       for (const [x, y] of m.footprint[0]) e = Math.max(e, Math.abs((x - origin.x) * axis.x + (y - origin.y) * axis.y))
     }
     return e
+  }
+
+  /** A plain drag on an object: it is selected, then follows the cursor on the plane of the view,
+   * landing on object snaps and the grid. Alt copies, as with the gumball. */
+  private startObjectDrag(d: { [k: string]: unknown }, v: View, x: number, y: number) {
+    const id = d.over as string
+    if (!this.selected.has(id)) this.select([id])
+    const m = this.masses.find((k) => k.id === id)
+    if (!m) { this.drag = null; return }
+    const grab = this.ray(v, d.x0 as number, d.y0 as number).intersectObjects(this.massMeshes(), false).find((h) => h.object.userData.id === id)?.point
+    const elev = grab?.z ?? m.base_m + m.height_m
+    const ask: Ask = { prompt: '', want: 'point', elev }
+    // The object leaves its own snap points behind, or a corner would chase the cursor.
+    Object.assign(d, { mode: 'move-free', start: clone(this.masses) })
+    this.snapCache = null
+    const from = this.pointAt(v, d.x0 as number, d.y0 as number, ask)?.p
+    if (!from) { this.drag = null; return }
+    Object.assign(d, { origin: from, ask: { ...ask, from } })
+    this.gumball.visible = false
+    this.objectDrag(v, x, y)
+  }
+
+  private objectDrag(v: View, x: number, y: number) {
+    const d = this.drag!
+    const start = d.start as VMass[], from = d.origin as THREE.Vector3
+    const hit = this.pointAt(v, x, y, d.ask as Ask)
+    if (!hit) return
+    this.showSnap(v, hit)
+    const ids = this.ids()
+    const dx = hit.p.x - from.x, dy = hit.p.y - from.y
+    const dk = v.kind === 'top' || v.kind === 'perspective' ? 0 : Math.round((hit.p.z - from.z) / this.ftf)
+    if (!dx && !dy && !dk) { d.moved = false; this.masses = start; this.syncMasses(); return }
+    const params = { dx, dy, dstoreys: dk }
+    const edit = d.alt
+      ? this.makeEdit('copy', ids, { ...params, new_ids: (d.newIds as string[]) ?? (d.newIds = ids.map(() => this.freshId())) })
+      : this.makeEdit('move', ids, params)
+    const next = applyLocal(start, edit, this.ftf)
+    if (!next) return
+    d.moved = true
+    d.edit = edit
+    d.note = `${d.alt ? 'Copy' : 'Move'} ${Math.hypot(dx, dy).toFixed(1)} m${dk ? `, ${dk} storeys` : ''}`
+    this.masses = next
+    this.syncMasses()
+    this.gumball.visible = false
+    this.cb.onLive(next)
+    this.cb.onPrompt({ text: String(d.note), options: [], active: true })
   }
 
   private makeEdit(kind: Edit['kind'], targets: string[], params: Record<string, unknown>): Edit {
@@ -1560,11 +1685,32 @@ export class Engine {
     if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); if (e.shiftKey) this.cb.onRedo(); else this.cb.onUndo() }
     else if (mod && e.key.toLowerCase() === 'y') { e.preventDefault(); this.cb.onRedo() }
     else if (mod && e.key.toLowerCase() === 'a' && !inCmd) { e.preventDefault(); this.run('SelAll') }
+    else if (this.navKey(e, !!inCmd)) e.preventDefault()
     else if (e.key === 'F8') { e.preventDefault(); this.run('Ortho') }
     else if (e.key === 'F9') { e.preventDefault(); this.run('Grid') }
     else if (e.key === 'F3') { e.preventDefault(); this.run('Osnap') }
     else if (e.key === 'Escape') { if (!this.cancel()) { this.clearSub(); this.select([]) } }
     else if ((e.key === 'Delete' || e.key === 'Backspace') && !inCmd && this.selected.size) this.run('Delete')
+  }
+
+  /** Rhino's view keys. In the command line the arrows belong to its list and history. */
+  private navKey(e: KeyboardEvent, inCmd: boolean): boolean {
+    const v = this.active ?? this.views[1]
+    if (e.key === 'Home') { this.stepView(true); return true }
+    if (e.key === 'End') { this.stepView(false); return true }
+    if (e.key === 'PageUp' || e.key === 'PageDown') {
+      this.saveView()
+      this.zoom(v, e.key === 'PageUp' ? 0.85 : 1 / 0.85, null)
+      return true
+    }
+    const arrow = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key]
+    if (!arrow || inCmd) return false
+    this.saveView()
+    const pan = e.shiftKey || v.kind !== 'perspective'
+    const step = pan ? ARROW_PAN_PX : ARROW_ROTATE_PX
+    if (pan) this.pan(v, arrow[0] * step, arrow[1] * step)
+    else this.orbit(v, arrow[0] * step, arrow[1] * step)
+    return true
   }
 
   /** Text from the command line: a new command, or the answer to what is being asked. */
@@ -1595,6 +1741,8 @@ export class Engine {
       case 'scale1': this.startFlow(this.flowScale(true), 'Scale1'); return true
       case 'mirror': this.startFlow(this.flowMirror(), 'Mirror'); return true
       case 'pushwall': case 'pushpull': case 'extrudesrf': this.startFlow(this.flowPushWall(), 'PushWall'); return true
+      case 'undoview': this.stepView(true); return true
+      case 'redoview': this.stepView(false); return true
       case 'distance': case 'dist': this.startFlow(this.flowDistance(), 'Distance'); return true
       case 'delete': case 'del':
         if (!need('delete')) return true

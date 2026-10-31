@@ -17,7 +17,7 @@ from __future__ import annotations
 from typing import Literal
 
 from pydantic import BaseModel as _PydanticBase
-from pydantic import ConfigDict, Field, model_validator
+from pydantic import ConfigDict, Field, field_validator, model_validator
 
 SCHEMA_VERSION = "multitude.contracts/0.1"
 
@@ -130,13 +130,32 @@ class DesignParams(BaseModel):
     depth_m: float = Field(12.0, gt=3, le=30)
     edge_offset_m: float = Field(0.0, ge=0, le=15)
     # court family
-    passage_side: Facing | None = None
+    passage_sides: list[Facing] = []
     passage_width_m: float = Field(6.0, gt=1, le=20)
-    step_side: Facing | None = None
+    step_sides: list[Facing] = []
     step_floors: int = Field(2, ge=1, le=20)
     # bars family
     bar_axis: Literal["east_west", "north_south", "site_long"] = "east_west"
     connector: bool = False
+
+    @model_validator(mode="before")
+    @classmethod
+    def _one_side_became_many(cls, data):
+        """Projects saved when a recipe allowed one side still load."""
+        if not isinstance(data, dict):
+            return data
+        data = dict(data)
+        for old, new in (("passage_side", "passage_sides"), ("step_side", "step_sides")):
+            if old in data:
+                side = data.pop(old)
+                data.setdefault(new, [side] if side else [])
+        return data
+
+    @field_validator("passage_sides", "step_sides")
+    @classmethod
+    def _sides_in_order(cls, v: list[str]) -> list[str]:
+        """The same sides are the same recipe, whatever order they were clicked in."""
+        return [s for s in ("N", "E", "S", "W") if s in v]
 
 
 class Mass(BaseModel):

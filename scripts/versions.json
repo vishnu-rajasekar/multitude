@@ -28,8 +28,8 @@
   "version": "climate/0.2.0"
  },
  "grammar.py": {
-  "fingerprint": "3dcfa0c1b6e94945",
-  "version": "grammar/0.2.0"
+  "fingerprint": "1f22d3bb30a5b671",
+  "version": "grammar/0.3.0"
  },
  "verbs.py": {
   "fingerprint": "cede6bc459a0e67d",
@@ -40,8 +40,8 @@
   "version": "fill/0.1.0"
  },
  "edits.py": {
-  "fingerprint": "23249debf0d1fe63",
-  "version": "edits/0.2.0"
+  "fingerprint": "be78ce171fe56a4a",
+  "version": "edits/0.3.0"
  },
  "geometry.py": {
   "fingerprint": "9165c06180d9275a",

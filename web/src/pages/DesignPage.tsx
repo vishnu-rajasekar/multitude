@@ -6,16 +6,27 @@ import type { DesignParams, Edit } from '../contract/types'
 import { fmt, metric } from '../format'
 import { MapView } from '../MapView'
 import type { Study } from '../study'
-import { CheckRow, Chip, Seg, SidePanel, Tray } from '../ui'
+import { CheckRow, Chip, Seg, SidePanel, Sides, Tray } from '../ui'
 import { Viewport } from '../viewport/Viewport'
 import { planArea } from '../viewport/edit-local'
 import type { SceneData, Theme, VMass } from '../viewport/engine'
 import { EditList } from './EditList'
 import { Empty } from './RulesPage'
 
-type Side = NonNullable<DesignParams['passage_side']>
-const SIDES: [Side | null, string][] = [[null, 'none'], ['N', 'N'], ['E', 'E'], ['S', 'S'], ['W', 'W']]
 const FAMILIES: [NonNullable<DesignParams['family']>, string][] = [['court', 'Court'], ['bars', 'Bars'], ['fill', 'Fill'], ['manual', 'Draw']]
+
+/** One variation in words. */
+function describe(p: DesignParams) {
+  const words = [p.family === 'court' ? 'Court' : 'Bars', `${p.floors} storeys`, `${p.depth_m} m deep`]
+  if (p.family === 'court') {
+    if (p.passage_sides?.length) words.push(`passage ${p.passage_sides.join('+')}`)
+    if (p.step_sides?.length) words.push(`${p.step_sides.join('+')} lower by ${p.step_floors}`)
+  } else {
+    words.push(p.bar_axis === 'east_west' ? 'E–W' : p.bar_axis === 'north_south' ? 'N–S' : 'along lot')
+    if (p.connector) words.push('linked')
+  }
+  return words.join(', ')
+}
 
 export function DesignPage({ s, theme }: { s: Study; theme: Theme }) {
   const [canvas, setCanvas] = useState<'model' | 'map'>('model')
@@ -32,14 +43,14 @@ export function DesignPage({ s, theme }: { s: Study; theme: Theme }) {
     void resync
     return (draft?.masses ?? s.view?.option.masses ?? []).map((m) => ({ ...m, locked: s.locks.includes(m.id) }))
   }, [s.view, s.locks, draft, resync])
-  const { setSelectedMass, pid, locks, view } = s
+  const { setSelectedMass, pid, locks, view, params } = s
   const onSelect = useCallback((ids: string[]) => { setSel(ids); setSelectedMass(ids[0] ?? null) }, [setSelectedMass])
-  const previewVerb = useCallback(async (verb: string, targets: string[], params: Record<string, number | string>) => {
+  const previewVerb = useCallback(async (verb: string, targets: string[], values: Record<string, number | string>) => {
     if (!pid || !view) return null
-    const edit: Edit = { id: 'preview', kind: 'verb', targets, params: { verb, ...params }, note: '', enabled: true }
-    const r = await api.preview(pid, view.option.params, locks, view.option.id, [...(view.option.edits ?? []), edit], false)
+    const edit: Edit = { id: 'preview', kind: 'verb', targets, params: { verb, ...values }, note: '', enabled: true }
+    const r = await api.preview(pid, params, locks, view.option.id, [...(view.option.edits ?? []), edit], false)
     return r.masses as VMass[]
-  }, [pid, view, locks])
+  }, [pid, view, locks, params])
   if (!s.site || !s.pid) return <Empty go={() => s.go('site')} />
 
   const p = s.params
@@ -67,7 +78,7 @@ export function DesignPage({ s, theme }: { s: Study; theme: Theme }) {
       <span><span className="dim">Area</span> {hudGfa === null ? '–' : `${Math.round(hudGfa).toLocaleString('en-GB')} m²`}</span>
       <span><span className="dim">Top</span> {hudTop === null ? '–' : `${hudTop.toFixed(1)} m`}</span>
       {live ? null : fails.length ? <span className="bad">✕ {fails.length} fail</span> : v ? <span className="good">✓ pass</span> : null}
-      {s.saving ? <span className="dim">saving…</span> : pending.length ? <span className="dim" title={`Bringing up to date: ${pending.join(', ')}`}>studies…</span> : null}
+      {s.previewing ? <span className="dim">preview…</span> : s.saving ? <span className="dim">saving…</span> : pending.length ? <span className="dim" title={`Bringing up to date: ${pending.join(', ')}`}>studies…</span> : null}
     </>
   )
 
@@ -76,15 +87,21 @@ export function DesignPage({ s, theme }: { s: Study; theme: Theme }) {
     return (
       <label className="row2"><span>{label}</span>
         <input type="range" min={min} max={max} step={step} value={value} aria-label={label}
-          onChange={(e) => s.previewParams({ ...p, [k]: Number(e.target.value) })}
-          onPointerUp={() => s.commitParams()} onKeyUp={(e) => { if (e.key.startsWith('Arrow')) s.commitParams() }} /><b>{value}{unit}</b></label>
+          onChange={(e) => s.previewParams({ ...p, [k]: Number(e.target.value) })} /><b>{value}{unit}</b></label>
     )
   }
-  const choose = <K extends keyof DesignParams>(k: K, x: DesignParams[K]) => s.commitParams({ ...p, [k]: x })
+  const choose = <K extends keyof DesignParams>(k: K, x: DesignParams[K]) => s.previewParams({ ...p, [k]: x })
   const family = p.family ?? 'court'
+  // Recipes preview at once and wait for Regenerate. Draw changes no geometry, so it applies at once.
+  const pickFamily = (f: NonNullable<DesignParams['family']>) => {
+    if (f !== 'manual') { s.previewParams({ ...p, family: f }); return }
+    if (v) s.commitParams({ ...p, family: f })
+    else { s.revertParams(); s.setParams({ ...p, family: f }) }
+  }
+  const changed = !v ? family !== 'manual' : !s.sameParams(p, v.option.params)
   const ftf = s.brief?.floor_to_floor_m ?? 3
   const target = s.brief?.target_floor_area_m2.value ?? null
-  const selected = v?.option.masses.filter((m) => sel.includes(m.id)) ?? []
+  const selected = shownMasses.filter((m) => sel.includes(m.id))
   const setStoreys = (delta: number) => {
     if (selected.some((m) => m.floors + delta < 1)) return
     s.addEdit({ id: `e-${Date.now().toString(36)}`, kind: 'storeys', targets: selected.map((m) => m.id), params: { delta }, note: '', enabled: true })
@@ -116,8 +133,8 @@ export function DesignPage({ s, theme }: { s: Study; theme: Theme }) {
           <div className="seg big" role="group" aria-label="Starting point">
             {FAMILIES.map(([f, label]) => (
               <button key={f} type="button" className={family === f ? 'on' : ''} disabled={!!s.busy}
-                title={f === 'fill' ? 'The zoning envelope filled to your target' : f === 'manual' ? 'No recipe: draw masses with Box or Polyline' : `A ${label.toLowerCase()} recipe`}
-                onClick={() => (f === 'fill' && !v ? s.fillEnvelope() : s.commitParams({ ...p, family: f }))}>{label}</button>
+                title={f === 'fill' ? 'The zoning envelope filled to your target' : f === 'manual' ? 'Set the recipe aside and keep the massing as it is' : `A ${label.toLowerCase()} recipe`}
+                onClick={() => pickFamily(f)}>{label}</button>
             ))}
           </div>
           {family === 'court' || family === 'bars' ? (
@@ -129,9 +146,9 @@ export function DesignPage({ s, theme }: { s: Study; theme: Theme }) {
           ) : null}
           {family === 'court' ? (
             <>
-              <div className="row2"><span>Passage</span><Seg value={p.passage_side ?? null} options={SIDES} onChange={(x) => choose('passage_side', x)} /></div>
-              <div className="row2"><span>Lower a side</span><Seg value={p.step_side ?? null} options={SIDES} onChange={(x) => choose('step_side', x)} /></div>
-              {p.step_side ? slider('step_floors', 'by storeys', 1, Math.max(1, (p.floors ?? 2) - 1), 1) : null}
+              <div className="row2"><span>Passages</span><Sides label="Passages" value={p.passage_sides ?? []} onChange={(x) => choose('passage_sides', x)} /></div>
+              <div className="row2"><span>Lower sides</span><Sides label="Lower sides" value={p.step_sides ?? []} onChange={(x) => choose('step_sides', x)} /></div>
+              {p.step_sides?.length ? slider('step_floors', 'by storeys', 1, Math.max(1, (p.floors ?? 2) - 1), 1) : null}
             </>
           ) : null}
           {family === 'bars' ? (
@@ -145,27 +162,30 @@ export function DesignPage({ s, theme }: { s: Study; theme: Theme }) {
           {family === 'fill' ? (
             <p className="note">Filled to {target ? `${Math.round(target).toLocaleString('en-GB')} m²` : 'the zoning maximum'}. Change the target on the Brief page; your edits are played again on the new fill.</p>
           ) : null}
-          {family === 'manual' ? <p className="note">Nothing but what you draw. Type Box or Polyline.</p> : null}
+          {family === 'manual' ? <p className="note">{v?.option.masses.length ? 'Recipe set aside: your massing stays as it is. Model on it with any command, or pick a recipe to generate again; what you drew is kept.' : 'An empty lot. Type Box or Polyline, or pick a recipe to generate first.'}</p> : null}
           <label className="row2"><span>Floor height</span>
             <input type="range" min={2.7} max={4.5} step={0.1} value={ftf} aria-label="Floor height"
               onChange={(e) => s.previewFloorHeight(Number(e.target.value))}
-              onPointerUp={() => s.applyBrief()} onKeyUp={(e) => { if (e.key.startsWith('Arrow')) s.applyBrief() }} /><b>{ftf.toFixed(1)} m</b></label>
+              onPointerUp={() => { s.keepShown(); s.applyBrief() }} onKeyUp={(e) => { if (e.key.startsWith('Arrow')) { s.keepShown(); s.applyBrief() } }} /><b>{ftf.toFixed(1)} m</b></label>
           {v && !v.option.generated && family !== 'manual' ? <p className="warn">Not built: {v.option.trace.find((t) => !t.applied)?.reason}</p> : null}
-          {!v ? (
-            <div className="actions">
-              <button type="button" className="primary" disabled={!!s.busy} onClick={() => s.commitParams({ ...p })}>Build this</button>
+          {family !== 'manual' ? (
+            <div className="actions regen">
+              <button type="button" className={changed ? 'primary' : ''} disabled={!!s.busy || !changed} onClick={() => s.commitParams({ ...p })}>{v ? 'Regenerate' : 'Generate'}</button>
+              {v && changed ? <button type="button" className="link dim" onClick={s.revertParams}>Revert</button> : null}
+              <span className="dim">{!changed ? 'Up to date' : v?.option.edits?.length ? `Preview. Keeps your ${v.option.edits.length} edit${v.option.edits.length > 1 ? 's' : ''}` : 'Preview, not saved yet'}</span>
             </div>
           ) : null}
           <div className="actions small">
-            <button type="button" disabled={!!s.busy || !v} title="The same recipe with none of the edits" onClick={() => s.generate(p, false)}>Start clean</button>
-            <button type="button" disabled={!!s.busy} onClick={s.runExplore}>Explore 40</button>
+            <button type="button" disabled={!!s.busy || !v} title={family === 'manual' ? 'Remove every mass and edit' : 'The same recipe with none of the edits'} onClick={() => s.generate(p, false)}>{family === 'manual' ? 'Empty the lot' : 'Drop my edits'}</button>
+            <button type="button" disabled={!!s.busy} title="Builds 40 random court and bar versions of this lot and tests each one against the checks" onClick={s.runExplore}>Try 40 variations</button>
           </div>
           {s.explore ? (
             <details className="more" open>
-              <summary>{s.explore.counts.acceptable} of {s.explore.counts.sampled} variants pass · pick one</summary>
+              <summary>{s.explore.counts.acceptable} of {s.explore.counts.sampled} random variations pass the checks</summary>
+              <p className="note">Most floor area first. Picking one replaces this massing and drops your edits; Undo brings them back.</p>
               {s.explore.shortlist.map((r) => (
                 <button type="button" key={r.option_id} className="link-row" onClick={() => s.generate(r.params, false)}>
-                  {r.signature.split('|').slice(0, 3).join(' ')} <span className="dim">FAR {fmt(r.far, 'ratio')} · {fmt(r.units_est, 'count')} homes</span>
+                  {describe(r.params)} <span className="dim">FAR {fmt(r.far, 'ratio')} · {fmt(r.units_est, 'count')} homes</span>
                 </button>
               ))}
             </details>

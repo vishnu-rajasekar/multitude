@@ -381,22 +381,18 @@
      "minimum": 1,
      "type": "integer"
     },
-    "passage_side": {
-     "anyOf": [
-      {
-       "enum": [
-        "N",
-        "E",
-        "S",
-        "W"
-       ],
-       "type": "string"
-      },
-      {
-       "type": "null"
-      }
-     ],
-     "default": null
+    "passage_sides": {
+     "default": [],
+     "items": {
+      "enum": [
+       "N",
+       "E",
+       "S",
+       "W"
+      ],
+      "type": "string"
+     },
+     "type": "array"
     },
     "passage_width_m": {
      "default": 6.0,
@@ -410,22 +406,18 @@
      "minimum": 1,
      "type": "integer"
     },
-    "step_side": {
-     "anyOf": [
-      {
-       "enum": [
-        "N",
-        "E",
-        "S",
-        "W"
-       ],
-       "type": "string"
-      },
-      {
-       "type": "null"
-      }
-     ],
-     "default": null
+    "step_sides": {
+     "default": [],
+     "items": {
+      "enum": [
+       "N",
+       "E",
+       "S",
+       "W"
+      ],
+      "type": "string"
+     },
+     "type": "array"
     }
    },
    "required": [
@@ -433,9 +425,9 @@
     "floors",
     "depth_m",
     "edge_offset_m",
-    "passage_side",
+    "passage_sides",
     "passage_width_m",
-    "step_side",
+    "step_sides",
     "step_floors",
     "bar_axis",
     "connector"

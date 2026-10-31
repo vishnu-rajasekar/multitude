@@ -7,7 +7,7 @@ from shapely.geometry import box
 
 from multitude import edits as E
 from multitude import service
-from multitude.contracts import Declared, DesignParams, Edit, Mass
+from multitude.contracts import Brief, Declared, DesignParams, Edit, Mass
 from multitude.geometry import to_polygon, to_rings
 
 BBL = "3044480001"  # 1070 Elton Street, a plain rectangle
@@ -540,3 +540,99 @@ def test_unlocked_manual_mass_follows_the_floor_height(pid):
     # And locked, it stays as it was.
     c, _ = service.generate_option(pid, DesignParams(family="manual"), ["m1"], saved.id, [])
     assert c.masses[0].height_m == pytest.approx(15.0)
+
+
+# ---------------------------------------------------------------- several sides, and Draw
+
+
+SQUARE = box(0, 0, 60, 60)
+BARS = DesignParams(family="bars", floors=5, depth_m=10)
+
+
+def court(**kw):
+    prm = DesignParams(family="court", floors=6, depth_m=10, **kw)
+    return E.compose("t", SQUARE, Brief(), None, prm)
+
+
+def drawing(prm):
+    return prm.model_copy(update={"family": "manual"})
+
+
+def box_edit(eid="drawn"):
+    return Edit(id=eid, kind="add",
+                params={"mass_id": eid, "footprint": to_rings(box(0, 0, 8, 8)), "floors": 2})
+
+
+def test_passages_open_on_several_sides_at_once():
+    one = {m.id for m in court(passage_sides=["N"]).masses}
+    two = {m.id for m in court(passage_sides=["N", "S"]).masses}
+    assert {"court.wing.N1.a", "court.wing.N1.b", "court.wing.S1"} <= one
+    assert {"court.wing.N1.a", "court.wing.N1.b", "court.wing.S1.a", "court.wing.S1.b"} <= two
+    assert "court.wing.S1" not in two
+
+
+def test_several_sides_can_be_lowered_and_keep_the_others():
+    floors = {m.id: m.floors for m in court(step_sides=["N", "E"], step_floors=2).masses}
+    assert floors["court.wing.N1"] == floors["court.wing.E1"] == 4
+    assert floors["court.wing.S1"] == floors["court.wing.W1"] == 6
+
+
+def test_the_same_sides_are_the_same_recipe_in_any_order():
+    assert court(passage_sides=["S", "N"]).id == court(passage_sides=["N", "S"]).id
+
+
+def test_a_project_saved_with_one_side_still_loads():
+    p = DesignParams.model_validate({"family": "court", "passage_side": "S", "step_side": None})
+    assert p.passage_sides == ["S"] and p.step_sides == []
+
+
+def test_draw_keeps_the_massing_and_the_history(pid):
+    made, _ = service.generate_option(pid, BARS)
+    moved, _ = service.add_edit(pid, made.id, edit("storeys", [made.masses[0].id], delta=1))
+    drawn, _ = service.generate_option(pid, drawing(BARS), [], moved.id, moved.edits)
+    assert drawn.family == "manual"
+    assert drawn.geometry_hash == moved.geometry_hash, "switching to Draw changed the massing"
+    assert [e.id for e in drawn.edits] == [e.id for e in moved.edits], "the history was lost"
+    on_top, _ = service.add_edit(pid, drawn.id, box_edit())
+    assert {m.id for m in moved.masses} < {m.id for m in on_top.masses}
+
+
+def test_draw_keeps_a_fill_too(pid):
+    made, _ = service.fill_option(pid)
+    drawn, _ = service.generate_option(pid, DesignParams(family="manual"), [], made.id, [])
+    assert drawn.geometry_hash == made.geometry_hash and drawn.masses
+
+
+def test_draw_with_a_lock_keeps_the_massing(pid):
+    made, _ = service.generate_option(pid, COURT)
+    held = made.masses[0].id
+    free = made.masses[1].id
+    locked, _ = service.generate_option(pid, COURT, [held], made.id, [])
+    moved, _ = service.add_edit(pid, locked.id, edit("storeys", [free], delta=1), [held])
+    drawn, _ = service.generate_option(pid, drawing(COURT), [held], moved.id, moved.edits)
+    assert drawn.geometry_hash == moved.geometry_hash
+    assert held in drawn.locks
+
+
+def test_what_was_drawn_survives_generating_again(pid):
+    made, _ = service.generate_option(pid, BARS)
+    drawn, _ = service.add_edit(pid, made.id, box_edit())
+    frozen, _ = service.generate_option(pid, drawing(BARS), [], drawn.id, drawn.edits)
+    again, _ = service.generate_option(pid, COURT, [], frozen.id, frozen.edits)
+    ids = {m.id for m in again.masses}
+    assert "drawn" in ids and any(i.startswith("court.") for i in ids)
+    assert not any(i.startswith("bars.") for i in ids), "the old recipe's masses stayed behind"
+
+
+def test_drawing_first_then_generating_keeps_the_drawing(pid):
+    drawn, _ = service.add_edit(pid, None, box_edit())
+    made, _ = service.generate_option(pid, COURT, [], drawn.id, drawn.edits)
+    assert "drawn" in {m.id for m in made.masses} and len(made.masses) > 1
+
+
+def test_previewing_draw_changes_nothing_and_saves_nothing(pid):
+    made, _ = service.generate_option(pid, COURT)
+    before = set(service.get(pid).options)
+    out = service.preview_option(pid, drawing(COURT), [], made.id, [])
+    assert sorted(m["id"] for m in out["masses"]) == sorted(m.id for m in made.masses)
+    assert set(service.get(pid).options) == before

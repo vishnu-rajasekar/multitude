@@ -112,6 +112,18 @@ export function Seg<T extends string | null>({ value, options, onChange }: {
   )
 }
 
+/** Any number of the four elevations. None lit means none. */
+export function Sides<T extends string>({ value, label, onChange }: { value: T[]; label: string; onChange: (v: T[]) => void }) {
+  return (
+    <div className="seg" role="group" aria-label={label}>
+      {(['N', 'E', 'S', 'W'] as T[]).map((x) => (
+        <button key={x} type="button" className={value.includes(x) ? 'on' : ''} aria-pressed={value.includes(x)}
+          onClick={() => onChange(value.includes(x) ? value.filter((k) => k !== x) : [...value, x])}>{x}</button>
+      ))}
+    </div>
+  )
+}
+
 export function FindingCard({ f }: { f: Finding }) {
   return (
     <details className="finding">

@@ -124,3 +124,28 @@ comparison, the sheet, opening an option) still gets them, because reading an op
 is missing. A brief change reruns only the options in view; others say they are stale until
 opened. Stale history no longer keeps its bulky data (one project had reached 18 MB).
 
+## D18. Recipe settings preview until Regenerate; Draw keeps the massing (31 Oct 2026)
+The designer asked for a Regenerate button, and found that Draw wiped the generated massing. So
+every recipe setting now previews at once, and nothing is kept until Regenerate. This replaces the
+save-on-release part of D17. Several settings become one option and one undo step. A preview is
+not lost: an edit in the viewport or leaving the page keeps it first, and Undo or Revert drops it.
+Draw sets the recipe aside. What the recipe made becomes the base and the edits stay in the
+history. If they would not land on the same result, which locks can cause, the finished massing
+becomes the base instead, so this step never changes the geometry. Picking a recipe afterwards
+replaces that base and plays the edits again, so what was drawn stays.
+
+## D19. Navigation follows Rhino; OpenGeometry would not help with that (31 Oct 2026)
+The designer asked whether the OpenGeometry kernel would make the viewer feel like Rhino. It would
+not. It is geometry code (MPL-2.0, Rust compiled for the browser) with no camera or navigation
+controls, it runs on three.js, and its README says its APIs are still changing. How a viewer feels
+comes from our own input code, because we use no three.js controls library at all. It stays a
+candidate for sloped forms, next to Manifold (D15).
+Changed to match Rhino: the wheel only zooms; rotation turns about the vertical through the target
+then tilts about the view's horizontal, with no stop at the top and no easing; 50 mm lens; dragging
+an object moves it; arrow keys, Page Up and Page Down, Home and End move the view; the cursor
+is a crosshair while picking a point. Our earlier guess told trackpads from mice by fractional
+scroll steps, but a Mac sends those for a mouse too, so scrolling orbited. Now nothing guesses:
+Option+scroll rotates and Shift+scroll pans for anyone without a right button to drag.
+Not matched: Ctrl+Shift+right-drag does not rotate parallel views, because picking in them assumes
+they stay square to the plane. McNeel's help pages refused automated reading, so this follows their
+search excerpts and memory of Rhino, not a side-by-side test in Rhino.

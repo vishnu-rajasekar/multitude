@@ -24,7 +24,7 @@ function recipeLine(v: OptionView) {
   if (v.option.family === 'court') return `Court · ${p.floors} st · ${p.depth_m} m deep`
   if (v.option.family === 'bars') return `Bars · ${p.floors} st · ${p.depth_m} m deep`
   if (v.option.family === 'fill') return 'Fill to the target'
-  return 'Drawn by hand'
+  return v.option.base_masses?.length ? `Recipe set aside · ${v.option.base_masses.length} masses kept` : 'An empty lot'
 }
 
 export function EditList({ view, verbs, onChange }: { view: OptionView | null; verbs: VerbSpec[]; onChange: (change: (edits: Edit[]) => Edit[]) => void }) {

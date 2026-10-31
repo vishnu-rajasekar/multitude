@@ -203,6 +203,25 @@ def _base_of(parent: DesignOption | None) -> list[Mass]:
     return parent.base_masses or ([] if parent.edits else parent.masses)
 
 
+def _start_of(p: Project, params: DesignParams, parent: DesignOption | None,
+              edits: list[Edit] | None, locks: list[str] | None
+              ) -> tuple[list[Mass], list[Edit] | None]:
+    """What a new option starts from, and the edits to play on it.
+
+    Setting a recipe aside (Draw) keeps the massing on show: what the recipe made becomes the base
+    and the edits stay in the history. If they would not land on the same result, which locks can
+    cause, the result itself becomes the base, so the massing never changes at this step."""
+    if params.family != "manual" or parent is None or parent.family == "manual":
+        return _base_of(parent), edits
+    site = site_polygon(p.site_bbl)
+    made = edits_mod.compose(p.site_bbl, site, p.brief, p.zoning, parent.params).masses
+    trial = edits_mod.compose(p.site_bbl, site, p.brief, p.zoning, params, edits, locks, parent,
+                              made)
+    if trial.geometry_hash == parent.geometry_hash or (edits or []) != parent.edits:
+        return made, edits
+    return list(parent.masses), []
+
+
 def _store(p: Project, opt: DesignOption, parent: DesignOption | None, note: str,
            defer: bool) -> RefreshInfo:
     """Record an option and bring its studies up to date (the slow ones later, if deferred)."""
@@ -235,8 +254,9 @@ def generate_option(pid: str, params: DesignParams, locks: list[str] | None = No
         parent = p.options.get(parent_id) if parent_id else None
         if parent_id and parent is None:
             raise KeyError(parent_id)
+        base, edits = _start_of(p, params, parent, edits, locks)
         opt = edits_mod.compose(p.site_bbl, site_polygon(p.site_bbl), p.brief, p.zoning, params,
-                                edits, locks, parent, _base_of(parent))
+                                edits, locks, parent, base)
         info = _store(p, opt, parent, f"Built {opt.id} ({params.family}) from "
                       f"{parent_id or 'scratch'} with {len(opt.edits)} edit(s)", defer)
         return opt, info
@@ -249,8 +269,8 @@ def preview_option(pid: str, params: DesignParams, locks: list[str] | None = Non
     p = get(pid)
     parent = p.options.get(parent_id) if parent_id else None
     site = site_polygon(p.site_bbl)
-    opt = edits_mod.compose(p.site_bbl, site, p.brief, p.zoning, params, edits, locks, parent,
-                            _base_of(parent))
+    base, edits = _start_of(p, params, parent, edits, locks)
+    opt = edits_mod.compose(p.site_bbl, site, p.brief, p.zoning, params, edits, locks, parent, base)
     out: dict = {"masses": [m.model_dump() for m in opt.masses],
                  "generated": opt.generated,
                  "trace": [t.model_dump() for t in opt.trace]}
@@ -496,8 +516,9 @@ def explore(pid: str, budget: int = 40, seed: int = 1) -> dict:
         fam = rng.choice(["court", "bars"])
         prm = DesignParams(
             family=fam, floors=rng.randint(3, 8), depth_m=rng.choice([9.0, 10.0, 11.0, 12.0, 14.0]),
-            passage_side=rng.choice([None, None, "N", "E", "S", "W"]) if fam == "court" else None,
-            step_side=rng.choice([None, None, "S", "N"]) if fam == "court" else None,
+            passage_sides=rng.choice([[], [], ["N"], ["E"], ["S"], ["W"]]) if fam == "court"
+            else [],
+            step_sides=rng.choice([[], [], ["S"], ["N"]]) if fam == "court" else [],
             step_floors=rng.randint(1, 3),
             bar_axis=rng.choice(["east_west", "north_south", "site_long"]),
             connector=rng.random() < 0.3 if fam == "bars" else False)
@@ -533,7 +554,7 @@ def _signature(opt: DesignOption) -> str:
     """Coarse spatial organisation, used to keep the shortlist diverse."""
     pr = opt.params
     if opt.family == "court":
-        return f"court|passage={pr.passage_side}|step={pr.step_side}|n={len(opt.masses)}"
+        return f"court|passage={pr.passage_sides}|step={pr.step_sides}|n={len(opt.masses)}"
     return f"bars|axis={pr.bar_axis}|link={pr.connector}|n={len(opt.masses)}"
 
 
@@ -648,14 +669,16 @@ def context_geojson(bbl: str | None = None) -> dict:
             "lots": {"type": "FeatureCollection", "features": lots}}
 
 
-_LABEL = {"floors": "storeys", "depth_m": "depth", "step_side": "roof step",
-          "step_floors": "step by", "passage_side": "passage", "connector": "link",
+_LABEL = {"floors": "storeys", "depth_m": "depth", "step_sides": "roof step",
+          "step_floors": "step by", "passage_sides": "passage", "connector": "link",
           "bar_axis": "axis", "edge_offset_m": "offset"}
 
 
 def _show(v) -> str:
-    if v is None:
+    if v is None or v == []:
         return "none"
+    if isinstance(v, list):
+        return "+".join(v)
     if isinstance(v, float):
         return f"{v:g}"
     return str(v)
@@ -689,10 +712,9 @@ def repair(pid: str, oid: str, locks: list[str] | None = None, max_evals: int = 
     floors = range(max(1, bp.floors - 4), bp.floors + 1)
     depths = sorted({max(6.0, bp.depth_m + d) for d in (-2.0, -1.0, 0.0, 1.0, 2.0)})
     if base.family == "court":
-        sides = [None, "N", "E", "S", "W"]
-        extra = [{"step_side": s, "step_floors": k, "passage_side": ps}
-                 for s in (bp.step_side, None, "S", "N") for k in (1, 2, 3)
-                 for ps in dict.fromkeys([bp.passage_side, None, "S"]) if ps in sides]
+        extra = [{"step_sides": s, "step_floors": k, "passage_sides": ps}
+                 for s in (bp.step_sides, [], ["S"], ["N"]) for k in (1, 2, 3)
+                 for ps in (bp.passage_sides, [], ["S"])]
     else:
         extra = [{"connector": c} for c in dict.fromkeys([bp.connector, False])]
     space = [(f, d, e) for f in floors for d in depths for e in extra]
@@ -725,7 +747,7 @@ def repair(pid: str, oid: str, locks: list[str] | None = None, max_evals: int = 
         changes = [f"{_LABEL.get(k, k)} {_show(getattr(bp, k))}→{_show(getattr(prm, k))}"
                    for k in DesignParams.model_fields
                    if getattr(prm, k) != getattr(bp, k)
-                   and not (k == "step_floors" and prm.step_side is None)]
+                   and not (k == "step_floors" and not prm.step_sides)]
         rows.append({"params": prm.model_dump(), "option_id": opt.id,
                      "disruption": disruption, "gfa": gfa,
                      "gfa_change": (gfa - base_gfa) / base_gfa if base_gfa else None,
