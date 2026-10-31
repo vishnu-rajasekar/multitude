@@ -205,11 +205,13 @@ export function Viewport({ scene, masses, floorToFloor, theme, verbs, selected, 
         </div>
       ) : null}
       <div className="vp-main">
-        <div className="vp-host" ref={host} />
-        {hud ? <div className="vp-hud">{hud}</div> : null}
-        <div className="vp-tabs">
-          {TABS.map(([k, l]) => <button key={l} type="button" className={state.maxed === k ? 'on' : ''} onClick={() => eng.current?.setMax(k)}>{l}</button>)}
+        <div className="vp-bar">
+          <div className="vp-tabs">
+            {TABS.map(([k, l]) => <button key={l} type="button" className={state.maxed === k ? 'on' : ''} onClick={() => eng.current?.setMax(k)}>{l}</button>)}
+          </div>
+          {hud ? <div className="vp-hud">{hud}</div> : null}
         </div>
+        <div className="vp-host" ref={host} />
         <div className="vp-command">
           {matches.length ? (
             <ul className="vp-complete" role="listbox" aria-label="Matching commands">

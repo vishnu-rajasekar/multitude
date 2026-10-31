@@ -39,6 +39,10 @@ reviewer for now (no live channel; reviews are run with the Codex CLI and record
 | MT-31 | Grid snap on a construction plane lined up with the lot | Claude | done | `engine.ts`; browser check lands drags and drawn corners on the grid |
 | MT-32 | Rayon-like look, folding trays, history tray | Claude | done | `index.css`, `ui.tsx`, `pages/EditList.tsx`; light and dark |
 | MT-33 | Check hackathon projects for anything to borrow | Claude | done | D15: nothing reusable as code; the modifier-stack idea used |
+| MT-34 | Rhino navigation: the wheel only zooms, free rotation, view keys, drag an object to move it | Claude | done, needs the user's hands | D19; `engine.ts`; browser check |
+| MT-35 | Regenerate button; recipe settings preview until kept | Claude | done | D18; `study.ts`, `DesignPage.tsx`; browser check |
+| MT-36 | Draw keeps the massing; model on top of any recipe | Claude | done | D18; `service.py`, `test_edits.py`; browser check |
+| MT-37 | Passages and lowered sides on several elevations at once | Claude | done | `grammar.py`, `contracts.py`; old projects still load |
 
 ## Task record template
 

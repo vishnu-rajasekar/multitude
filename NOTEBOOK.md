@@ -605,3 +605,13 @@ rule waits for. **Lesson:** "optimistic" code, which acts before it has an answe
 the answer being no. And a callback that outlives its context should read the present from one
 place, not trust what it remembers.
 
+
+### 51. A clever guess about the user's hardware was the bug
+The designer reported that scrolling orbited instead of zooming. I had written code that guessed
+"this is a trackpad" from fractional scroll steps, then made two fingers orbit. A Mac sends fractions
+for a mouse too, so a plain scroll wheel orbited. No test caught it because my browser check sent
+whole steps, which the guess read as a mouse. The fix removes the guess, and the check now sends
+fractions, whole steps and sideways drift. The same round showed a second kind of gap: every check
+passed while Draw was wiping the model, because no check asked what a designer would expect when
+switching tools. **Lesson:** don't infer what you can't reliably detect; give a plain rule and a
+modifier key. And checks only prove what they ask, so each real report should become a check.

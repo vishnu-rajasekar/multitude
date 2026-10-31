@@ -7,7 +7,7 @@ Each operation is a small, named architectural move. It declares:
   - a trace record the user can read.
 
 Two families share the same operations where it makes sense:
-  court: offset_site -> perimeter_court -> open_passage? -> step_roof?
+  court: offset_site -> perimeter_court -> open_passage* -> step_roof*  (one per chosen side)
   bars:  offset_site -> parallel_bars -> connect_bars?
 Then for both: apply_locks, which carries locked masses over from the parent option unchanged.
 
@@ -39,7 +39,7 @@ from .geometry import (
     to_rings,
 )
 
-METHOD_VERSION = "grammar/0.2.0"
+METHOD_VERSION = "grammar/0.3.0"
 MIN_PIECE_M2 = 30.0
 MIN_WING_LEN_M = 6.0
 MIN_BAR_GAP_M = 6.0
@@ -149,11 +149,14 @@ def perimeter_court(s: State) -> bool:
     return True
 
 
-def open_passage(s: State) -> bool:
-    side, w = s.params.passage_side, s.params.passage_width_m
+def open_passages(s: State) -> bool:
+    for side in s.params.passage_sides:
+        _open_passage(s, side, s.params.passage_width_m)
+    return True
+
+
+def _open_passage(s: State, side: str, w: float) -> bool:
     p = {"side": side, "width_m": w}
-    if side is None:
-        return True
     cands = [m for m in s.masses if m.role == "wing" and m.id.startswith(f"court.wing.{side}")]
     if not cands:
         s.log("open_passage", p, False, f"No wing faces {side}; nothing to open.")
@@ -207,23 +210,22 @@ def open_passage(s: State) -> bool:
     return True
 
 
-def step_roof(s: State) -> bool:
-    side, k = s.params.step_side, s.params.step_floors
-    p = {"side": side, "step_floors": k}
-    if side is None:
-        return True
-    hit = [m for m in s.masses if m.role == "wing" and m.id.startswith(f"court.wing.{side}")]
-    if not hit:
-        s.log("step_roof", p, False, f"No wing faces {side}; nothing to step.")
-        return True
-    if s.params.floors - k < 1:
-        s.log("step_roof", p, False, f"Cannot lower {k} floors from {s.params.floors}.")
-        return True
-    for m in hit:
-        m.floors = s.params.floors - k
-    s.log("step_roof", p, True,
-          f"Lowered {len(hit)} {side}-facing wing(s) to {s.params.floors - k} floors to let more "
-          f"sun into the court (to be checked by the solar study).", [m.id for m in hit])
+def step_roofs(s: State) -> bool:
+    k = s.params.step_floors
+    for side in s.params.step_sides:
+        p = {"side": side, "step_floors": k}
+        hit = [m for m in s.masses if m.role == "wing" and m.id.startswith(f"court.wing.{side}")]
+        if not hit:
+            s.log("step_roof", p, False, f"No wing faces {side}; nothing to step.")
+            continue
+        if s.params.floors - k < 1:
+            s.log("step_roof", p, False, f"Cannot lower {k} floors from {s.params.floors}.")
+            continue
+        for m in hit:
+            m.floors = s.params.floors - k
+        s.log("step_roof", p, True,
+              f"Lowered {len(hit)} {side}-facing wing(s) to {s.params.floors - k} floors to let "
+              f"more sun into the court (to be checked by the solar study).", [m.id for m in hit])
     return True
 
 
@@ -377,7 +379,7 @@ def generate(site_bbl: str, site: Polygon, brief: Brief, params: DesignParams,
     s = State(site=site, params=params, brief=brief)
     ok = offset_site(s)
     if ok and params.family == "court":
-        ok = perimeter_court(s) and open_passage(s) and step_roof(s)
+        ok = perimeter_court(s) and open_passages(s) and step_roofs(s)
     elif ok and params.family == "bars":
         ok = parallel_bars(s) and connect_bars(s)
     if ok:

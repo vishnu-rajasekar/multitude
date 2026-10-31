@@ -15,7 +15,10 @@
 .vp-verbs-head small { font-size: 10.5px; }
 .vp-verbs-head .vp-fold { width: 20px; flex: none; }
 .vp-verbs > button { display: flex; align-items: center; gap: 6px; padding: 4px 6px; text-transform: capitalize; font-size: 11px; text-align: left; }
-.vp-main { position: relative; flex: 1; min-width: 0; display: grid; grid-template-rows: minmax(0, 1fr) auto auto; }
+.vp-main { position: relative; flex: 1; min-width: 0; display: grid; grid-template-rows: auto minmax(0, 1fr) auto auto; }
+/* A row of its own, so it can never sit on top of a view or its title. Room is left for Model/Map. */
+.vp-bar { display: flex; align-items: center; gap: 12px; height: 28px; padding: 0 112px 0 8px; background: var(--surface); border-bottom: 1px solid var(--line); overflow: hidden; }
+.vp-unfold ~ .vp-main .vp-bar { padding-left: 28px; }
 .vp-host { position: relative; overflow: hidden; background: var(--view); min-height: 0; }
 .vp-canvas { display: block; position: absolute; inset: 0; cursor: default; touch-action: none; }
 .vp-title { position: absolute; z-index: 2; padding: 1px 7px; color: var(--dim); font-size: 10.5px; cursor: pointer; user-select: none; border-radius: var(--r-s); }
@@ -25,9 +28,9 @@
 .vp-snap { display: none; position: absolute; z-index: 4; pointer-events: none; padding: 0 5px; font-size: 10px; color: #fff; background: var(--accent); border-radius: 3px; }
 .vp-north { position: absolute; z-index: 2; color: var(--dim); pointer-events: none; text-align: center; font-size: 9px; line-height: 1; }
 .vp-north svg { display: block; }
-.vp-hud { position: absolute; top: 8px; left: 50%; transform: translateX(-50%); z-index: 5; display: flex; gap: 12px; align-items: center; padding: 4px 12px; white-space: nowrap; background: var(--glass); backdrop-filter: blur(10px); border: 1px solid var(--line); border-radius: 999px; font-size: 11px; font-family: var(--mono); }
+.vp-hud { display: flex; gap: 12px; align-items: center; margin-left: auto; white-space: nowrap; font-size: 11px; font-family: var(--mono); }
 .vp-hud .dim { font-family: var(--font); }
-.vp-tabs { position: absolute; left: 8px; bottom: 62px; z-index: 5; display: flex; gap: 1px; padding: 2px; background: var(--glass); backdrop-filter: blur(10px); border: 1px solid var(--line); border-radius: var(--r-s); }
+.vp-tabs { display: flex; gap: 1px; flex: none; }
 .vp-tabs button { border: 0; background: none; padding: 1px 8px; font-size: 10.5px; color: var(--dim); border-radius: 4px; }
 .vp-tabs button.on { background: var(--ink); color: var(--ground); }
 

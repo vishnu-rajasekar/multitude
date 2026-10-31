@@ -11,8 +11,8 @@ import { rhinoHost, sendToHost } from './bridge'
 import type { Brief, Check, DesignParams, Edit, Mass, Metric, RefreshInfo } from './contract/types'
 
 export const DEFAULT_PARAMS: DesignParams = {
-  family: 'court', floors: 5, depth_m: 10, edge_offset_m: 0, passage_side: null, passage_width_m: 6,
-  step_side: null, step_floors: 2, bar_axis: 'east_west', connector: false,
+  family: 'court', floors: 5, depth_m: 10, edge_offset_m: 0, passage_sides: [], passage_width_m: 6,
+  step_sides: [], step_floors: 2, bar_axis: 'east_west', connector: false,
 }
 
 export type Page = 'site' | 'rules' | 'brief' | 'design' | 'evaluate' | 'decide'
@@ -42,6 +42,9 @@ function writeUrl(page: Page, pid: string | null) {
 /** In the undo history: no option at all, so the first drawing can be undone too (review round 9). */
 const EMPTY_LOT = ''
 
+const sameParams = (a: DesignParams, b: DesignParams) =>
+  (Object.keys(a) as (keyof DesignParams)[]).every((k) => JSON.stringify(a[k]) === JSON.stringify(b[k]))
+
 /** The server's reason, without the request details around it. */
 function friendly(e: unknown): string {
   const m = (e as Error).message
@@ -63,6 +66,10 @@ export function useStudy() {
   const [climate, setClimate] = useState<ClimateSummary | null>(null)
   // Masses and quick numbers while a slider moves, before anything is saved.
   const [draft, setDraft] = useState<{ masses: Mass[]; metrics?: Metric[]; checks?: Check[] } | null>(null)
+  // Recipe settings on show but not yet kept: the model previews them until Regenerate. An edit in
+  // the viewport or leaving the page keeps them too, so what the designer sees is never lost.
+  const unsaved = useRef<DesignParams | null>(null)
+  const [previewing, setPreviewing] = useState(false)
   // Bumped when the server refuses an edit, so the viewport puts back what it showed too early.
   const [resync, setResync] = useState(0)
   const [undoState, setUndoState] = useState({ past: 0, future: 0 })
@@ -179,12 +186,15 @@ export function useStudy() {
   const adopt = (v: OptionView, history = true) => {
     const prev = viewRef.current?.option.id ?? EMPTY_LOT
     if (history && prev !== v.option.id) { past.current.push(prev); future.current = []; syncUndo() }
-    install(v); setDraft(null); setLocks(v.option.locks); setRepair(null); setParams(v.option.params)
+    install(v); setLocks(v.option.locks); setRepair(null)
+    // Settings moved since this was asked for stay on show, still waiting for Regenerate.
+    if (!unsaved.current) { setDraft(null); setParams(v.option.params) }
     setCompare((cs) => cs.map((c) => (c.option.id === v.option.id ? v : c)))
     studySoon()
   }
 
-  const go = useCallback((p: Page) => { setPageState(p); writeUrl(p, pidRef.current) }, [])
+  const keepRef = useRef<() => void>(() => undefined)
+  const go = useCallback((p: Page) => { keepRef.current(); setPageState(p); writeUrl(p, pidRef.current) }, [])
 
   const run = useCallback(async (label: string, fn: () => Promise<void>) => {
     setBusy(label); setError(null)
@@ -198,6 +208,7 @@ export function useStudy() {
     window.clearTimeout(studyTimer.current)
     previewTicket.current++
     previewWanted.current = null
+    unsaved.current = null
   }
 
   /** Look at a lot before starting a study on it: fetches its surroundings and zoning. */
@@ -251,48 +262,67 @@ export function useStudy() {
 
   /** Build from a recipe. `keepEdits` plays this option's edits on the new base; without it the
    * option starts clean, which is what a pick from Explore means. */
-  const generate = (p: DesignParams = params, keepEdits = true) => pid && enqueue(async () => {
+  const generate = (p: DesignParams = params, keepEdits = true) => {
+    unsaved.current = null
+    previewTicket.current++
+    previewWanted.current = null
+    return buildNext(p, keepEdits)
+  }
+  const buildNext = (p: DesignParams, keepEdits: boolean) => pid && enqueue(async () => {
     const ticket = ++choice.current
     const shown = viewRef.current
     const keep = keepEdits && shown ? shown : null
     try {
-      const v = await track(api.generate(pid, p, keep ? locks : [], keep ? keep.option.id : null, keep ? keep.option.edits ?? [] : []))
+      const v = await track(api.generate(pid, p, keep ? locksRef.current : [], keep ? keep.option.id : null, keep ? keep.option.edits ?? [] : []))
       if (!current(pid) || ticket !== choice.current) return
       setSelectedMass(null)
       adopt(v)
     } catch (e) { if (current(pid)) { setError(`building: ${(e as Error).message}`); setDraft(null) } }
   })
 
-  // Sliders: the masses and quick numbers follow the hand, nothing is saved until it lets go.
+  // Any recipe setting: the masses and quick numbers follow at once, nothing is kept until
+  // Regenerate.
   const previewParams = (p: DesignParams) => {
     setParams(p)
+    unsaved.current = p
     if (!pid) return
     previewWanted.current = p
     if (previewRunning.current) return
     previewRunning.current = true
-    const ticket = previewTicket.current
+    setPreviewing(true)
     const loop = async () => {
       try {
         while (previewWanted.current && current(pid)) {
           const next = previewWanted.current
           previewWanted.current = null
+          const ticket = previewTicket.current
           const shown = viewRef.current
-          const r = await api.preview(pid, next, shown ? locks : [], shown?.option.id ?? null, shown?.option.edits ?? [])
+          const r = await api.preview(pid, next, shown ? locksRef.current : [], shown?.option.id ?? null, shown?.option.edits ?? [])
           if (ticket === previewTicket.current && current(pid)) setDraft({ masses: r.masses, metrics: r.metrics, checks: r.checks })
         }
-      } catch (e) { if (current(pid)) setError(`preview: ${(e as Error).message}`) } finally { previewRunning.current = false }
+      } catch (e) { if (current(pid)) setError(`preview: ${(e as Error).message}`) } finally {
+        previewRunning.current = false
+        setPreviewing(false)
+      }
     }
     void loop()
   }
-  /** The hand has let go: keep what the slider shows. */
-  const commitParams = (p: DesignParams = params) => {
+  /** Keep the settings on show. */
+  const commitParams = (p: DesignParams = params) => generate(p, true)
+  /** Back to the settings of the option that is kept. */
+  const revertParams = () => {
+    unsaved.current = null
     previewTicket.current++
     previewWanted.current = null
-    return generate(p, true)
+    setDraft(null)
+    setParams(viewRef.current?.option.params ?? DEFAULT_PARAMS)
   }
+  // Modelling works on what is on show, so settings still waiting are kept first, in queue order.
+  const keepShown = () => { if (unsaved.current) void generate(unsaved.current, true) }
+  useEffect(() => { keepRef.current = keepShown })
 
   /** One new edit from the viewport. */
-  const addEdit = (edit: Edit, done?: (accepted: boolean) => void) => pid && enqueue(async () => {
+  const addEdit = (edit: Edit, done?: (accepted: boolean) => void) => pid && (keepShown(), enqueue(async () => {
     const ticket = ++choice.current
     try {
       const v = await track(api.addEdit(pid, viewRef.current?.option.id ?? null, edit, locksRef.current))
@@ -305,12 +335,12 @@ export function useStudy() {
       setError(friendly(e))
       setResync((n) => n + 1)
     }
-  })
+  }))
 
   /** Change the list of edits itself: switch one off, change a value, take one out, reorder.
    * Given as a change, not a finished list, and applied when its turn in the queue comes, so an
    * edit still on its way is kept (review round 9: a queued list replaced it). */
-  const setEdits = (change: (edits: Edit[]) => Edit[]) => pid && enqueue(async () => {
+  const setEdits = (change: (edits: Edit[]) => Edit[]) => pid && (keepShown(), enqueue(async () => {
     const shown = viewRef.current
     if (!shown) return
     const ticket = ++choice.current
@@ -319,7 +349,7 @@ export function useStudy() {
       if (!current(pid) || ticket !== choice.current) return
       adopt(v)
     } catch (e) { if (current(pid)) { setError(friendly(e)); setResync((n) => n + 1) } }
-  })
+  }))
 
   const stepTo = async (oid: string) => {
     if (!pid) return
@@ -335,7 +365,11 @@ export function useStudy() {
     if (!current(pid) || ticket !== choice.current) return
     adopt(v, false)
   }
-  const undo = () => pid && enqueue(async () => {
+  const undo = () => {
+    if (unsaved.current) { revertParams(); return }
+    return stepBack()
+  }
+  const stepBack = () => pid && enqueue(async () => {
     const prev = past.current.pop()
     if (prev === undefined) { setError('Nothing to undo'); return }
     future.current.push(viewRef.current?.option.id ?? EMPTY_LOT)
@@ -377,13 +411,13 @@ export function useStudy() {
     setBrief({ ...brief, floor_to_floor_m: ftf })
     const shown = viewRef.current
     if (!shown) return
-    setDraft({
-      masses: shown.option.masses.map((m) => {
+    setDraft((d) => ({
+      masses: (d?.masses ?? shown.option.masses).map((m) => {
         if (m.locked || !m.floors) return m
         const old = m.height_m / m.floors
         return { ...m, height_m: m.floors * ftf, base_m: (m.base_m / old) * ftf }
       }),
-    })
+    }))
   }
 
   const setTrack = (t: Track) => brief && applyBrief({ ...brief, housing_track: t })
@@ -393,6 +427,7 @@ export function useStudy() {
     setLocks(next)
     locksRef.current = next
     if (!pid) return
+    keepShown()
     void enqueue(async () => {
       const shown = viewRef.current
       if (!shown) return
@@ -473,7 +508,7 @@ export function useStudy() {
 
   return {
     page, go, city, saved, refreshSaved, previewSite, site, zoning, pid, brief, setBrief, savedBrief, params, setParams,
-    view, locks, draft, resync, undo, redo, undoState, saving, addEdit, setEdits, previewParams, commitParams, previewFloorHeight, lockMasses, selectedMass, setSelectedMass, explore, compare, repair, briefRefresh,
+    view, locks, draft, resync, undo, redo, undoState, saving, addEdit, setEdits, previewParams, commitParams, revertParams, keepShown, previewing, sameParams, previewFloorHeight, lockMasses, selectedMass, setSelectedMass, explore, compare, repair, briefRefresh,
     busy, error, setError, preview, startStudy, openProject, generate, applyBrief, setTrack, toggleLock,
     saveCompare, pin, openOption, fillEnvelope, verbs, climate, local, runExplore, runRepair, rhino, sheet, rhinoHost,
   }

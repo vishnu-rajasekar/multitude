@@ -6,6 +6,9 @@ Hard assertions, so this is a check and not only pictures:
   - reload restores the same study, page and option (pid and page are in the URL);
   - an explore pick never inherits locks or edits;
   - changing the storeys or the floor height keeps the verbs, and they follow;
+  - recipe settings preview until Regenerate; several passages and lowered sides at once;
+  - the wheel only ever zooms; rotation has no stop; Home steps back; nothing covers a view title;
+  - dragging an object moves it; Draw keeps the massing, and it can be modelled on and regenerated;
   - the mouse works: gumball drags land on the grid, drawn corners too, a right click repeats;
   - an edit answers within a second, with the sun study following by itself;
   - no console errors anywhere.
@@ -14,6 +17,7 @@ Hard assertions, so this is a check and not only pictures:
 """
 # ruff: noqa: E501 -- long lines here are JavaScript run in the page, kept whole to stay readable.
 
+import math
 import sys
 from pathlib import Path
 
@@ -87,8 +91,10 @@ with sync_playwright() as p:
     changed = lambda was: page.wait_for_function(  # noqa: E731
         f"() => document.querySelector('.option-id')?.innerText !== {was!r}", timeout=30000)
     # A court recipe, whose first version fails: repair it.
+    regen = lambda: page.get_by_role("button", name="Regenerate").click()  # noqa: E731
     was = shown()
     page.locator(".seg.big button", has_text="Court").click()
+    regen()
     changed(was)
     page.wait_for_timeout(1500)
     vp = page.locator(".vp-canvas").bounding_box()
@@ -159,6 +165,9 @@ with sync_playwright() as p:
     slider = page.get_by_label("Storeys", exact=True)
     slider.focus()
     page.keyboard.press("ArrowLeft")  # one storey fewer
+    page.wait_for_function("() => document.querySelector('.actions.regen').innerText.includes('Preview')", timeout=10000)
+    assert shown() == was, "moving a slider saved an option before Regenerate"
+    regen()
     changed(was)
     settled()
     opt2 = option()
@@ -477,6 +486,7 @@ with sync_playwright() as p:
     slider = page.get_by_label("Storeys", exact=True)
     slider.focus()
     page.keyboard.press("ArrowLeft")
+    regen()
     changed(was)
     settled()
     assert page.locator(".lock.on").count() == 1, "the lock did not survive a rebuild"
@@ -493,7 +503,7 @@ with sync_playwright() as p:
     assert before == after, "reload did not restore the shown option"
 
     # An explore pick starts clean: no locks, no edits.
-    page.get_by_role("button", name="Explore 40").click()
+    page.get_by_role("button", name="Try 40 variations").click()
     page.wait_for_selector("details.more .link-row", timeout=60000)
     was = shown()
     page.locator("details.more .link-row").first.click()
@@ -503,6 +513,215 @@ with sync_playwright() as p:
     print("explore pick locked masses:", locked)
     assert locked == 0, "an explore pick inherited locks from development mode"
     assert edits() == 0, "an explore pick inherited edits"
+
+    # Report of 31 Oct. Nothing covers a view's title in four views.
+    typed("SelNone", "4View")
+    page.wait_for_timeout(300)
+    covered = page.evaluate("""() => [...document.querySelectorAll('.vp-title')].filter((t) => {
+      const r = t.getBoundingClientRect()
+      return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) !== t
+    }).map((t) => t.textContent)""")
+    assert not covered, f"covered view titles: {covered}"
+    hud, switch = page.locator(".vp-hud").bounding_box(), page.locator(".canvas-switch").bounding_box()
+    assert hud["x"] + hud["width"] <= switch["x"], "the numbers run under Model/Map"
+    page.screenshot(path=out / "04h-four-views.png")
+
+    # The wheel zooms however the system reports it: whole steps, fractions, sideways drift.
+    cam = lambda k="perspective": page.evaluate(f"(k) => {engine}.cameraState(k)", k)  # noqa: E731
+
+    def wheel(**init):
+        page.evaluate("""([view, init]) => {
+          const e = window.__multitude, c = document.querySelector('.vp-canvas'), r = c.getBoundingClientRect()
+          const [x, y] = e.cameraState(view).centre
+          c.dispatchEvent(new WheelEvent('wheel', { clientX: r.left + x, clientY: r.top + y, bubbles: true, cancelable: true, ...init }))
+        }""", ["perspective", init])
+
+    def look(c):
+        d = [a - b for a, b in zip(c["position"], c["target"], strict=True)]
+        n = sum(k * k for k in d) ** 0.5
+        return [k / n for k in d], n
+
+    def same_look(a, b):
+        return all(abs(p - q) < 1e-4 for p, q in zip(look(a)[0], look(b)[0], strict=True))
+
+    for delta in ({"deltaY": -120}, {"deltaY": -3.5}, {"deltaY": -1.25, "deltaX": 0.5}):
+        a = cam()
+        wheel(**delta)
+        after = cam()
+        assert same_look(a, after), f"scrolling rotated the view: {delta}"
+        assert look(after)[1] < look(a)[1], f"scrolling did not zoom in: {delta}"
+    a = cam()
+    wheel(deltaY=40, ctrlKey=True)
+    assert look(cam())[1] > look(a)[1], "a pinch did not zoom"
+    a = cam()
+    wheel(deltaY=40, altKey=True)
+    assert not same_look(a, cam()), "Option+scroll did not rotate"
+    a = cam()
+    wheel(deltaY=40, shiftKey=True)
+    assert cam()["target"] != a["target"] and same_look(a, cam()), "Shift+scroll did not pan"
+
+    # Right-drag rotates with no stop at the top, and the same drag back returns; Home steps back.
+    box = page.locator(".vp-canvas").bounding_box()
+    start = cam()
+    cx, cy = start["centre"]
+    page.mouse.move(box["x"] + cx, box["y"] + cy)
+    page.mouse.down(button="right")
+    tops = []
+    for i in range(1, 31):
+        page.mouse.move(box["x"] + cx, box["y"] + cy + i * 15)
+        tops.append(look(cam())[0][2])
+    assert max(tops) > 0.995 and tops[-1] < max(tops) - 0.05, f"rotation stopped at the top: {max(tops)}"
+    for i in range(29, -1, -1):
+        page.mouse.move(box["x"] + cx, box["y"] + cy + i * 15)
+    page.mouse.up(button="right")
+    assert same_look(start, cam()), "rotating there and back did not return"
+    page.mouse.move(box["x"] + cx, box["y"] + cy)
+    page.mouse.down(button="right")
+    page.mouse.move(box["x"] + cx + 90, box["y"] + cy + 30, steps=4)
+    page.mouse.up(button="right")
+    assert not same_look(start, cam()), "right-drag did not rotate"
+    page.evaluate("document.activeElement.blur()")
+    page.keyboard.press("Home")
+    assert same_look(start, cam()), "Home did not step back through the view"
+    page.keyboard.press("End")
+    assert not same_look(start, cam()), "End did not step forward"
+    a = cam()
+    page.keyboard.press("ArrowRight")
+    assert not same_look(a, cam()), "an arrow key did not rotate Perspective"
+    a = cam()
+    page.keyboard.press("PageUp")
+    assert look(cam())[1] < look(a)[1], "Page Up did not zoom"
+    print("view navigation: wheel zooms, rotation has no stop, view keys work")
+
+    # Draw on a generated massing: start from Bars.
+    if option()["family"] != "bars":  # the variation picked above may already be bars
+        page.locator(".seg.big button", has_text="Bars").click()
+        was = shown()
+        page.wait_for_function("() => document.querySelector('.actions.regen').innerText.includes('Preview')", timeout=10000)
+        regen()
+        changed(was)
+        settled()
+    assert page.get_by_role("button", name="Regenerate").is_disabled(), "Regenerate is live with nothing to do"
+    assert "Up to date" in page.locator(".actions.regen").inner_text()
+    bars = option()
+    assert bars["family"] == "bars" and bars["masses"], "no bars"
+
+    # Dragging an object moves it, on the grid, without touching the gumball.
+    typed("Top", "Osnap")
+    page.wait_for_timeout(300)
+    pts = bars["masses"][0]["footprint"][0][:-1]
+    mx, my = sum(p[0] for p in pts) / len(pts), sum(p[1] for p in pts) / len(pts)
+    top = bars["masses"][0]["base_m"] + bars["masses"][0]["height_m"]
+    sx, sy = page.evaluate(f"(p) => {engine}.probe('top', p)", [mx, my, top])
+    box = page.locator(".vp-canvas").bounding_box()
+    was = shown()
+    page.mouse.move(box["x"] + sx, box["y"] + sy)
+    page.mouse.down()
+    for i in range(1, 7):
+        page.mouse.move(box["x"] + sx + i * 9, box["y"] + sy + i * 3)
+        page.wait_for_timeout(16)
+    page.mouse.up()
+    changed(was)
+    settled()
+    moved = option()["edits"][-1]
+    assert moved["kind"] == "move" and moved["targets"] == [bars["masses"][0]["id"]], f"object drag made {moved}"
+    # The grid lies along the lot, so the steps are whole metres along the lot's own directions.
+    ang = page.evaluate(f"() => {engine}.cpAngle")
+    du, dv = moved["params"]["dx"], moved["params"]["dy"]
+    along = [du * math.cos(ang) + dv * math.sin(ang), -du * math.sin(ang) + dv * math.cos(ang)]
+    assert max(abs(k) for k in along) > 0.5 and all(abs(k - round(k)) < 1e-3 for k in along), f"object drag left the grid: {along}"
+    typed("Osnap", "Undo", "SelNone")
+    page.wait_for_function(f"() => document.querySelector('.option-id').innerText === {was!r}", timeout=30000)
+    settled()
+    # A drag from empty space is still a window; a click on an object does not move it.
+    page.mouse.move(box["x"] + 6, box["y"] + 34)
+    page.mouse.down()
+    page.mouse.move(box["x"] + box["width"] - 6, box["y"] + box["height"] - 6, steps=4)
+    page.mouse.up()
+    assert page.locator(".mass.on").count() >= 1, "a window from empty space selected nothing"
+    typed("SelNone", "4View")
+    assert shown() == was, "a window selection changed the model"
+
+    # Model on top of the recipe, then switch to Draw: everything stays.
+    typed("Box", "2,2", "@8,8", "6")
+    page.wait_for_function("() => document.querySelector('.edit[data-edit=draw]')", timeout=30000)
+    settled()
+    on_top = option()
+    was = shown()
+    page.locator(".seg.big button", has_text="Draw").click()
+    page.wait_for_function("(w) => document.querySelector('.option-id').innerText !== w", arg=was, timeout=30000)
+    settled()
+    drawn = option()
+    assert drawn["family"] == "manual"
+    assert drawn["geometry_hash"] == on_top["geometry_hash"], "Draw changed the massing"
+    assert {m["id"] for m in drawn["masses"]} == {m["id"] for m in on_top["masses"]}, "Draw lost masses"
+    assert page.locator(".edit[data-edit=draw]").count() == 1, "Draw lost the history"
+    assert page.locator(".actions.regen").count() == 0, "Draw has nothing to regenerate"
+    typed("Box", "20,2", "@6,6", "3")
+    page.wait_for_function("() => document.querySelectorAll('.edit[data-edit=draw]').length === 2", timeout=30000)
+    settled()
+    page.screenshot(path=out / "04i-draw-on-top.png")
+    # And generating again keeps what was drawn, on the new recipe.
+    was = shown()
+    drew = {e["params"]["mass_id"] for e in option()["edits"] if e["kind"] == "add"}
+    page.locator(".seg.big button", has_text="Court").click()
+    page.wait_for_function("() => document.querySelector('.actions.regen').innerText.includes('Preview')", timeout=10000)
+    assert shown() == was, "picking a recipe saved it before Regenerate"
+
+    # Several passages and lowered sides at once, previewed and then kept together, as one step.
+    page.get_by_role("group", name="Passages").get_by_role("button", name="S", exact=True).click()
+    page.get_by_role("group", name="Passages").get_by_role("button", name="E", exact=True).click()
+    page.get_by_role("group", name="Lower sides").get_by_role("button", name="N", exact=True).click()
+    page.get_by_role("group", name="Lower sides").get_by_role("button", name="W", exact=True).click()
+    page.wait_for_timeout(600)
+    page.screenshot(path=out / "04j-several-sides.png")
+    assert shown() == was, "choosing sides saved an option before Regenerate"
+    regen()
+    changed(was)
+    settled()
+    court = option()
+    assert court["params"]["passage_sides"] == ["E", "S"] and court["params"]["step_sides"] == ["N", "W"], court["params"]
+    ids = {m["id"] for m in court["masses"]}
+    assert drew <= ids and any(i.startswith("court.") for i in ids) and not any(i.startswith("bars.") for i in ids), ids
+    undone = court["id"]
+    typed("Undo")
+    page.wait_for_function("(w) => document.querySelector('.option-id').innerText.toLowerCase() !== w", arg=undone, timeout=30000)
+    assert option()["family"] == "manual", "one Regenerate was more than one undo step"
+    typed("Redo")
+    page.wait_for_function("(w) => document.querySelector('.option-id').innerText.toLowerCase() === w", arg=undone, timeout=30000)
+    settled()
+
+    # Revert and Undo drop a preview; an edit or leaving the page keeps it.
+    storeys = page.get_by_label("Storeys", exact=True)
+    was = shown()
+    before_floors = option()["params"]["floors"]
+    storeys.focus()
+    page.keyboard.press("ArrowLeft")
+    page.get_by_role("button", name="Revert").click()
+    assert storeys.input_value() == str(before_floors) and shown() == was, "Revert did not go back"
+    storeys.focus()
+    page.keyboard.press("ArrowLeft")
+    typed("Undo")
+    page.wait_for_timeout(200)
+    assert storeys.input_value() == str(before_floors) and shown() == was, "Undo did not drop the preview"
+    storeys.focus()
+    page.keyboard.press("ArrowLeft")
+    typed("SelAll", "Lift 1")
+    page.wait_for_function("() => [...document.querySelectorAll('.edit')].some((e) => e.dataset.edit === 'move')", timeout=30000)
+    settled()
+    kept = option()
+    assert kept["params"]["floors"] == before_floors - 1 and kept["edits"][-1]["kind"] == "move", "an edit lost the preview"
+    typed("SelNone")
+    storeys = page.get_by_label("Storeys", exact=True)
+    storeys.focus()
+    page.keyboard.press("ArrowLeft")
+    page.locator(".top nav button", has_text="Evaluate").click()
+    page.wait_for_timeout(600)
+    page.locator(".top nav button", has_text="Design").click()
+    page.wait_for_selector(".vp-canvas", timeout=30000)
+    settled()
+    assert option()["params"]["floors"] == before_floors - 2, "leaving the page lost the preview"
+    print("Draw keeps the massing; several sides; preview until Regenerate")
 
     # Previewing another lot on the Site page must not change the open study's site.
     page.locator(".top nav button", has_text="Site").click()

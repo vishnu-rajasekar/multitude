@@ -256,10 +256,10 @@ export interface DesignParams {
   edge_offset_m: number;
   family: "court" | "bars" | "fill" | "manual";
   floors: number;
-  passage_side: ("N" | "E" | "S" | "W") | null;
+  passage_sides: ("N" | "E" | "S" | "W")[];
   passage_width_m: number;
   step_floors: number;
-  step_side: ("N" | "E" | "S" | "W") | null;
+  step_sides: ("N" | "E" | "S" | "W")[];
 }
 /**
  * This interface was referenced by `Contracts`'s JSON-Schema
