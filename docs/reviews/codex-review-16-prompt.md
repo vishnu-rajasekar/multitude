@@ -1,0 +1,3 @@
+Read-only. `docs/reviews/2026-10-31-codex-review-15.md` lists three new defects and one partial. Commit HEAD says it fixes them (`git show HEAD`). Rerun each counterexample against the current code and give a verdict: fixed, partial or not fixed. Then look only for new, serious defects caused by this commit: `afterLeaving`, `queueRound`, the ticket checks in `startStudy` and `openProject` in `web/src/study.ts`, and the size test on `fill` in `metrics.py`.
+
+Serious means a designer loses work, sees a false result, or gets stuck. Report only those, with a counterexample you ran, and say plainly if there are none. Say what you did and did not execute. Plain language. Never use the word "provenance". No em dashes. Do not change any file.

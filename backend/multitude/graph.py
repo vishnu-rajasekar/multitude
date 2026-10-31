@@ -67,7 +67,7 @@ class RefreshReport:
 
 def measured_passages(option: DesignOption) -> list:
     """What the court measure reads from the trace, beyond the geometry (review round 14)."""
-    return [[t.params.get("gap"), t.masses_out] for t in option.trace
+    return [[t.params.get("gap"), t.params.get("pieces_m2"), t.masses_out] for t in option.trace
             if t.op == "open_passage" and t.applied]
 
 

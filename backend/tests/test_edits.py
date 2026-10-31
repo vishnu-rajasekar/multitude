@@ -760,3 +760,14 @@ def test_pieces_pulled_apart_do_not_invent_a_court():
     opt = plain.model_copy(update={"masses": list(moved.values())})
     m = {x.key: x.value for x in run_metrics(opt, box(-20, -20, 80, 80), Brief(), "t").metrics}
     assert m["court_area"] is None
+
+
+def test_a_scaled_court_is_still_measured():
+    """Review round 16: an area limit failed a good court once the whole court was enlarged."""
+    from multitude.metrics import run_metrics
+    plain = court(passage_sides=["N"])
+    ids = [m.id for m in plain.masses]
+    grown = play(plain.masses, edit("scale", ids, fu=1.1, fv=1.1, ox=30.0, oy=30.0, angle=0.0))
+    opt = plain.model_copy(update={"masses": list(grown.values())})
+    m = {x.key: x.value for x in run_metrics(opt, box(-20, -20, 80, 80), Brief(), "t").metrics}
+    assert m["court_area"] and m["court_width"] > 30
