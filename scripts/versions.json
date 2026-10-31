@@ -1,7 +1,7 @@
 {
  "metrics.py": {
-  "fingerprint": "13ed2cccd6c4dbf9",
-  "version": "metrics/0.10.0"
+  "fingerprint": "66660a119af12a9c",
+  "version": "metrics/0.11.0"
  },
  "solar.py": {
   "fingerprint": "9f017e994f8e3484",
@@ -28,8 +28,8 @@
   "version": "climate/0.2.0"
  },
  "grammar.py": {
-  "fingerprint": "1f22d3bb30a5b671",
-  "version": "grammar/0.3.0"
+  "fingerprint": "f93fd951d6a9350e",
+  "version": "grammar/0.4.0"
  },
  "verbs.py": {
   "fingerprint": "cede6bc459a0e67d",
@@ -45,6 +45,6 @@
  },
  "geometry.py": {
   "fingerprint": "9165c06180d9275a",
-  "version": "metrics/0.10.0"
+  "version": "metrics/0.11.0"
  }
 }

@@ -678,3 +678,54 @@ def test_two_passages_still_measure_the_court():
         opt = court(passage_sides=sides)
         m = {x.key: x.value for x in run_metrics(opt, SQUARE, Brief(), "t").metrics}
         assert m["court_area"] and m["court_width"] > 30, sides
+
+
+def test_draw_on_an_option_out_of_date_with_the_brief_keeps_the_drawing(pid):
+    """Review round 13: the history was emptied, so generating again removed the drawing."""
+    made, _ = service.generate_option(pid, COURT)
+    drawn, _ = service.add_edit(pid, made.id, box_edit())
+    p = service.get(pid)
+    brief = p.brief.model_copy(update={"floor_to_floor_m": 4.0})
+    service.update_brief(pid, brief)
+    old = service.get(pid).options[drawn.id]
+    assert not service.geometry_current(service.get(pid), old)
+    frozen, _ = service.generate_option(pid, drawing(COURT), [], drawn.id, old.edits)
+    assert [e.id for e in frozen.edits] == ["drawn"]
+    assert next(m for m in frozen.masses if m.id == "drawn").height_m == 8.0
+    again, _ = service.generate_option(pid, COURT, [], frozen.id, frozen.edits)
+    assert "drawn" in {m.id for m in again.masses}
+
+
+def test_a_lock_replacing_a_passage_piece_still_measures_the_court():
+    """Review round 13: measuring went by the pieces' names, so a same-shaped mass broke it."""
+    from multitude.metrics import run_metrics
+    plain = court(passage_sides=["N", "S"])
+    piece = next(m for m in plain.masses if m.id == "court.wing.S1.a")
+    plain.masses[plain.masses.index(piece)] = piece.model_copy(update={"id": "drawn"})
+    m = {x.key: x.value for x in run_metrics(plain, SQUARE, Brief(), "t").metrics}
+    assert m["court_area"] and m["court_width"] > 30
+
+
+def test_reading_a_project_during_saves_does_not_fail(pid):
+    """Found by the browser check: the options dict changed size while being read."""
+    from fastapi.testclient import TestClient
+
+    from multitude.api import app
+    client = TestClient(app, raise_server_exceptions=False)
+    made, _ = service.generate_option(pid, COURT)
+    stop = threading.Event()
+    codes = []
+
+    def read():
+        while not stop.is_set():
+            codes.append(client.get(f"/api/projects/{pid}").status_code)
+    t = threading.Thread(target=read)
+    t.start()
+    try:
+        last = made
+        for i in range(40):
+            last, _ = service.add_edit(pid, last.id, box_edit(f"b{i}"), defer=True)
+    finally:
+        stop.set()
+        t.join()
+    assert codes and set(codes) == {200}, set(codes)

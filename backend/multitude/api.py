@@ -170,9 +170,11 @@ def create(body: NewProject):
 @app.get("/api/projects/{pid}")
 def project(pid: str):
     p = _project(pid)
-    return {"project": p.model_dump(exclude={"runs", "history"}),
-            "history": [r.model_dump(exclude={"data"}) for r in p.history],
-            "freshness": service.freshness(pid)}
+    # Waits for any save: reading the options while one was being added failed with a server error.
+    with service.project_lock(pid):
+        return {"project": p.model_dump(exclude={"runs", "history"}),
+                "history": [r.model_dump(exclude={"data"}) for r in p.history],
+                "freshness": service.freshness(pid)}
 
 
 @app.post("/api/projects/{pid}/options")
