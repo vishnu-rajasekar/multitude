@@ -20,8 +20,8 @@
   "version": "structure/0.3.0"
  },
  "zoning.py": {
-  "fingerprint": "b6e2cc96ac3de7d0",
-  "version": "zoning/0.4.0"
+  "fingerprint": "cc9146b03aa27a3c",
+  "version": "zoning/0.5.0"
  },
  "climate.py": {
   "fingerprint": "cabe6be566c6dd11",
@@ -36,15 +36,15 @@
   "version": "verbs/0.1.0"
  },
  "fill.py": {
-  "fingerprint": "835915702db18e73",
-  "version": "fill/0.2.0"
+  "fingerprint": "f5ad61d422d52a86",
+  "version": "fill/0.3.0"
  },
  "edits.py": {
   "fingerprint": "51a7737f4859f05b",
   "version": "edits/0.4.0"
  },
  "geometry.py": {
-  "fingerprint": "b63038ad9924ae2f",
+  "fingerprint": "dcce82083fe98225",
   "version": "metrics/0.15.0"
  }
 }

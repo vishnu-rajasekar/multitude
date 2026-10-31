@@ -119,9 +119,9 @@ def trim_corners(poly: Polygon, max_cut_m2: float = 1.5) -> Polygon:
             a, c = ring[i - 1], ring[(i + 1) % len(ring)]
             cross = (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0])
             chord = math.dist(a, c)
-            # Corners that stick out cut inward. A corner that turns in moves the wall outward,
-            # so it goes only when the wall barely bends there.
-            if (cross > 0 and cross / 2 <= max_cut_m2) or (chord and abs(cross) / chord < 0.01):
+            # Corners that stick out cut inward. A corner that turns in would move the wall outward,
+            # so it goes only when that is under a millimetre, which is coordinate noise.
+            if (cross > 0 and cross / 2 <= max_cut_m2) or (chord and abs(cross) / chord < 0.001):
                 cuts.append((abs(cross), i))
         for _, i in sorted(cuts):
             trial = Polygon(ring[:i] + ring[i + 1:], holes)

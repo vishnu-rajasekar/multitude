@@ -29,12 +29,12 @@ import math
 
 import numpy as np
 import shapely
-from shapely.geometry import LineString, Point, Polygon
+from shapely.geometry import LineString, MultiPoint, Point, Polygon
 
 from .contracts import EnvelopeTier, StreetEdge, ZoningAnalysis, ZoningLimit
 from .geometry import polygons, to_rings
 
-ADAPTER_VERSION = "zoning/0.4.0"  # 0.4: yards and setbacks offset a bent lot line as one line
+ADAPTER_VERSION = "zoning/0.5.0"  # 0.5: yards and setbacks offset a gently bent lot line as one
 ZR_AS_OF = "Zoning Resolution, sections last amended 5 Dec 2024 (City of Yes), read 28 Oct 2026"
 FT = 0.3048
 WIDE_STREET_FT = 75.0  # ZR 12-10: a wide street is 75 feet or more wide
@@ -199,50 +199,62 @@ def lot_kind(fronts: list[list[StreetEdge]]) -> str:
 
 
 def _band(edges: list[StreetEdge], depth: float, lot: Polygon | None = None) -> Polygon:
-    """Area within `depth` of the given edges, on the lot side.
+    """Area within `depth` of the given edges, on the lot side, as a rectangle for each edge.
 
-    Connected edges are offset as one line. A rectangle for each alone splays apart where the lot
-    line bends, leaving thin slivers of buildable land standing inside the yard or setback. Where
-    the line ends at a skewed lot line, the band runs on to meet it, for the same reason.
+    Given the lot, for a yard or setback, connected edges are also offset as one line. Alone, the
+    rectangles splay apart where the lot line bends a little, leaving thin slivers of buildable
+    land inside the yard. Where the line ends at a slightly skewed lot line, the band runs straight
+    on to meet it. Both can reach slightly past the true distance, which is the stricter reading
+    for what may be built. So they are for limits only: a band that grants something, such as the
+    wide-street portions, passes no lot and stays exact (review round 18: joins there added floor
+    area). Sharp corners are never joined, as the mitre would run far past the distance.
     """
     parts = []
-    starts = {tuple(e.a): e for e in edges}
-    ends = {tuple(e.b) for e in edges}
-    ring = list(shapely.geometry.polygon.orient(lot, 1.0).exterior.coords)[:-1] if lot else []
-    at = {tuple(p): i for i, p in enumerate(ring)}
+    if lot is not None:
+        ring = list(shapely.geometry.polygon.orient(lot, 1.0).exterior.coords)[:-1]
+        at = {tuple(p): i for i, p in enumerate(ring)}
+        starts = {tuple(e.a): e for e in edges}
+        ends = {tuple(e.b) for e in edges}
 
-    def reach_side(v, n, step: int) -> None:
-        """The wedge from a band's end along the lot line that continues from v."""
-        i = at.get(tuple(v))
-        if i is None:
-            return
-        w = ring[(i + step) % len(ring)]
-        side = math.dist(v, w)
-        if side < 1e-6:
-            return
-        ux, uy = (w[0] - v[0]) / side, (w[1] - v[1]) / side
-        inward = -(ux * n[0] + uy * n[1])
-        if inward < 0.5 or depth / inward > side:  # turns away, or is no plain end of a band
-            return
-        tip = (v[0] + ux * depth / inward, v[1] + uy * depth / inward)
-        parts.append(Polygon([v, (v[0] - n[0] * depth, v[1] - n[1] * depth), tip]).buffer(0))
+        def neighbour(v, step: int):
+            """The next lot corner along the ring, and the corner after it if this one is so close
+            that `_edges` leaves out the edge between them."""
+            i = at.get(tuple(v))
+            if i is None:
+                return None, None
+            w = ring[(i + step) % len(ring)]
+            return w, ring[(i + 2 * step) % len(ring)] if math.dist(v, w) <= 0.3 else None
 
-    for e in edges:
-        if tuple(e.a) not in ends:
-            reach_side(e.a, e.normal, -1)
-        after = starts.get(tuple(e.b))
-        if after is None:
-            reach_side(e.b, e.normal, 1)
-            continue
-        n1, n2 = e.normal, after.normal
-        turn = 1 + n1[0] * n2[0] + n1[1] * n2[1]
-        if turn < 0.2:  # a sharp corner: its own two rectangles are the reasonable reading
-            continue
-        v = e.b
-        tip = (v[0] - (n1[0] + n2[0]) / turn * depth, v[1] - (n1[1] + n2[1]) / turn * depth)
-        corner = Polygon([v, (v[0] - n1[0] * depth, v[1] - n1[1] * depth), tip,
-                          (v[0] - n2[0] * depth, v[1] - n2[1] * depth)])
-        parts.append(corner if corner.is_valid else corner.buffer(0))
+        def reach_side(v, n, step: int) -> None:
+            w, _ = neighbour(v, step)
+            side = math.dist(v, w) if w else 0.0
+            if side < 1e-6:
+                return
+            ux, uy = (w[0] - v[0]) / side, (w[1] - v[1]) / side
+            inward = -(ux * n[0] + uy * n[1])
+            if inward < 0.85 or depth / inward > side:  # too skewed, or not a plain end of a band
+                return
+            tip = (v[0] + ux * depth / inward, v[1] + uy * depth / inward)
+            parts.append(Polygon([v, (v[0] - n[0] * depth, v[1] - n[1] * depth), tip]).buffer(0))
+
+        for e in edges:
+            w, beyond = neighbour(e.a, -1)
+            before = w is not None and (tuple(e.a) in ends or (beyond and tuple(w) in ends))
+            if not before:
+                reach_side(e.a, e.normal, -1)
+            w, beyond = neighbour(e.b, 1)
+            after = starts.get(tuple(e.b)) or (starts.get(tuple(w)) if beyond else None)
+            if after is None:
+                reach_side(e.b, e.normal, 1)
+                continue
+            n1, n2 = e.normal, after.normal
+            if n1[0] * n2[0] + n1[1] * n2[1] < 0.7:  # more than a 45 degree turn: a real corner
+                continue
+            turn = 1 + n1[0] * n2[0] + n1[1] * n2[1]
+            u, v = e.b, after.a
+            tip = (u[0] - (n1[0] + n2[0]) / turn * depth, u[1] - (n1[1] + n2[1]) / turn * depth)
+            parts.append(MultiPoint([u, v, (u[0] - n1[0] * depth, u[1] - n1[1] * depth), tip,
+                                     (v[0] - n2[0] * depth, v[1] - n2[1] * depth)]).convex_hull)
     for e in edges:
         nx, ny = e.normal
         a, b = e.a, e.b

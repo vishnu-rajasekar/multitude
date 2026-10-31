@@ -471,12 +471,10 @@ with sync_playwright() as p:
     size = lambda: page.evaluate("() => [document.querySelector('.vp-canvas').clientWidth, document.querySelector('.vp-canvas').clientHeight]")  # noqa: E731
     if "open" not in (verbs_tray.get_attribute("class") or ""):
         page.get_by_role("button", name="Spatial verbs").click()
-    page.wait_for_timeout(250)
-    assert verbs_tray.is_visible(), "the verbs did not open"
+    verbs_tray.wait_for(state="visible", timeout=5000)
     opened = size()
     page.get_by_role("button", name="Hide the verbs").click()
-    page.wait_for_timeout(250)
-    assert not verbs_tray.is_visible(), "verbs tray did not fold"
+    verbs_tray.wait_for(state="hidden", timeout=5000)  # the fade takes longer while the page is busy
     assert size() == opened, "the verbs tray resized the views"
     page.get_by_role("button", name="Spatial verbs").click()
     page.wait_for_timeout(250)
