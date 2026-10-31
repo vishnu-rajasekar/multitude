@@ -26,7 +26,7 @@ from shapely.ops import unary_union
 from .contracts import Brief, Check, DesignOption, Metric, StudyRun, ZoningAnalysis
 from .geometry import facing_of, mass_depth, polygons, same_footprint, to_polygon, union_touching
 
-ADAPTER_VERSION = "metrics/0.9.0"  # 0.9: zoning checks read zoning 0.3
+ADAPTER_VERSION = "metrics/0.10.0"  # 0.10: every passage closed to measure the court
 
 
 def level_unions(option: DesignOption) -> list[Polygon]:
@@ -314,16 +314,18 @@ def run_metrics(option: DesignOption, site: Polygon, brief: Brief, input_hash: s
         # Use the enclosed court if there is one. Only when a passage was opened, close a gap
         # of the passage width (no wider), so narrow courts are never filled in.
         court = [h for p in polygons(footprint) for h in p.interiors]
-        cut = next((t for t in option.trace if t.op == "open_passage" and t.applied), None)
-        if not court and cut:
-            # Fill only the passage itself: the gap between the two pieces of the cut wing
+        cuts = [t for t in option.trace if t.op == "open_passage" and t.applied]
+        if not court and cuts:
+            # Fill only each passage itself: the gap between the two pieces of the cut wing
             # (their convex hull minus the pieces). The rest of the footprint is untouched, so
             # a court is never filled in, however wide the passage.
-            pieces = [to_polygon(m.footprint) for m in option.masses if m.id in cut.masses_out]
-            if len(pieces) == 2:
-                both = unary_union(pieces)
-                closed = footprint.union(both.convex_hull.difference(both))
-                court = [h for p in polygons(closed) for h in p.interiors]
+            closed = footprint
+            for cut in cuts:
+                pieces = [to_polygon(m.footprint) for m in option.masses if m.id in cut.masses_out]
+                if len(pieces) == 2:
+                    both = unary_union(pieces)
+                    closed = closed.union(both.convex_hull.difference(both))
+            court = [h for p in polygons(closed) for h in p.interiors]
         need = brief.min_court_width_m.value
         if court:
             cpoly = Polygon(max(court, key=lambda r: Polygon(r).area))

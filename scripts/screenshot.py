@@ -630,6 +630,13 @@ with sync_playwright() as p:
     du, dv = moved["params"]["dx"], moved["params"]["dy"]
     along = [du * math.cos(ang) + dv * math.sin(ang), -du * math.sin(ang) + dv * math.cos(ang)]
     assert max(abs(k) for k in along) > 0.5 and all(abs(k - round(k)) < 1e-3 for k in along), f"object drag left the grid: {along}"
+    assert page.evaluate(f"() => {engine}.snapData().points.length") > 0, "object drag left no snap points"
+    # Keys act on the view on screen, not on one a maximise has hidden (review round 12).
+    page.evaluate("document.activeElement.blur()")
+    page.keyboard.press("Shift+ArrowRight")
+    page.keyboard.press("PageUp")
+    for k in ("top", "perspective", "front", "right"):
+        assert all(n == n for n in cam(k)["position"] + cam(k)["target"]), f"a view key broke the {k} camera"
     typed("Osnap", "Undo", "SelNone")
     page.wait_for_function(f"() => document.querySelector('.option-id').innerText === {was!r}", timeout=30000)
     settled()
@@ -721,6 +728,44 @@ with sync_playwright() as p:
     page.wait_for_selector(".vp-canvas", timeout=30000)
     settled()
     assert option()["params"]["floors"] == before_floors - 2, "leaving the page lost the preview"
+
+    # Review round 12. A lock made during a preview locks what the preview shows.
+    typed("SelNone")
+    settled()
+    prior = option()
+    held_id = next(m["id"] for m in prior["masses"] if m["id"].startswith(("court.wing.S", "court.wing.E")))
+    wanted = prior["params"]["floors"] + 2
+    storeys = page.get_by_label("Storeys", exact=True)
+    storeys.focus()
+    page.keyboard.press("ArrowRight")
+    page.keyboard.press("ArrowRight")
+    page.wait_for_timeout(500)
+    was = shown()
+    page.locator(".mass", has_text=held_id).first.locator(".lock").click()
+    changed(was)
+    page.wait_for_function("() => document.querySelector('.lock.on')", timeout=30000)
+    settled()
+    after = option()
+    locked_mass = next(m for m in after["masses"] if m["id"] == held_id)
+    assert after["params"]["floors"] == wanted and held_id in after["locks"], after["params"]
+    assert locked_mass["floors"] == wanted, f"the lock kept the storeys from before the preview: {locked_mass['floors']}, not {wanted}"
+    # Draw during a preview keeps what the preview shows, and leaves undo steps for both.
+    page.locator(".lock.on").first.click()
+    page.wait_for_function("() => !document.querySelector('.lock.on')", timeout=30000)
+    settled()
+    storeys.focus()
+    page.keyboard.press("ArrowLeft")
+    page.wait_for_function("() => document.querySelector('.actions.regen').innerText.includes('Preview')", timeout=10000)
+    page.wait_for_timeout(300)
+    previewed = page.locator(".vp-hud").inner_text()
+    was = shown()
+    page.locator(".seg.big button", has_text="Draw").click()
+    changed(was)
+    settled()
+    frozen = option()
+    assert frozen["family"] == "manual" and frozen["params"]["floors"] == wanted - 1, f"Draw lost the preview: {frozen['params']}"
+    assert max(m["floors"] for m in frozen["masses"]) >= wanted - 1, "Draw lost the preview's storeys"
+    assert previewed.split("Area")[1].split("m²")[0] == page.locator(".vp-hud").inner_text().split("Area")[1].split("m²")[0], "Draw changed the area on show"
     print("Draw keeps the massing; several sides; preview until Regenerate")
 
     # Previewing another lot on the Site page must not change the open study's site.
@@ -898,6 +943,42 @@ with sync_playwright() as p:
     page.wait_for_function("() => !document.querySelector('.vp-hud').innerText.includes('studies')", timeout=30000)
     page.unroute(studies_of_a)
     print("a late reply from another project does not stall the studies")
+    # A preview kept on leaving the page survives opening another project straight after, even
+    # behind a slow save (review round 12).
+    page.wait_for_function("() => !document.querySelector('.vp-hud').innerText.includes('saving')", timeout=30000)
+    slow = []
+    letgo = [False]
+
+    def hold_saves(route):
+        if letgo[0] or route.request.method != "POST":
+            route.continue_()
+        else:
+            slow.append(route)
+    selected = "(p) => fetch(`/api/projects/${p}`).then((r) => r.json()).then((j) => j.project.options[j.project.selected].params.floors)"
+    floors = page.evaluate(selected, made[1])
+    page.route("**/api/projects/*/options", hold_saves)
+    level = page.get_by_label("Storeys", exact=True)
+    level.focus()
+    page.keyboard.press("ArrowRight")
+    page.get_by_role("button", name="Regenerate").click()
+    page.wait_for_timeout(300)
+    assert slow, "the save was not held"
+    level.focus()
+    page.keyboard.press("ArrowRight")
+    page.wait_for_timeout(200)
+    page.locator(".top nav button", has_text="Site").click()
+    page.wait_for_selector(".lot-list button", timeout=10000)
+    if not page.locator(".float details.saved .link-row").first.is_visible():
+        page.locator(".float details.saved summary").click()
+    page.locator(".float details.saved .link-row", has_text="second A").first.click()
+    page.wait_for_timeout(500)
+    letgo[0] = True
+    for r in slow:
+        r.continue_()
+    page.wait_for_function(f"() => location.search.includes('{made[0]}')", timeout=30000)
+    page.unroute("**/api/projects/*/options", hold_saves)
+    assert page.evaluate(selected, made[1]) == floors + 2, "the kept preview was lost on opening another project"
+    print("a preview kept on leaving survives opening another project")
     b_opts = page.evaluate("(p) => fetch(`/api/projects/${p}`).then((r) => r.json()).then((j) => Object.keys(j.project.options))", made[1])
     a_opts = set(page.evaluate("(p) => fetch(`/api/projects/${p}`).then((r) => r.json()).then((j) => Object.keys(j.project.options))", made[0]))
     wrong = [u for u in posts[:sent] if "oid=" in u and u.split("oid=")[1] not in a_opts]

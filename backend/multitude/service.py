@@ -208,13 +208,17 @@ def _start_of(p: Project, params: DesignParams, parent: DesignOption | None,
               ) -> tuple[list[Mass], list[Edit] | None]:
     """What a new option starts from, and the edits to play on it.
 
-    Setting a recipe aside (Draw) keeps the massing on show: what the recipe made becomes the base
-    and the edits stay in the history. If they would not land on the same result, which locks can
-    cause, the result itself becomes the base, so the massing never changes at this step."""
+    Setting a recipe aside (Draw) keeps the massing on show: what the edits played on, locks
+    included, becomes the base and the edits stay in the history, so what was drawn outlasts this
+    step (review round 12). If they would still not land on the same result, the result itself
+    becomes the base, so the massing never changes here; that needs an option whose own start can
+    no longer be rebuilt, and is the one case where generating again would not keep a drawing."""
     if params.family != "manual" or parent is None or parent.family == "manual":
         return _base_of(parent), edits
     site = site_polygon(p.site_bbl)
-    made = edits_mod.compose(p.site_bbl, site, p.brief, p.zoning, parent.params).masses
+    above = p.options.get(parent.parent_id) if parent.parent_id else None
+    made = edits_mod.recipe_base(p.site_bbl, site, p.brief, p.zoning, parent.params, parent.edits,
+                                 parent.locks, above, [])[0]
     trial = edits_mod.compose(p.site_bbl, site, p.brief, p.zoning, params, edits, locks, parent,
                               made)
     if trial.geometry_hash == parent.geometry_hash or (edits or []) != parent.edits:

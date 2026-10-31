@@ -95,7 +95,7 @@ export function DesignPage({ s, theme }: { s: Study; theme: Theme }) {
   // Recipes preview at once and wait for Regenerate. Draw changes no geometry, so it applies at once.
   const pickFamily = (f: NonNullable<DesignParams['family']>) => {
     if (f !== 'manual') { s.previewParams({ ...p, family: f }); return }
-    if (v) s.commitParams({ ...p, family: f })
+    if (v || s.draft?.masses.length) { s.keepShown(); s.commitParams({ ...p, family: f }) }
     else { s.revertParams(); s.setParams({ ...p, family: f }) }
   }
   const changed = !v ? family !== 'manual' : !s.sameParams(p, v.option.params)

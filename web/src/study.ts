@@ -194,7 +194,18 @@ export function useStudy() {
   }
 
   const keepRef = useRef<() => void>(() => undefined)
-  const go = useCallback((p: Page) => { keepRef.current(); setPageState(p); writeUrl(p, pidRef.current) }, [])
+  // A preview kept on leaving the page is a promise: opening another project waits for it, since
+  // that drops whatever is still queued for this one (review round 12).
+  const leaving = useRef<Promise<unknown> | null>(null)
+  const go = useCallback((p: Page) => {
+    keepRef.current()
+    leaving.current = queue.current
+    setPageState(p); writeUrl(p, pidRef.current)
+  }, [])
+  const afterLeaving = async () => {
+    if (leaving.current) await Promise.race([leaving.current, new Promise((ok) => window.setTimeout(ok, 8000))])
+    leaving.current = null
+  }
 
   const run = useCallback(async (label: string, fn: () => Promise<void>) => {
     setBusy(label); setError(null)
@@ -221,6 +232,7 @@ export function useStudy() {
 
   const startStudy = useCallback((bbl: string) => run('starting study', async () => {
     const ticket = ++latest.current
+    await afterLeaving()
     live.current = null; session.current++; setPid(null); resetStudy()
     const s = previewSite?.site.bbl === bbl ? previewSite : await api.prepare(bbl)
     const p = await api.createProject(`Study · ${s.site.address ?? bbl}`, bbl)
@@ -234,6 +246,7 @@ export function useStudy() {
 
   const openProject = useCallback((id: string, toPage?: Page) => run('opening study', async () => {
     const ticket = ++latest.current
+    await afterLeaving()
     live.current = null; session.current++; setPid(null); resetStudy()
     const pv = await api.project(id)
     const p = pv.project
@@ -268,12 +281,14 @@ export function useStudy() {
     previewWanted.current = null
     return buildNext(p, keepEdits)
   }
-  const buildNext = (p: DesignParams, keepEdits: boolean) => pid && enqueue(async () => {
+  // The locks are those of the moment this was asked for: a lock chosen after a preview applies to
+  // what that preview becomes, so it must not be copied from the option before it (review round 12).
+  const buildNext = (p: DesignParams, keepEdits: boolean, held = locksRef.current) => pid && enqueue(async () => {
     const ticket = ++choice.current
     const shown = viewRef.current
     const keep = keepEdits && shown ? shown : null
     try {
-      const v = await track(api.generate(pid, p, keep ? locksRef.current : [], keep ? keep.option.id : null, keep ? keep.option.edits ?? [] : []))
+      const v = await track(api.generate(pid, p, keep ? held : [], keep ? keep.option.id : null, keep ? keep.option.edits ?? [] : []))
       if (!current(pid) || ticket !== choice.current) return
       setSelectedMass(null)
       adopt(v)
@@ -424,10 +439,10 @@ export function useStudy() {
 
   /** Locks are part of the option: saved at once, so they are there after a reload, and undoable. */
   const saveLocks = (next: string[]) => {
+    keepShown()
     setLocks(next)
     locksRef.current = next
     if (!pid) return
-    keepShown()
     void enqueue(async () => {
       const shown = viewRef.current
       if (!shown) return

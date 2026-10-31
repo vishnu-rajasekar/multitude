@@ -636,3 +636,45 @@ def test_previewing_draw_changes_nothing_and_saves_nothing(pid):
     out = service.preview_option(pid, drawing(COURT), [], made.id, [])
     assert sorted(m["id"] for m in out["masses"]) == sorted(m.id for m in made.masses)
     assert set(service.get(pid).options) == before
+
+
+def test_a_drawing_outlasts_draw_when_a_lock_reshaped_the_recipe(pid):
+    """Review round 12: the geometry was kept but the edit list was emptied, so generating again
+    removed the drawing."""
+    made, _ = service.generate_option(pid, COURT)
+    held = made.masses[0].id
+    locked, _ = service.generate_option(pid, COURT, [held], made.id, [])
+    deeper = COURT.model_copy(update={"depth_m": 12})
+    changed, _ = service.generate_option(pid, deeper, [held], locked.id, [])
+    drawn, _ = service.add_edit(pid, changed.id, box_edit(), [held])
+    frozen, _ = service.generate_option(pid, drawing(deeper), [held], drawn.id, drawn.edits)
+    assert frozen.geometry_hash == drawn.geometry_hash
+    assert [e.id for e in frozen.edits] == ["drawn"]
+    again, _ = service.generate_option(pid, deeper, [held], frozen.id, frozen.edits)
+    assert "drawn" in {m.id for m in again.masses}
+
+
+def test_locking_after_draw_is_a_new_option(pid):
+    """Review round 12: same id, so it overwrote the unlocked option and left no undo step."""
+    made, _ = service.generate_option(pid, COURT)
+    frozen, _ = service.generate_option(pid, drawing(COURT), [], made.id, [])
+    locked, _ = service.generate_option(pid, drawing(COURT), [made.masses[0].id], frozen.id, [])
+    assert locked.id != frozen.id and locked.parent_id == frozen.id
+    assert service.get(pid).options[frozen.id].locks == []
+
+
+def test_settings_kept_by_draw_do_not_overwrite_each_other(pid):
+    made, _ = service.generate_option(pid, COURT)
+    frozen, _ = service.generate_option(pid, drawing(COURT), [], made.id, [])
+    other = service.generate_option(pid, drawing(COURT).model_copy(update={"depth_m": 12}), [],
+                                    frozen.id, [])[0]
+    assert other.id != frozen.id and other.geometry_hash == frozen.geometry_hash
+
+
+def test_two_passages_still_measure_the_court():
+    """Review round 12: only the first passage was closed, so a valid court read as no court."""
+    from multitude.metrics import run_metrics
+    for sides in (["N"], ["N", "S"], ["N", "E"]):
+        opt = court(passage_sides=sides)
+        m = {x.key: x.value for x in run_metrics(opt, SQUARE, Brief(), "t").metrics}
+        assert m["court_area"] and m["court_width"] > 30, sides
