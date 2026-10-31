@@ -771,3 +771,16 @@ def test_a_scaled_court_is_still_measured():
     opt = plain.model_copy(update={"masses": list(grown.values())})
     m = {x.key: x.value for x in run_metrics(opt, box(-20, -20, 80, 80), Brief(), "t").metrics}
     assert m["court_area"] and m["court_width"] > 30
+
+
+def test_pieces_pulled_apart_on_an_option_saved_with_the_gap_alone():
+    """Review round 17: without the newer field, the size test was skipped and invented a court."""
+    from multitude.metrics import run_metrics
+    plain = court(passage_sides=["N"])
+    moved = play(plain.masses, edit("move", ["court.wing.N1.a"], dx=10.0, dy=-12.0))
+    trace = [t.model_copy(update={"params": {k: v for k, v in t.params.items()
+                                             if k != "pieces_m2"}})
+             for t in plain.trace]
+    opt = plain.model_copy(update={"masses": list(moved.values()), "trace": trace})
+    m = {x.key: x.value for x in run_metrics(opt, box(-20, -20, 80, 80), Brief(), "t").metrics}
+    assert m["court_area"] is None

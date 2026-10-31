@@ -26,7 +26,7 @@ from shapely.ops import unary_union
 from .contracts import Brief, Check, DesignOption, Metric, StudyRun, ZoningAnalysis
 from .geometry import facing_of, mass_depth, polygons, same_footprint, to_polygon, union_touching
 
-ADAPTER_VERSION = "metrics/0.14.0"  # 0.12: every passage closed, by its gap or its pieces
+ADAPTER_VERSION = "metrics/0.15.0"  # 0.12: every passage closed, by its gap or its pieces
 
 
 def level_unions(option: DesignOption) -> list[Polygon]:
@@ -332,8 +332,12 @@ def run_metrics(option: DesignOption, site: Polygon, brief: Brief, input_hash: s
                     both = unary_union(pieces)
                     fill = both.convex_hull.difference(both)
                     gap, made = cut.params.get("gap"), cut.params.get("pieces_m2")
-                    if not gap or not made or (
-                            fill.area / both.area <= to_polygon(gap).area / made * 1.05):
+                    if not gap:
+                        between.append(fill)
+                    elif made:
+                        if fill.area / both.area <= to_polygon(gap).area / made * 1.05:
+                            between.append(fill)
+                    elif fill.area <= to_polygon(gap).area * 1.05:  # saved with the gap alone
                         between.append(fill)
             for fills in (recorded, between):
                 court = [h for p in polygons(unary_union([footprint, *fills])) for h in p.interiors]

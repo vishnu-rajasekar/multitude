@@ -615,3 +615,6 @@ fractions, whole steps and sideways drift. The same round showed a second kind o
 passed while Draw was wiping the model, because no check asked what a designer would expect when
 switching tools. **Lesson:** don't infer what you can't reliably detect; give a plain rule and a
 modifier key. And checks only prove what they ask, so each real report should become a check.
+
+### 52. Six review rounds, and when to stop without a clean one
+Round 12 found eight real bugs in work every check had passed. Then 4, 5, 3, 2, 1. Several were caused by the fix from the round before. The clearest case was waiting for a save before opening another project: no time limit could hang forever, a limit could lose the save, and a limit shared by two openings could reset the wrong queue. Each answer moved the bug somewhere narrower. The rule said stop when a round finds nothing serious, and no round came back empty, so I stopped by judgement once the last finding needed data saved in a window of a few hours, and wrote down that the rule was not strictly met. **Lesson:** a stopping rule is worth keeping even when you break it, because then the breach is a visible decision. And a timing fix usually needs asking "who else is waiting on this?" before it is written.
