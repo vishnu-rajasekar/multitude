@@ -21,7 +21,7 @@ Rhino-style commands, and the look follows Rayon, with folding trays.
 | Evaluate (MT-23, MT-24) | Climate (TMY3 JFK: degree days, daily range, cool nights, ventilation hours, wind; sun on ground), facade (wall sun by facing, 4 rules), structure (spans, depth, clear height, cores, cantilevers). | `test_climate.py`, `test_structure.py`; eval E8 6/6 |
 | Decide | Comparison table, decision sheet, Rhino bake, and .3dm / .glb written in the browser. | `test_sheet.py`; browser check downloads both files and reads the .3dm back with rhino3dm (metres, masses with storeys) |
 | Study graph | Four studies, each keyed on exactly what it reads. | E8 6/6 (incl. structural system change reruns only structure) |
-| Harness | `scripts/check.sh` (lint, version discipline, 167 tests, contract drift, web build, 11 evals; `--ui` walks all six pages with hard assertions); pre-commit hook. | hook blocked a long-line commit this session |
+| Harness | `scripts/check.sh` (lint, version discipline, 168 tests, contract drift, web build, 11 evals; `--ui` walks all six pages with hard assertions); pre-commit hook. | hook blocked a long-line commit this session |
 | Rhino (MT-11, MT-12) | Python client; C# dockable panel hosting the app. | rebuilt plugin still needs a live retest after a Rhino restart |
 
 ## Bugs found and fixed this session
@@ -53,6 +53,6 @@ Rhino-style commands, and the look follows Rayon, with folding trays.
 
 ## Next actions
 
-1. Review of the 31 Oct navigation, Regenerate and Draw work: rounds 12 to 16 found 8, 4, 5, 3 and 2, all fixed bar one old-data case; see `docs/reviews/`.
+1. Review of the 31 Oct navigation, Regenerate and Draw work stopped at round 17 (8, 4, 5, 3, 2, 1 findings, all fixed bar old-data cases; the last fix is not re-reviewed). Records in `docs/reviews/`.
 2. Retest the Rhino panel (user): the page inside it changed too.
 3. Case study for the application; designers try the demo task.
