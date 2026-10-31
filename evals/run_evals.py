@@ -23,7 +23,7 @@ import pvlib
 from shapely.geometry import box
 from shapely.ops import unary_union
 
-from multitude import daylight, energy, performance, service
+from multitude import performance, service
 from multitude.contracts import Brief, DesignParams, Edit
 from multitude.edits import compose
 from multitude.geometry import polygons, to_polygon
@@ -384,7 +384,7 @@ def e12():
     d = json.loads((HERE / "daylight_bench.json").read_text())
     lots = [x for x in d["lots"] if "fast_vs_strong_mae" in x]
     worst = max(x["fast_vs_strong_mae"] for x in lots)
-    current = d.get("adapter_version") == daylight.ADAPTER_VERSION
+    current = d.get("fingerprint") == performance.reference_fingerprint("daylight")
     record(
         "E12",
         "Fast daylight vs strict Radiance",
@@ -400,19 +400,21 @@ def e12():
 
 def e13():
     d = json.loads((HERE / "energy_bench.json").read_text())
-    current = d.get("adapter_version") == energy.ADAPTER_VERSION
+    current = d.get("fingerprint") == performance.reference_fingerprint("energy")
     ok = d["heating"]["mean_abs_share"] < 0.1 and d["cooling"]["mean_abs_share"] < 0.1 \
         and d["overheating"]["mean_abs_share"] < 0.2 and current
     record(
         "E13",
         "Fast energy vs EnergyPlus",
-        "mean error on 8 rooms (heating / cooling / overheating)",
+        "total error / total output on 8 rooms (heating / cooling / overheating)",
         f"{d['heating']['mean_abs_share']:.0%} / {d['cooling']['mean_abs_share']:.0%} / "
         f"{d['overheating']['mean_abs_share']:.0%}",
         "< 10% / < 10% / < 20%, on the current method",
         ok,
         f"EnergyPlus {d['ep_seconds_each']:.1f} s a room; fast {d['fast_seconds_all']:.2f} s for "
-        "all 8. Open sky, no ground contact. One factor (glass at low sun angles, 0.85) was set on "
+        f"all 8. Worst room: heating {d['worst_room']['heat']:.0%}, cooling "
+        f"{d['worst_room']['cool']:.0%}, overheating {d['worst_room']['over']:.0%}. "
+        "Open sky, no ground contact. One factor (glass at low sun angles, 0.85) was set on "
         "these same rooms.",
     )
 

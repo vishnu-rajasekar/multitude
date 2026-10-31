@@ -636,3 +636,6 @@ worth what you can measure against the thing it replaces, and a benchmark on typ
 replace small tests on the awkward ones. Also read licences before writing code: AGPL ruled out one obvious
 library, and a missing Mac build ruled out another.
 
+### 55. The reviewer found what my benchmark could not
+My daylight numbers looked excellent, and Codex then showed why that proved little. The benchmark only placed rooms that fit, on plain massing, so it could not see that the app also evaluated rooms that stuck out through a thin bar, that a lifted slab overhead was invisible to the sky mask, or that a window against a neighbour's party wall still got light. Even the check meant to catch out-of-date numbers passed when Codex set the window U-value to 200, because it compared a version label instead of the inputs. Codex also independently confirmed the sky order and the heat equations, which is the part I could not check myself. **Lesson:** a benchmark measures the cases you gave it. Ask a reviewer to attack the gap between what was measured and what the product does. And a freshness check must compare what the result depends on, not a name for it.
+

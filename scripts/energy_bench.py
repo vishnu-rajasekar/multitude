@@ -21,6 +21,7 @@ import numpy as np
 from multitude.climate import EPW, _rows
 from multitude.daylight import ROOM, load_solar_sky, patch_vectors, window_sun
 from multitude.energy import ADAPTER_VERSION, ENVELOPE, adaptive_limit, room_areas, simulate
+from multitude.performance import reference_fingerprint
 
 ROOT = Path(__file__).resolve().parents[1]
 EP_DIR = next((ROOT / ".tools" / "ep").glob("EnergyPlus-*"), None)
@@ -103,14 +104,14 @@ ZoneInfiltration:DesignFlowRate, Air, Z, AlwaysOn, AirChanges/Hour, , , , {e['ai
 {FREE_VENT.format(ach=e['vent_air_changes'] - e['air_changes']) if free else HVAC}
 Output:Variable, *, Zone Ideal Loads Zone Sensible Heating Energy, Hourly;
 Output:Variable, *, Zone Ideal Loads Zone Sensible Cooling Energy, Hourly;
-Output:Variable, *, Zone Mean Air Temperature, Hourly;
+Output:Variable, *, Zone Operative Temperature, Hourly;
 Output:Variable, *, Enclosure Windows Total Transmitted Solar Radiation Energy, Hourly;
 _area, {area};
 """.replace(f"_area, {area};\n", "")
 
 
 def run_free(azimuth: float, top: bool) -> float:
-    """Hours over the adaptive limit in EnergyPlus, no heating or cooling, windows opened."""
+    """Operative hours over the adaptive limit in EnergyPlus, no heating or cooling, windows opened."""
     with tempfile.TemporaryDirectory() as td:
         td = Path(td)
         (td / "in.idf").write_text(idf(azimuth, top, free=True))
@@ -121,7 +122,7 @@ def run_free(azimuth: float, top: bool) -> float:
             raise RuntimeError(((td / "eplusout.err").read_text() or r.stdout)[-1200:])
         lines = csv.read_text().splitlines()
         head = lines[0].split(",")
-        col = next(i for i, h in enumerate(head) if "Zone Mean Air Temperature" in h)
+        col = next(i for i, h in enumerate(head) if "Zone Operative Temperature" in h)
         temps = np.array([float(ln.split(",")[col]) for ln in lines[1:8761]])
         out_c = np.array([r_["t"] for r_ in _rows()])
         return float((temps > adaptive_limit(out_c)).sum())
@@ -182,14 +183,16 @@ def main() -> None:
         base = np.mean([t[f"ep_{k}"] for t in table])
         return {"mean_abs": float(np.abs(e).mean()), "bias": float(np.mean(e)),
                 "mean_abs_share": float(np.abs(e).mean() / base)}
+    worst = {k: max(abs(t[f"fast_{k}"] - t[f"ep_{k}"]) / t[f"ep_{k}"] for t in table)
+             for k in ("heat", "cool", "over")}
     total_ep = [t["ep_heat"] + t["ep_cool"] for t in table]
     total_fast = [t["fast_heat"] + t["fast_cool"] for t in table]
-    out = {"adapter_version": ADAPTER_VERSION, "cases": table, "ep_seconds_each": float(np.mean([r["seconds"] for r in ref])),
+    out = {"adapter_version": ADAPTER_VERSION, "fingerprint": reference_fingerprint("energy"), "worst_room": worst, "cases": table, "ep_seconds_each": float(np.mean([r["seconds"] for r in ref])),
            "fast_seconds_all": fast_s, "heating": err("heat"), "cooling": err("cool"),
            "sun": err("sun"), "overheating": err("over"),
            "rank_corr_total": float(np.corrcoef(np.argsort(np.argsort(total_ep)),
                                                 np.argsort(np.argsort(total_fast)))[0, 1]),
-           "envelope": ENVELOPE, "limit_summer_c": float(adaptive_limit(np.zeros(8760)).max())}
+           "envelope": ENVELOPE, "limit_summer_c": float(np.nanmax(adaptive_limit(np.full(8760, 25.0))))}
     (ROOT / "evals" / "energy_bench.json").write_text(json.dumps(out, indent=1))
     print(json.dumps({k: v for k, v in out.items() if k not in ("cases", "envelope")}, indent=1))
     for t in table:

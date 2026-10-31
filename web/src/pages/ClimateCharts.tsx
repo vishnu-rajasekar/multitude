@@ -117,7 +117,7 @@ export function WindRose({ d }: { d: Data }) {
       <figcaption><b>Wind rose</b><span>Where the wind comes from, as a share of {season === 'year' ? 'the year' : `${season} hours`}.</span></figcaption>
       <div className="chart-filter"><Seg value={season} options={[['year', 'Year'], ['summer', 'Jun to Aug'], ['winter', 'Dec to Feb']]} onChange={setSeason} /></div>
       <svg viewBox={`0 0 ${S} ${S}`} width="100%" role="img" aria-label={`Wind rose: most often from ${d.wind.sectors[most]}`}>
-        {[0.25, 0.5, 0.75, 1].map((f) => <g key={f}><circle cx={C} cy={C} r={R * f} className={f === 1 ? 'axis' : 'grid'} /><text x={C + 3} y={C - R * f - 2}>{Math.round(scale * f)}%</text></g>)}
+        {[0.25, 0.5, 0.75, 1].map((f) => <g key={f}><circle cx={C} cy={C} r={R * f} className={f === 1 ? 'axis' : 'grid'} /><text x={C + 3} y={C - R * f + 10}>{Math.round(scale * f)}%</text></g>)}
         {w.sectors.map((s, i) => {
           let run = 0
           return (
@@ -242,7 +242,7 @@ export function Psychro({ d }: { d: Data }) {
   const poly = (ps: number[][]) => ps.map(([t, w], i) => `${i ? 'L' : 'M'}${x(t).toFixed(1)} ${y(Math.min(w, wMax)).toFixed(1)}`).join('') + 'Z'
   return (
     <figure className="chart wide" data-chart="psychro">
-      <figcaption><b>Psychrometric chart</b><span>Each dot is an hour of the year. Inside an outline, people are comfortable indoors without help.</span></figcaption>
+      <figcaption><b>Psychrometric chart</b><span>Each dot is an hour of the year. An outline marks the temperature and humidity people find comfortable indoors, in light or warm clothes.</span></figcaption>
       <svg viewBox={`0 0 ${W} ${H}`} width="100%" role="img" aria-label={`Psychrometric chart: ${Math.round(share * 100)} percent of hours fall in a comfort zone`}>
         <defs><clipPath id="psy"><rect x={L} y={T} width={W - L - Rt} height={H - T - B} /></clipPath></defs>
         {[-20, -10, 0, 10, 20, 30, 40].map((t) => <g key={t}><line x1={x(t)} x2={x(t)} y1={T} y2={H - B} className="grid" /><text x={x(t)} y={H - B + 13} textAnchor="middle">{t}</text></g>)}
@@ -258,7 +258,7 @@ export function Psychro({ d }: { d: Data }) {
         <text x={(L + W - Rt) / 2} y={H - 1} textAnchor="middle">Air temperature, °C</text>
         <text x={L + 3} y={T + 9}>g of water per kg of air</text>
       </svg>
-      <div className="chart-readout">{Math.round(share * 100)}% of hours fall in a comfort zone without heating, cooling or shade.</div>
+      <div className="chart-readout">{Math.round(share * 100)}% of the year's outdoor hours fall inside those outlines. This describes the weather, not a building.</div>
       <p className="note">Zones are PMV −0.5 to +0.5 from {d.psychro.tool}. {d.psychro.settings}. Curves are 20 to 100% relative humidity.</p>
     </figure>
   )

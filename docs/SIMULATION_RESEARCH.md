@@ -10,11 +10,11 @@ reused, so no GPU and no training are needed. This is built and measured:
 
 | | Annual daylight, per room | Needs | Error against strict Radiance |
 |---|---|---|---|
-| **Multitude's method** (room table, sky mask, year sky) | 0.02 s | any laptop | 4.1 points on average |
-| Radiance, ordinary settings | 0.17 s | 16 CPU threads | 2.0 points on average |
-| Radiance, strict settings (the reference) | 0.74 s | 16 CPU threads | – |
+| **Multitude's method** (room table, sky mask, year sky) | 0.013 s | no GPU | 3.5 points on average |
+| Radiance, ordinary settings | 0.16 s | 16 CPU threads | 2.5 points on average |
+| Radiance, strict settings (the reference) | 0.67 s | 16 CPU threads | – |
 
-Measured on this 2019 Intel MacBook Pro, on 174 rooms cut into real massing on three New York lots,
+Measured on this 2019 Intel MacBook Pro, on 191 rooms cut into real massing on three New York lots,
 with real neighbours and the JFK weather file. The rerun recipe is `scripts/daylight_bench.py`; the raw
 numbers are in `evals/daylight_bench.json`.
 
@@ -43,8 +43,8 @@ or glare. The table can grow to a few room types and window shares, but not to a
 is the point to bring in step 2, and later step 4.
 
 **What the numbers do not show.** Only one room type was tested. The room in the test is the same as the
-room in the table, so this is the method at its best. It reads about 3 points high on
-average. Blinds are not modelled, so these are not LM-83 or LEED results. Sun is spread over a sky patch
+room in the table, so this is the method at its best. It reads about 2.5 points high on
+average. It gives the same 55% verdict as strict Radiance for 93% of rooms overall, but 77% on one lot with many rooms close to that line, so treat a room near 55% as undecided. Lifted masses and plans with holes were not in the test. Blinds are not modelled, so these are not LM-83 or LEED results. Sun is spread over a sky patch
 in the fast method and over a much smaller one in the strict run. I have not compared Radiance itself
 with measured buildings; I am relying on its published validation.
 
@@ -54,14 +54,14 @@ The study uses the ISO 13790 hourly room model, shaded by the same sky masks. Al
 
 | Eight test rooms (four facings, mid-building and under a roof) | EnergyPlus | Fast |
 |---|---|---|
-| Time | 2.2 s a room | 0.44 s for all 8 |
-| Heating error | reference | 2% |
-| Cooling error | reference | 5% |
-| Overheating hours error | reference | 10%, reading high |
+| Time | 2.2 s a room | 0.50 s for all 8 |
+| Heating error, total / worst room | reference | 2% / 9% |
+| Cooling error, total / worst room | reference | 5% / 13% |
+| Overheating hours error, total / worst room | reference | 9% / 31% |
 
-One factor, for glass at low sun angles, was set using these same rooms, so the cooling figure flatters
-the method. Rooms were in open sky with no ground contact. Shaded rooms and ground floors have not been
-compared, and they are the next check. Recipe: `scripts/energy_bench.py`.
+Total error is the rooms' errors added up without sign, over the reference total. One factor, for glass at low sun angles, was set using these same rooms, so the cooling figure flatters
+the method. Rooms were in open sky with no ground contact. Shaded rooms, ground floors and floors open to the air have
+not been compared, and they are the next check. Recipe: `scripts/energy_bench.py`.
 
 Albedya, your reference, names EnergyPlus as its engine for room studies. EnergyPlus at about 2 s a room
 is fine for one room, and too slow for 180 rooms on every edit. So the shortcut model answers while you

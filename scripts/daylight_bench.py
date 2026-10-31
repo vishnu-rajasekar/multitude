@@ -41,14 +41,15 @@ from multitude.daylight import (
     ROOM_TABLE_PATH,
     SKY_PATH,
     SOLAR_SKY_PATH,
+    SkyScene,
     annual_lux,
     room_sensors,
     sda,
-    sky_mask,
     table_for,
 )
 from multitude.geometry import polygons, to_polygon
 from multitude.grammar import generate
+from multitude.performance import reference_fingerprint
 from multitude.sites import context_buildings, site_polygon
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -180,12 +181,13 @@ def pick_rooms(option, n: int, seed: int, context=()) -> list[dict]:
                     continue
                 d = ((e[0] - a[0]) / L, (e[1] - a[1]) / L)
                 nrm = (d[1], -d[0])
-                floors = int((top - b + 1e-6) // 3.05)
+                floors = max(1, option.masses[mi].floors)
+                storey = (top - b) / floors
                 for fl in range(floors):
                     for k in range(int(L // (w + 1))):
                         s0 = 0.5 + k * (w + 1)
                         cand.append({"mass": mi, "wall": wi, "a": a, "d": d, "n": nrm, "s0": s0,
-                                     "z0": b + fl * 3.05, "ring": ring})
+                                     "z0": b + fl * storey, "ring": ring})
     rng.shuffle(cand)
     picked, plans = [], []
     for c in cand:
@@ -357,8 +359,9 @@ def run_lot(bbl: str, n_rooms: int, seed: int, params: dict, strong=None) -> dic
                                                   m.base_m + m.height_m) for m in option.masses]
     t0 = time.perf_counter()
     fast_lux = []
+    sky_scene = SkyScene(solids)
     for (_a, r) in masks_at:
-        V = sky_mask(_centre(r), r["n"], solids)
+        V = sky_scene.mask(_centre(r), r["n"])
         vis.append(float(V[1:].mean()))
         T = table_for(r["n"])
         fast_lux.append((annual_lux(T, V, sky), annual_lux(T, np.ones_like(V), sky)))
@@ -430,7 +433,7 @@ def main() -> None:
         prep["sky"] = build_sky()
         prep["tables"] = build_tables()
     strong = strong_sky_matrix() if a.strong else None
-    out = {"adapter_version": ADAPTER_VERSION, "preparation": prep, "ambient": AB, "strong_ambient": STRONG_AB, "room": ROOM, "lots": []}
+    out = {"adapter_version": ADAPTER_VERSION, "fingerprint": reference_fingerprint("daylight"), "preparation": prep, "ambient": AB, "strong_ambient": STRONG_AB, "room": ROOM, "lots": []}
     for bbl in a.lots.split(","):
         for params in ({"family": "court", "floors": 5, "depth_m": 10},
                        {"family": "bars", "floors": 6}):

@@ -10,13 +10,16 @@ Checked against the slow engines by scripts/daylight_bench.py and scripts/energy
 from __future__ import annotations
 
 import hashlib
-import math
+import json
 import time
 
 import numpy as np
 import shapely
+from shapely.geometry import LineString, Polygon
 from shapely.geometry.polygon import orient
 
+from . import codeprint
+from .climate import EPW
 from .contracts import DesignOption, Metric, StudyRun
 from .daylight import ADAPTER_VERSION as DAYLIGHT_VERSION
 from .daylight import (
@@ -39,7 +42,7 @@ from .energy import ADAPTER_VERSION as ENERGY_VERSION
 from .energy import ENVELOPE, room_areas, simulate
 from .geometry import facing_of, polygons, to_polygon
 
-ADAPTER_VERSION = f"performance/0.1.0+{DAYLIGHT_VERSION}+{ENERGY_VERSION}"
+ADAPTER_VERSION = f"performance/0.2.0+{DAYLIGHT_VERSION}+{ENERGY_VERSION}"
 TARGET_ROOMS = 180
 ROOM_OK = 0.55  # IES LM-83: at least 55% of a space reaching the target is "nominally acceptable"
 UNKNOWN_HEIGHT_M = 12.0
@@ -50,15 +53,29 @@ def _file_sha(path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-# The room, envelope, sky and room table are inputs too: changing them must make old results stale.
+# The room, envelope, weather, sky and room table are inputs too: changing any of them must make old
+# results stale.
 ROOM_AND_SKY = {
     "room": ROOM,
     "envelope": ENVELOPE,
     "target_rooms": TARGET_ROOMS,
+    "weather": _file_sha(EPW),
     "sky": _file_sha(SKY_PATH),
     "solar_sky": _file_sha(SOLAR_SKY_PATH),
     "room_table": _file_sha(ROOM_TABLE_PATH),
 }
+
+
+def reference_fingerprint(kind: str) -> str:
+    """What a stored reference run was made with: every input and the method's code. An eval
+    compares this with the stored run, so a change to any of them means a new comparison."""
+    parts = {k: v for k, v in ROOM_AND_SKY.items() if k != "target_rooms"}
+    files = ["daylight.py"] if kind == "daylight" else ["daylight.py", "energy.py", "climate.py"]
+    if kind == "daylight":
+        parts.pop("envelope")
+    code = [codeprint.of_file(f) for f in files]
+    return hashlib.sha256(json.dumps([parts, code], sort_keys=True).encode()).hexdigest()[:16]
+
 
 _sky: np.ndarray | None = None
 _solar: np.ndarray | None = None
@@ -74,82 +91,115 @@ def _skies():
     return _sky, _solar, _vec
 
 
-def place_rooms(option: DesignOption, target: int | None = None) -> list[dict]:
-    """Rooms behind the outside walls at each storey. Walls where masses meet are not outside walls,
-    because each storey's plan is the union of what stands at that height. Each room stands for the
-    length of wall and the storeys around it, so sparse sampling still adds up to the whole."""
+def _storey_walls(option: DesignOption) -> list[dict]:
+    """Each mass, storey by storey: the lengths of its walls that face outside. A wall is outside
+    where no other mass stands against it at that height."""
     masses = [
-        (to_polygon(m.footprint), m.base_m, m.base_m + m.height_m, m.floors) for m in option.masses
+        (to_polygon(m.footprint), m.base_m, m.base_m + m.height_m, max(1, m.floors))
+        for m in option.masses
     ]
-    levels = sorted(
-        {round(b + i * (t - b) / max(1, f), 3) for _, b, t, f in masses for i in range(max(1, f))}
-    )
-    if not levels:
+    out = []
+    for mi, (plan, bottom, top, floors) in enumerate(masses):
+        h = (top - bottom) / floors
+        for i in range(floors):
+            z = bottom + i * h
+            mid = z + h / 2
+            others = [m[0] for j, m in enumerate(masses) if j != mi and m[1] <= mid < m[2]]
+            other = shapely.union_all(others) if others else None
+            cut = other.buffer(1e-6) if other is not None else None
+            standing = shapely.union_all([plan, *others])
+            walls = []
+            for poly in polygons(plan):
+                p = orient(poly, 1.0)
+                for ring in (p.exterior, *p.interiors):
+                    c = list(ring.coords)
+                    for a, b in zip(c[:-1], c[1:], strict=True):
+                        edge = LineString([a, b])
+                        pieces = [edge] if cut is None else _lines(edge.difference(cut))
+                        for piece in pieces:
+                            pa, pb = piece.coords[0], piece.coords[-1]
+                            # Keep the edge's direction: it decides which way is outside.
+                            if (pb[0] - pa[0]) * (b[0] - a[0]) + (pb[1] - pa[1]) * (
+                                b[1] - a[1]
+                            ) < 0:
+                                pa, pb = pb, pa
+                            walls.append((pa, pb, piece.length))
+            out.append({"z": z, "h": h, "walls": walls, "standing": standing})
+    return out
+
+
+def _lines(geom) -> list:
+    if geom.is_empty:
         return []
-    per_level = []
-    total = 0.0
-    for z in levels:
-        mid = z + 1.2
-        here = [m for m in masses if m[1] <= mid < m[2]]
-        if not here:
-            per_level.append((z, []))
-            continue
-        union = shapely.union_all([m[0] for m in here])
-        walls = []
-        for poly in polygons(union):
-            p = orient(poly, 1.0)
-            for ring in (p.exterior, *p.interiors):
-                c = list(ring.coords)
-                for a, b in zip(c[:-1], c[1:], strict=True):
-                    L = math.dist(a, b)
-                    if L >= ROOM["width_m"]:
-                        walls.append((a, b, L))
-                        total += L
-        per_level.append((z, walls))
+    return list(geom.geoms) if hasattr(geom, "geoms") else [geom]
+
+
+def _has_solid(masses: list, x: float, y: float, z: float) -> bool:
+    """Is a mass standing at this height over this point?"""
+    pt = shapely.Point(x, y)
+    return any(m[1] <= z < m[2] and m[0].contains(pt) for m in masses)
+
+
+def place_rooms(option: DesignOption, target: int | None = None) -> list[dict]:
+    """Rooms behind the outside walls, where the assumed room fits. Each room stands for its share
+    of the wall, so sparse sampling still adds up. A wall too short or a plan too narrow for the
+    room gets none: `assessed_share` says how much of the outside wall that leaves."""
+    storeys = _storey_walls(option)
+    total = sum(L for s in storeys for *_, L in s["walls"] if L >= ROOM["width_m"])
     if total <= 0:
         return []
+    masses = [(to_polygon(m.footprint), m.base_m, m.base_m + m.height_m) for m in option.masses]
+    levels = {z: i + 1 for i, z in enumerate(sorted({round(s["z"], 1) for s in storeys}))}
     spacing = max(ROOM["width_m"], total / (target or TARGET_ROOMS))
+    w, q = ROOM["width_m"], ROOM["wall_m"] + ROOM["depth_m"]
     rooms: list[dict] = []
-    for idx, (z, walls) in enumerate(per_level):
-        # Above this storey at this spot is open sky if nothing stands one storey up there.
-        next_z = per_level[idx + 1][0] if idx + 1 < len(per_level) else None
-        above = None
-        if next_z is not None:
-            here = [m[0] for m in masses if m[1] <= next_z + 1.2 < m[2]]
-            above = shapely.union_all(here) if here else None
-        below_z = per_level[idx - 1][0] if idx else None
-        below = None
-        if below_z is not None:
-            here = [m[0] for m in masses if m[1] <= below_z + 1.2 < m[2]]
-            below = shapely.union_all(here) if here else None
-        height = (next_z - z) if next_z is not None else ROOM["height_m"] + 0.3
-        for a, b, L in walls:
-            n = max(1, round(L / spacing))
+    for st in storeys:
+        z, h = st["z"], st["h"]
+        fit = st["standing"].buffer(1e-3)
+        for a, b, L in st["walls"]:
+            if L < w:
+                continue
+            n = max(1, int(L // spacing))  # rounded down, so every room's width fits on the wall
             dx, dy = (b[0] - a[0]) / L, (b[1] - a[1]) / L
             nx, ny = dy, -dx
             for k in range(n):
                 s = (k + 0.5) * L / n
-                # A point at the middle of the room, to ask what is above and below it.
-                cx = a[0] + dx * s - nx * (ROOM["depth_m"] / 2)
-                cy = a[1] + dy * s - ny * (ROOM["depth_m"] / 2)
-                pt = shapely.Point(cx, cy)
+                x, y = a[0] + dx * s, a[1] + dy * s
+                plan = Polygon(
+                    [
+                        (x - dx * w / 2, y - dy * w / 2),
+                        (x + dx * w / 2, y + dy * w / 2),
+                        (x + dx * w / 2 - nx * q, y + dy * w / 2 - ny * q),
+                        (x - dx * w / 2 - nx * q, y - dy * w / 2 - ny * q),
+                    ]
+                )
+                if not fit.contains(plan):
+                    continue
+                cx, cy = x - nx * q / 2, y - ny * q / 2
+                ground = z < 0.5
                 rooms.append(
                     {
-                        "x": a[0] + dx * s,
-                        "y": a[1] + dy * s,
+                        "x": x,
+                        "y": y,
                         "z": z,
+                        "h": h,
                         "nx": nx,
                         "ny": ny,
                         "dx": dx,
                         "dy": dy,
-                        "storey": idx + 1,
+                        "storey": levels[round(z, 1)],
                         "facing": facing_of(b[0] - a[0], b[1] - a[1]),
-                        "wall_m2": (L / n) * height,
-                        "top": above is None or not above.contains(pt),
-                        "bottom": z < 0.5 or below is None or not below.contains(pt),
+                        "wall_m2": (L / n) * h,
+                        "top": not _has_solid(masses, cx, cy, z + h + 0.05),
+                        "bottom": ground,
+                        "soffit": not ground and not _has_solid(masses, cx, cy, z - 0.05),
                     }
                 )
     return rooms
+
+
+def outside_wall_m2(option: DesignOption) -> float:
+    return sum(L * s["h"] for s in _storey_walls(option) for *_, L in s["walls"])
 
 
 def _weighted(
@@ -164,23 +214,49 @@ def analyse(option: DesignOption, context: list) -> dict:
     """Numbers for every room. `context` is (plan, height or None) as in the other studies."""
     sky, solar, vec = _skies()
     rooms = place_rooms(option)
+    wall = outside_wall_m2(option)
     if not rooms:
-        return {"rooms": []}
+        return {"rooms": [], "assessed_share": 0.0 if wall else None}
     solids = [(p, 0.0, h if h is not None else UNKNOWN_HEIGHT_M) for p, h in context]
     solids += [(to_polygon(m.footprint), m.base_m, m.base_m + m.height_m) for m in option.masses]
     scene = SkyScene(solids)
     mid_window = (ROOM["sill_m"] + ROOM["head_m"]) / 2
-    masks = np.zeros((len(rooms), 146))
-    sdas = np.zeros(len(rooms))
-    for i, r in enumerate(rooms):
-        at = (r["x"] + r["nx"] * 0.1, r["y"] + r["ny"] * 0.1, r["z"] + mid_window)
-        n = (r["nx"], r["ny"])
-        masks[i] = scene.mask(at, n)
-        sdas[i] = sda(annual_lux(table_for(n), masks[i], sky))
+    d_room = ROOM["wall_m"] + ROOM["depth_m"]
+    kept, masks = [], []
+    for r in rooms:
+        m = scene.mask(
+            (r["x"] + r["nx"] * 0.1, r["y"] + r["ny"] * 0.1, r["z"] + mid_window),
+            (r["nx"], r["ny"]),
+        )
+        # No outlook: a party wall against a neighbour. No window there, so no room to assess.
+        if m.max() > 0.0:
+            kept.append(r)
+            masks.append(m)
+    rooms = kept
+    assessed = sum(r["wall_m2"] for r in rooms) / wall if wall else None
+    if not rooms:
+        return {"rooms": [], "assessed_share": assessed}
+    masks = np.array(masks)
+    sdas = np.array(
+        [sda(annual_lux(table_for((r["nx"], r["ny"])), masks[i], sky)) for i, r in enumerate(rooms)]
+    )
     tops = np.array([r["top"] for r in rooms])
     bottoms = np.array([r["bottom"] for r in rooms])
-    areas = room_areas(tops, bottoms)
-    win, opaque = window_sun(masks, [(r["nx"], r["ny"]) for r in rooms], tops, solar, vec, areas)
+    soffits = np.array([r["soffit"] for r in rooms])
+    areas = room_areas(tops, bottoms, soffits)
+    roof_masks = np.ones_like(masks)
+    for i, r in enumerate(rooms):
+        if r["top"]:
+            roof_masks[i] = scene.mask_up(
+                (
+                    r["x"] - r["nx"] * d_room / 2,
+                    r["y"] - r["ny"] * d_room / 2,
+                    r["z"] + r["h"] + 0.05,
+                )
+            )
+    win, opaque = window_sun(
+        masks, [(r["nx"], r["ny"]) for r in rooms], tops, solar, vec, areas, roof_masks=roof_masks
+    )
     res = simulate(**areas, window_sun_w=win, opaque_sun_w=opaque)
     floor = areas["floor_m2"]
     for i, r in enumerate(rooms):
@@ -193,12 +269,13 @@ def analyse(option: DesignOption, context: list) -> dict:
         r["heat"] = round(float(res["heating_kwh"][i] / floor[i]), 1)
         r["cool"] = round(float(res["cooling_kwh"][i] / floor[i]), 1)
         r["over"] = int(res["over_hours"][i])
-    return {"rooms": rooms}
+    return {"rooms": rooms, "assessed_share": assessed}
 
 
 def run_performance(option: DesignOption, context: list, input_hash: str) -> StudyRun:
     t0 = time.perf_counter()
-    rooms = analyse(option, context)["rooms"]
+    result = analyse(option, context)
+    rooms = result["rooms"]
     metrics: list[Metric] = []
 
     def add(key, label, value, unit, note=""):
@@ -206,6 +283,14 @@ def run_performance(option: DesignOption, context: list, input_hash: str) -> Stu
             Metric(key=key, label=label, value=value, unit=unit, kind="calculated", note=note)
         )
 
+    if result["assessed_share"] is not None:
+        add(
+            "walls_assessed",
+            "Outside walls assessed",
+            result["assessed_share"],
+            "share",
+            "The rest are too short or narrow for the assumed room, or stand against a neighbour.",
+        )
     if rooms:
         w = np.array([r["wall_m2"] for r in rooms])
         sd = np.array([r["sda"] for r in rooms])
@@ -235,7 +320,8 @@ def run_performance(option: DesignOption, context: list, input_hash: str) -> Stu
             "Overheating, no cooling",
             _weighted(over, w),
             "h",
-            "Hours a year above the ASHRAE 55 adaptive limit with windows opened when it helps.",
+            "Hours a year with operative temperature above the ASHRAE 55 adaptive limit, windows "
+            "opened when it helps.",
         )
         add(
             "overheated_rooms",

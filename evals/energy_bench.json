@@ -1,5 +1,11 @@
 {
- "adapter_version": "energy/0.1.0",
+ "adapter_version": "energy/0.2.0",
+ "fingerprint": "bc757f57723f3100",
+ "worst_room": {
+  "heat": 0.08874149212107633,
+  "cool": 0.12699869838437958,
+  "over": 0.30656934306569344
+ },
  "cases": [
   {
    "facing": 0,
@@ -10,8 +16,8 @@
    "fast_cool": 354.26147556342613,
    "ep_sun": 284.3664052968354,
    "fast_sun": 415.7106893069763,
-   "ep_over": 225.0,
-   "fast_over": 237.0
+   "ep_over": 251.0,
+   "fast_over": 274.0
   },
   {
    "facing": 90,
@@ -22,8 +28,8 @@
    "fast_cool": 571.2788009810624,
    "ep_sun": 595.5131656281987,
    "fast_sun": 850.5456176014592,
-   "ep_over": 534.0,
-   "fast_over": 544.0
+   "ep_over": 680.0,
+   "fast_over": 601.0
   },
   {
    "facing": 180,
@@ -34,8 +40,8 @@
    "fast_cool": 619.8113677984588,
    "ep_sun": 759.9369612135948,
    "fast_sun": 1155.5941584601235,
-   "ep_over": 468.0,
-   "fast_over": 516.0
+   "ep_over": 623.0,
+   "fast_over": 607.0
   },
   {
    "facing": 270,
@@ -46,8 +52,8 @@
    "fast_cool": 588.5936481463075,
    "ep_sun": 601.2641739036883,
    "fast_sun": 860.2861517211954,
-   "ep_over": 533.0,
-   "fast_over": 518.0
+   "ep_over": 714.0,
+   "fast_over": 610.0
   },
   {
    "facing": 0,
@@ -58,8 +64,8 @@
    "fast_cool": 382.62555300149245,
    "ep_sun": 284.3664052968354,
    "fast_sun": 415.7106893069763,
-   "ep_over": 242.0,
-   "fast_over": 307.0
+   "ep_over": 274.0,
+   "fast_over": 358.0
   },
   {
    "facing": 90,
@@ -70,8 +76,8 @@
    "fast_cool": 585.9292575474434,
    "ep_sun": 595.5131656281987,
    "fast_sun": 850.5456176014592,
-   "ep_over": 520.0,
-   "fast_over": 587.0
+   "ep_over": 664.0,
+   "fast_over": 666.0
   },
   {
    "facing": 180,
@@ -82,8 +88,8 @@
    "fast_cool": 622.1436070966301,
    "ep_sun": 759.9369612135948,
    "fast_sun": 1155.5941584601235,
-   "ep_over": 460.0,
-   "fast_over": 566.0
+   "ep_over": 598.0,
+   "fast_over": 657.0
   },
   {
    "facing": 270,
@@ -94,12 +100,12 @@
    "fast_cool": 603.0236077851674,
    "ep_sun": 601.2641739036883,
    "fast_sun": 860.2861517211954,
-   "ep_over": 529.0,
-   "fast_over": 570.0
+   "ep_over": 707.0,
+   "fast_over": 673.0
   }
  ],
- "ep_seconds_each": 2.1609937008743145,
- "fast_seconds_all": 0.4443252780038165,
+ "ep_seconds_each": 2.1748266082504415,
+ "fast_seconds_all": 0.4995119090017397,
  "heating": {
   "mean_abs": 11.769496056026334,
   "bias": 5.540165139449591,
@@ -116,9 +122,9 @@
   "mean_abs_share": 0.46453298546570915
  },
  "overheating": {
-  "mean_abs": 45.5,
-  "bias": 41.75,
-  "mean_abs_share": 0.10367416690401594
+  "mean_abs": 50.125,
+  "bias": -8.125,
+  "mean_abs_share": 0.08889381511859898
  },
  "rank_corr_total": 0.9285714285714287,
  "envelope": {
@@ -140,5 +146,5 @@
   "mass_area_factor": 2.5,
   "ground_c_offset": 0.0
  },
- "limit_summer_c": 24.400000000000002
+ "limit_summer_c": 29.05
 }

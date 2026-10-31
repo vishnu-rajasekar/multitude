@@ -78,10 +78,10 @@ repair proposes the smallest change.
   flushing **fails** here, and the tool says why. It said "unassessed" before it read the file.
 - **Daylight:** every wall coloured in 3D, with the same numbers in a table by storey and facing. The
   point to make: annual daylight on a whole building in seconds on a laptop, with no GPU and no trained
-  model, within about 4 points of strict Radiance. Say plainly that it assumes one room type.
+  model, within about 3.5 points of strict Radiance on average. Say plainly that it assumes one room type.
 - **Energy and comfort:** the same rooms, shaded by the same neighbours. North rooms need the most
-  heating; west rooms overheat most. Heating and cooling within a few percent of EnergyPlus on test
-  rooms in open sky.
+  heating; west rooms overheat most. On eight test rooms in open sky, total error against EnergyPlus
+  was 2% for heating and 5% for cooling; one room was off by 13%.
 - Facade: wall area and direct sun by facing, with the neighbours; overhang, fin, Trombe wall and
   glazing rules, each with conditions, mechanism, what was calculated and what is missing.
 - Structure: switch concrete to **CLT**. Only the structure study reruns. Spans, structural depth,
@@ -95,7 +95,7 @@ repair proposes the smallest change.
 
 ## If asked "how do you know it is right?"
 
-- 204 tests, many with answers worked out by hand; 13 evals (sun position within 0.013° of pvlib;
+- 216 tests, many with answers worked out by hand; 13 evals (sun position within 0.013° of pvlib;
   the study graph reruns exactly what changed in 6 of 6 cases; edits survive 12 of 12 rebuilds; daylight
   and energy against Radiance and EnergyPlus); a browser check of all six pages that also drags with
   the mouse.

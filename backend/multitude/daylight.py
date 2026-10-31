@@ -25,6 +25,7 @@ from __future__ import annotations
 import math
 
 import numpy as np
+import shapely
 from shapely import STRtree
 from shapely.geometry import Point
 
@@ -35,7 +36,7 @@ DATA = ROOT / "data" / "climate"
 SKY_PATH = DATA / "sky_jfk_mf1.npz"
 SOLAR_SKY_PATH = DATA / "sky_solar_jfk_mf1.npz"
 ROOM_TABLE_PATH = DATA / "room_table_v1.npz"
-ADAPTER_VERSION = "daylight/0.1.1"
+ADAPTER_VERSION = "daylight/0.2.0"
 
 # The assumed room. A residential room with typical finishes and low-e double glazing.
 ROOM = {
@@ -108,27 +109,17 @@ class SkyScene:
                         rows.append((ax, ay, ex, ey, bottom, top))
         self.segs = np.array(rows) if rows else np.zeros((0, 6))
         self.tree = STRtree([s[0] for s in solids]) if solids else None
+        self.lifted = [s for s in solids if s[1] > 0]
 
-    def mask(
-        self, at: tuple[float, float, float], normal: tuple[float, float], reach: float = 200.0
-    ) -> np.ndarray:
-        """Share of each sky patch a window at `at` can see, length 146, with the ground first.
-
-        A prism's plan edges are all that is needed: a ray climbing out of a window enters or leaves
-        a prism through a wall, and is blocked if it crosses that wall between the prism's bottom
-        and top. A solid wholly below the window cannot block a ray going up.
-        """
-        x0, y0, z0 = at
-        # A window point inside another solid is a wall where two masses meet: it has no outlook.
-        if self.tree is not None:
-            here = Point(x0, y0)
-            for i in self.tree.query(here):
-                plan, b, t = self.solids[int(i)]
-                if b <= z0 <= t and plan.contains(here):
-                    return np.zeros(146)
-        dirs = _DIRS
-        front = dirs[:, 0] * normal[0] + dirs[:, 1] * normal[1] > 0
-        seen = np.zeros(len(dirs))
+    def _blocked(self, x0: float, y0: float, z0: float, d: np.ndarray, reach: float) -> np.ndarray:
+        """For each direction, does a ray climbing from this point hit a solid? A rising ray can
+        enter a prism through a wall or its underside; a solid wholly below it cannot block."""
+        out = np.zeros(len(d), dtype=bool)
+        if not len(d):
+            return out
+        horiz = np.maximum(np.hypot(d[:, 0], d[:, 1]), 1e-9)
+        ux, uy = d[:, 0] / horiz, d[:, 1] / horiz
+        rise = d[:, 2] / horiz
         segs = self.segs
         if len(segs):
             # Near if the edge's extent comes within reach: a long wall can pass close by while both
@@ -143,11 +134,7 @@ class SkyScene:
                 & (y0 - hi_y < reach)
             )
             segs = segs[keep]
-        d = dirs[front]
-        if len(segs) and len(d):
-            horiz = np.maximum(np.hypot(d[:, 0], d[:, 1]), 1e-9)
-            ux, uy = d[:, 0] / horiz, d[:, 1] / horiz
-            rise = d[:, 2] / horiz
+        if len(segs):
             ax, ay = segs[:, 0] - x0, segs[:, 1] - y0
             sx, sy = segs[:, 2] - segs[:, 0], segs[:, 3] - segs[:, 1]
             den = ux[:, None] * sy - uy[:, None] * sx
@@ -158,9 +145,32 @@ class SkyScene:
             hit = (
                 (dist > 0.02) & (along >= 0) & (along <= 1) & (z >= segs[:, 4]) & (z <= segs[:, 5])
             )
-            seen[front] = 1.0 - hit.any(axis=1)
-        else:
-            seen[front] = 1.0
+            out |= hit.any(axis=1)
+        for plan, bottom, _top in self.lifted:
+            if bottom > z0:
+                dist = (bottom - z0) / np.maximum(rise, 1e-9)
+                out |= shapely.contains_xy(plan, x0 + ux * dist, y0 + uy * dist)
+        return out
+
+    def mask(
+        self, at: tuple[float, float, float], normal: tuple[float, float], reach: float = 200.0
+    ) -> np.ndarray:
+        """Share of each sky patch a window at `at` can see, length 146, with the ground first.
+
+        All zeros means no outlook at all: the window point is inside another solid, a wall where
+        masses meet or a party wall against a neighbour.
+        """
+        x0, y0, z0 = at
+        if self.tree is not None:
+            here = Point(x0, y0)
+            for i in self.tree.query(here):
+                plan, b, t = self.solids[int(i)]
+                if b <= z0 <= t and plan.contains(here):
+                    return np.zeros(146)
+        dirs = _DIRS
+        front = dirs[:, 0] * normal[0] + dirs[:, 1] * normal[1] > 0
+        seen = np.zeros(len(dirs))
+        seen[front] = 1.0 - self._blocked(x0, y0, z0, dirs[front], reach)
         out = np.ones(146)
         # The ground stays: reflected light from it is in the table. A patch with no direction in
         # front of the wall cannot reach the window at all and the table already says so.
@@ -168,6 +178,15 @@ class SkyScene:
         totals = np.bincount(_OWNER, weights=seen, minlength=146)
         usable = in_front[1:] > 0
         out[1:][usable] = totals[1:][usable] / in_front[1:][usable]
+        return out
+
+    def mask_up(self, at: tuple[float, float, float], reach: float = 200.0) -> np.ndarray:
+        """Share of each sky patch a point on a roof can see: every direction counts."""
+        x0, y0, z0 = at
+        seen = 1.0 - self._blocked(x0, y0, z0, _DIRS, reach)
+        out = np.ones(146)
+        counts = np.bincount(_OWNER, minlength=146)
+        out[1:] = np.bincount(_OWNER, weights=seen, minlength=146)[1:] / counts[1:]
         return out
 
 
@@ -223,7 +242,10 @@ OCCUPIED_IDX = np.flatnonzero(OCCUPIED)
 
 def annual_lux(table: np.ndarray, mask: np.ndarray, sky: np.ndarray) -> np.ndarray:
     """Illuminance in lux, sensors x the hours given in `sky`. A masked patch still sends light:
-    what blocks it reflects sky light at roughly the brightness of a grey wall seen from outside."""
+    what blocks it reflects sky light at roughly the brightness of a grey wall seen from outside.
+    A mask of all zeros is no outlook at all: no window, so no light."""
+    if mask.max() == 0.0:
+        return np.zeros((table.shape[0], sky.shape[1]))
     seen = table * mask
     blocked = (table * (1.0 - mask)).sum(axis=1)
     # Brightness of a neighbour's wall each hour: half the sky's brightness on a surface, times
@@ -271,11 +293,13 @@ def window_sun(
     vec,
     areas: dict,
     ground_reflect: float = 0.2,
+    roof_masks: np.ndarray | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Solar watts through each room's window and absorbed by its opaque skin, rooms x 8760.
 
     Sky light on a vertical window is each visible patch's brightness x solid angle x cosine.
-    Ground light is half the ground's reflected light. Masks are rooms x 146.
+    Ground light is half the ground's reflected light. Masks are rooms x 146; a row of zeros is no
+    outlook, so no sun. Without roof masks a roof sees the whole sky.
     """
     from .energy import ENVELOPE as e
 
@@ -285,13 +309,15 @@ def window_sun(
     n = np.array([(x, y, 0.0) for x, y in normals])
     cos = np.clip(n @ v.T, 0.0, None)
     cos[:, 0] = 0.0
-    on_wall = ((masks * cos * omega) @ sky) + ground
+    outlook = masks.max(axis=1) > 0.0
+    on_wall = (((masks * cos * omega) @ sky) + ground) * outlook[:, None]
     glass = e["g_window"] * e["frame_factor"] * e["incidence_factor"] * areas["window_m2"][:, None]
     win = glass * on_wall
     wall_abs = (e["u_wall"] * areas["wall_m2"] * e["solar_absorb"] * e["surface_resist"])[
         :, None
     ] * on_wall
+    on_roof = ghi if roof_masks is None else (roof_masks * v[:, 2] * omega) @ sky
     roof_abs = (e["u_roof"] * areas["roof_m2"] * e["solar_absorb"] * e["surface_resist"])[
         :, None
-    ] * ghi
+    ] * on_roof
     return win, wall_abs + roof_abs

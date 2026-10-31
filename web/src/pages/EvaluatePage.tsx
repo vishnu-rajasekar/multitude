@@ -167,10 +167,10 @@ export function EvaluatePage({ s }: { s: Study }) {
               <div><b>{fmt(metric(pm, 'daylit_rooms')?.value, 'share', 'daylit_rooms')}</b><span>rooms with enough daylight</span></div>
               <div><b>{fmt(metric(pm, 'daylight_sda')?.value, 'share', 'daylight_sda')}</b><span>average daylit floor</span></div>
             </div>
-            <p className="note">A room counts when at least 55% of its floor reaches 300 lux for half of 8:00 to 18:00 across the year, with this lot's neighbours and weather.</p>
+            <p className="note">A room counts when at least 55% of its floor reaches 300 lux for half of 8:00 to 18:00 across the year, with this lot's neighbours and weather. {fmt(metric(pm, 'walls_assessed')?.value, 'share', 'walls_assessed')} of the outside walls could hold the assumed room and have an outlook; the rest are not counted.</p>
             <h2>By storey and facing: share of floor daylit</h2>
             <StoreyTable rooms={rooms} scale={SCALES.sda} show={pct} />
-            <p className="note">Tested on 174 rooms across three lots, this reads on average 4 points away from a strict Radiance run, usually high, and gives the same 55% verdict for 96% of rooms. It assumes one standard room and no blinds: an early check, not a LEED or LM-83 result.</p>
+            <p className="note">Tested on 191 rooms across three lots, this reads on average 3.5 points from a strict Radiance run, usually high, and gives the same 55% verdict for 93% of rooms. Lifted masses and plans with holes were not in that test. It assumes one standard room and no blinds: an early check, not a LEED or LM-83 result.</p>
             <details className="more"><summary>Assumptions</summary>{perf?.assumptions.map((a) => <p key={a} className="note">{a}</p>)}</details>
           </>
         ) : null}
@@ -187,7 +187,7 @@ export function EvaluatePage({ s }: { s: Study }) {
               <thead><tr><th /><th>N</th><th>E</th><th>S</th><th>W</th></tr></thead>
               <tbody>{byFacing('heating', 'Heating', 'kWh/m2')}{byFacing('cooling', 'Cooling', 'kWh/m2')}</tbody>
             </table>
-            <p className="note">Heat to add or remove per m² of room, before any system: not bills or carbon. On eight test rooms with open sky around them, this came within about 2% for heating and 5% for cooling of EnergyPlus. Ground floors and shaded rooms have not been compared yet.</p>
+            <p className="note">Heat to add or remove per m² of room, before any system: not bills or carbon. On eight test rooms in open sky, total error against EnergyPlus was 2% for heating and 5% for cooling; the worst single room was 9% and 13%. Ground floors and shaded rooms have not been compared yet.</p>
             <details className="more"><summary>Assumptions</summary>{perf?.assumptions.map((a) => <p key={a} className="note">{a}</p>)}</details>
           </>
         ) : null}
@@ -204,7 +204,7 @@ export function EvaluatePage({ s }: { s: Study }) {
               <thead><tr><th /><th>N</th><th>E</th><th>S</th><th>W</th></tr></thead>
               <tbody>{byFacing('over', 'Hours', 'h')}</tbody>
             </table>
-            <p className="note">Free-running rooms with windows opened when it helps, against the ASHRAE 55 adaptive limit (80% acceptable). No shade, fans or cooling. On eight test rooms this read about 10% high against EnergyPlus. The 200 h line is a screen, not a standard's limit.</p>
+            <p className="note">Free-running rooms with windows opened when it helps, against the ASHRAE 55 adaptive limit (80% acceptable). Operative temperature; hours outside the standard's range of outdoor temperatures do not count. No shade, fans or cooling. On eight test rooms the total was off by 9% against EnergyPlus, and one room by up to 31%. The 200 h line is a screen, not a standard's limit.</p>
             <h2>Outdoors, in the shade</h2>
             {outdoors ? (
               <>

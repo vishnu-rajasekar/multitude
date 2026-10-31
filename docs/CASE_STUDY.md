@@ -53,12 +53,12 @@ A 2,757 m² city-owned corner lot zoned R6, on two narrow streets (measured 15 t
 |---|---|---|
 | FAR | 3.51, fails | 2.19, passes |
 | Open ground with 2 h of sun, 21 March | 58% | 77% |
-| Rooms with enough daylight | 36% | 40% |
-| Heating, per m² of room | 33 kWh | 35 kWh |
-| Overheating with no cooling | 345 h | 346 h |
+| Rooms with enough daylight | 35% | 38% |
+| Heating, per m² of room | 34 kWh | 35 kWh |
+| Overheating with no cooling | 395 h | 379 h |
 
-- **Reading the rooms:** on the repaired block, north rooms need about 42 kWh/m² of heating against 29
-  on the south, and west rooms overheat for about 430 h a year against 186 on the north. So shade goes
+- **Reading the rooms:** on the repaired block, north rooms need about 45 kWh/m² of heating against 30
+  on the south, and west rooms overheat for about 473 h a year against 182 on the north. So shade goes
   on the west and south first, and north rooms need the better glazing. Those are decisions a designer
   can take at massing stage, which is why the result has to arrive in seconds.
 - **Reading its limit:** these are per-room figures, so they compare walls and outlooks, not whole
@@ -80,28 +80,30 @@ Only what each window can see changes between options, and that is plain geometr
 
 | Per room, on a 2019 Intel laptop | Time | Mean error against strict Radiance |
 |---|---|---|
-| Stored room table, sky mask, year sky | 0.02 s | 4.1 points of daylit floor |
-| Same, ignoring the neighbours | 0.02 s | 17.0 points |
-| Radiance, ordinary settings | 0.17 s | 2.0 points |
-| Radiance, strict settings | 0.74 s | reference |
+| Stored room table, sky mask, year sky | 0.013 s | 3.5 points of daylit floor |
+| Same, ignoring the neighbours | 0.013 s | 14.1 points |
+| Radiance, ordinary settings | 0.16 s | 2.5 points |
+| Radiance, strict settings | 0.67 s | reference |
 
-On 174 rooms across three lots, it gave the same verdict on the 55% daylit floor test as strict
-Radiance for 96% of rooms. Energy uses the same sky masks in an ISO 13790 hourly room model: on
-eight test rooms it was within 2% of EnergyPlus for heating, 5% for cooling and 10% for
-overheating hours, about 40 times faster per room. Limits: one assumed room shape, no blinds, and the
-energy rooms had open sky and no ground contact. Details and the survey of Cyclops, Accelerad, NVIDIA
+On 191 rooms across three lots, it gave the same verdict on the 55% daylit floor test as strict
+Radiance for 93% of rooms, though only 77% on the lot with the fewest rooms, where many sit close to the
+line. Energy uses the same sky masks in an ISO 13790 hourly room model, about 35 times faster per room
+than EnergyPlus. On eight test rooms the total error was 2% for heating, 5% for cooling and 9% for
+overheating hours; the worst single room was off by 9%, 13% and 31%. Limits: one assumed room shape, no
+blinds, no lifted masses or plans with holes in the daylight test, and the energy rooms had open sky and
+no ground contact. Details and the survey of Cyclops, Accelerad, NVIDIA
 tools and AI surrogates are in `docs/SIMULATION_RESEARCH.md`.
 
 ## How I know it works
 
-- **204 tests**, many with answers worked out by hand: zoning on made-up lots (an 18 m street is
+- **216 tests**, many with answers worked out by hand: zoning on made-up lots (an 18 m street is
   narrow, a 25 m one is wide; a 50 m deep lot splits at 100 ft), verbs on a plain block, structure
   spans and depths, heat loss against degree hours, sun height at noon.
 - **13 evals** that measure quality rather than pass or fail: sun position agrees with pvlib to 0.013°;
   every generated option stays inside the lot and keeps its locks; the study graph reruns exactly what
   changed in 6 of 6 cases; edits survive 12 of 12 rebuilds; a small edit waits about 70 ms; daylight and
-  energy stay within stated limits of Radiance and EnergyPlus, and those two evals fail if the method
-  changes without a new reference run.
+  energy stay within stated limits of Radiance and EnergyPlus. Those two evals read stored runs, and fail
+  if the method's code or any input has changed since the run was made.
 - **A browser check** walks all six pages and drags with the mouse: draws a mass by typed commands,
   runs a verb, regenerates and undoes, exports .3dm and reads it back, opens every climate chart and
   room view, reloads and confirms the same option comes back, with no console errors.
@@ -113,17 +115,19 @@ tools and AI surrogates are in `docs/SIMULATION_RESEARCH.md`.
 - **Independent review:** a second model (Codex) reviewed the code in rounds. Round 1 alone found 15 real
   defects, including a "passage" that never opened the court. Round 4 found 22, 11 of them high: most
   were defaults that quietly allowed a bigger building when data was uncertain. The rule since is to
-  take the stricter reading and say so. Every finding was reproduced before it was fixed, and fixed
-  with a test, bar a few old-data cases listed in `docs/reviews/`.
+  take the stricter reading and say so. Round 19 tried to break the new physics and found 12 problems,
+  including a lifted mass that the sky mask could not see; it also confirmed the sky ordering and the
+  thermal equations independently. Findings were reproduced before they were fixed, and fixed with a
+  test, bar a few old-data cases listed in `docs/reviews/`.
 - **Bugs found by the work itself:** the fin-shaped kinks a designer reported on bent lots turned out to
-  be a law error, thin wedges of "buildable" land inside the rear yard. A new test of the sky mask found
-  that a long wall with both ends far away was being ignored.
+  be a law error, thin wedges of "buildable" land inside the rear yard. A plain hand test of the sky mask
+  found that a long wall with both ends far away was being ignored.
 
 ## Limits, stated plainly
 
 - Zoning covers R6 and R7 only and has not been checked by a zoning professional. Street wall location,
   towers, overlays and special districts are not encoded.
-- Daylight and energy answer for one assumed room type. They are early checks, not LEED, LM-83 or energy
+- Daylight and energy answer for one assumed room type, behind the walls where it fits. They are early checks, not LEED, LM-83 or energy
   code results. Wind around the building is not modelled. Structure rules are rules of thumb.
 - Masses are straight extrusions, on purpose: every area stays exact. Sloped and twisted forms would
   need a solid geometry kernel.

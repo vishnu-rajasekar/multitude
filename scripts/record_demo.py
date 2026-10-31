@@ -4,8 +4,7 @@
   uv run --with imageio-ffmpeg python scripts/record_demo.py
 
 Writes to docs/demo/:
-  multitude-demo.mp4    H.264, plays in every browser and most PDF viewers' linked players
-  multitude-demo.webm   smaller, for browsers that prefer it
+  multitude-demo.mp4    H.264, plays in every current browser
   poster.png            one frame, to place in a PDF with a link to the video
   embed.html            the snippet for a website
 
@@ -15,7 +14,6 @@ captions say what is happening.
 
 from __future__ import annotations
 
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -41,6 +39,7 @@ CAPTION = """
     document.body.appendChild(c);
   }
   c.textContent = text;
+  c.style.display = text ? 'block' : 'none';
 }
 """
 
@@ -56,6 +55,7 @@ def main() -> None:
         def say(text: str, ms: int = 3200) -> None:
             page.evaluate(CAPTION, text)
             page.wait_for_timeout(ms)
+            page.evaluate(CAPTION, "")  # gone before the page changes
 
         # Open on a clean first screen; downloading the lot's surroundings is not worth watching.
         page.goto(URL + "#site")
@@ -87,30 +87,58 @@ def main() -> None:
         say("A recipe fills the zoning envelope to the target. The viewport works like Rhino: "
             "four views, gumball, snaps, a command line.", 4800)
 
+        page.get_by_role("button", name="Add to comparison").click()
+        page.wait_for_function(
+            "() => document.querySelector('.panel-foot').innerText.includes('In comparison')",
+            timeout=60000)
+
+        shown = lambda: page.locator(".option-id").inner_text()  # noqa: E731
+        changed = lambda was: page.wait_for_function(  # noqa: E731
+            f"() => document.querySelector('.option-id')?.innerText !== {was!r}", timeout=30000)
+        was = shown()
+        page.locator(".seg.big button", has_text="Court").click()
+        page.wait_for_timeout(600)
+        page.get_by_role("button", name="Regenerate").click()
+        changed(was)
+        page.wait_for_timeout(2000)
+        say("A courtyard recipe at this size breaks the rules. The tool says which, and why.", 4000)
+        repair = page.get_by_role("button", name="Find the smallest change that passes")
+        if repair.count():
+            repair.click()
+            page.wait_for_selector(".repair .link-row", timeout=60000)
+            say("Repair tries every nearby variant and offers the smallest change that passes.", 3400)
+            was = shown()
+            page.locator(".repair .link-row").first.click()
+            changed(was)
+            page.wait_for_timeout(1500)
+
+        # A verb, then a change of recipe setting: the edit plays again on the new massing.
         cmd = page.locator("input.vp-cmd")
         page.locator(".vp-canvas").click(position={"x": 8, "y": 8})
+        was = shown()
         cmd.fill("SelAll")
         cmd.press("Enter")
         page.wait_for_timeout(300)
         cmd.fill("Notch NE 6 6 2")
         cmd.press("Enter")
+        changed(was)
+        cmd.fill("SelNone")
+        cmd.press("Enter")
         page.wait_for_timeout(1500)
-        say("Spatial verbs are typed or clicked. Every edit is kept in a list and plays again when "
-            "the recipe changes.", 4200)
-
-        page.locator(".seg.big button", has_text="Court").click()
-        page.wait_for_timeout(600)
+        say("Spatial verbs are typed or clicked, and every edit goes in a list you can change.", 3800)
+        was = shown()
+        slider = page.get_by_label("Storeys", exact=True)
+        slider.focus()
+        page.keyboard.press("ArrowLeft")
+        page.wait_for_timeout(900)
         page.get_by_role("button", name="Regenerate").click()
-        page.wait_for_timeout(2500)
-        say("Change the recipe and the edit stays. This court breaks the rules, and the tool says "
-            "which and why.", 4000)
-        repair = page.get_by_role("button", name="Find the smallest change that passes")
-        if repair.count():
-            repair.click()
-            page.wait_for_selector(".repair .link-row", timeout=60000)
-            say("Repair tries nearby variants and offers the smallest change that passes.", 3400)
-            page.locator(".repair .link-row").first.click()
-            page.wait_for_timeout(2000)
+        changed(was)
+        page.wait_for_timeout(1500)
+        say("Change the storeys and press Regenerate: the notch plays again on the new massing.", 3800)
+        page.get_by_role("button", name="Add to comparison").click()
+        page.wait_for_function(
+            "() => (document.querySelector('.panel-foot').innerText.match(/In comparison/) ?? []).length",
+            timeout=60000)
 
         page.get_by_role("button", name="Evaluate →").click()
         page.wait_for_selector("[data-chart='sun-path'] svg path", timeout=30000)
@@ -122,8 +150,9 @@ def main() -> None:
         page.locator(".tabs button", has_text="daylight").click()
         page.wait_for_selector("[data-storey-table] td", timeout=60000)
         page.wait_for_timeout(1200)
+        page.screenshot(path=OUT / "poster.png")
         say("Annual daylight in seconds, on a laptop: a room table worked out once, a sky mask for "
-            "each window, and the year's sky. Checked against Radiance.", 5400)
+            "each window, and the year's sky. On average 3.5 points from strict Radiance.", 5400)
         box = page.locator(".rooms-view canvas").bounding_box()
         if box:
             cx, cy = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
@@ -134,8 +163,8 @@ def main() -> None:
                 page.wait_for_timeout(30)
             page.mouse.up()
         page.locator(".tabs button", has_text="energy").click()
-        say("Heating and cooling for the same rooms, shaded by the same neighbours. Checked against "
-            "EnergyPlus.", 4200)
+        say("Heating and cooling for the same rooms, shaded by the same neighbours. Compared with "
+            "EnergyPlus on test rooms.", 4200)
         page.locator(".tabs button", has_text="comfort").click()
         say("Hours a room would overheat with no cooling, and how the outdoors feels.", 3600)
 
@@ -144,24 +173,20 @@ def main() -> None:
         page.wait_for_timeout(1000)
         say("Compare options on the same numbers, then hand over: a decision sheet, .3dm, .glb, or a "
             "bake into Rhino.", 4400)
-        page.screenshot(path=OUT / "poster.png")
         say("Every number says what kind of number it is, and nothing goes silently out of date.", 3600)
 
         video = page.video.path()
         ctx.close()
         b.close()
-        shutil.copy(video, OUT / "multitude-demo.webm")
+        from imageio_ffmpeg import get_ffmpeg_exe
 
-    from imageio_ffmpeg import get_ffmpeg_exe
-
-    subprocess.run([get_ffmpeg_exe(), "-y", "-loglevel", "error", "-i", str(OUT / "multitude-demo.webm"),
-                    "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "24", "-movflags", "+faststart",
-                    str(OUT / "multitude-demo.mp4")], check=True)
+        subprocess.run([get_ffmpeg_exe(), "-y", "-loglevel", "error", "-i", str(video),
+                        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "24",
+                        "-movflags", "+faststart", str(OUT / "multitude-demo.mp4")], check=True)
     (OUT / "embed.html").write_text(
         '<video controls playsinline preload="metadata" poster="poster.png" width="1600" height="960"\n'
         '       style="width:100%;height:auto" aria-label="Multitude demo, with captions in the picture">\n'
         '  <source src="multitude-demo.mp4" type="video/mp4">\n'
-        '  <source src="multitude-demo.webm" type="video/webm">\n'
         '  <a href="multitude-demo.mp4">Download the demo video</a>\n'
         '</video>\n')
     for f in sorted(OUT.iterdir()):
