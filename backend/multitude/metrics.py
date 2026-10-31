@@ -26,7 +26,7 @@ from shapely.ops import unary_union
 from .contracts import Brief, Check, DesignOption, Metric, StudyRun, ZoningAnalysis
 from .geometry import facing_of, mass_depth, polygons, same_footprint, to_polygon, union_touching
 
-ADAPTER_VERSION = "metrics/0.12.0"  # 0.12: every passage closed, by its gap or its pieces
+ADAPTER_VERSION = "metrics/0.13.0"  # 0.12: every passage closed, by its gap or its pieces
 
 
 def level_unions(option: DesignOption) -> list[Polygon]:
@@ -320,13 +320,18 @@ def run_metrics(option: DesignOption, site: Polygon, brief: Brief, input_hash: s
             # never filled in, however wide the passage. Two ways to find a passage, because each
             # can miss: the gap the grammar recorded stays behind if the court is later moved, and
             # the two pieces of the cut wing (convex hull less the pieces) can be renamed by a lock.
+            # Pieces pulled apart would span far more than the passage and invent a court, so what
+            # lies between them must be no bigger than the gap that was cut (review round 15).
             recorded = [to_polygon(t.params["gap"]) for t in cuts if t.params.get("gap")]
             between = []
             for cut in cuts:
                 pieces = [to_polygon(m.footprint) for m in option.masses if m.id in cut.masses_out]
                 if len(pieces) == 2:
                     both = unary_union(pieces)
-                    between.append(both.convex_hull.difference(both))
+                    fill = both.convex_hull.difference(both)
+                    gap = cut.params.get("gap")
+                    if not gap or fill.area <= to_polygon(gap).area * 1.05:
+                        between.append(fill)
             for fills in (recorded, between):
                 court = [h for p in polygons(unary_union([footprint, *fills])) for h in p.interiors]
                 if court:

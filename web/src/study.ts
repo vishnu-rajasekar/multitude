@@ -132,6 +132,7 @@ export function useStudy() {
   // both start from the same option and the second would lose the first.
   const queue = useRef<Promise<unknown>>(Promise.resolve())
   const inQueue = useRef(0)
+  const queueRound = useRef(0)
   const enqueue = (fn: () => Promise<void>): Promise<void> => {
     inQueue.current++
     setSaving(true)
@@ -140,7 +141,12 @@ export function useStudy() {
     const owner = session.current
     const guarded = () => (session.current === owner ? fn() : Promise.resolve())
     const next = queue.current.then(guarded, guarded)
-    const done = () => { inQueue.current--; if (!inQueue.current) setSaving(false) }
+    const round = queueRound.current
+    const done = () => {
+      if (round !== queueRound.current) return // from a queue given up on
+      inQueue.current--
+      if (!inQueue.current) setSaving(false)
+    }
     queue.current = next.then(done, done)
     return next
   }
@@ -208,14 +214,21 @@ export function useStudy() {
     setPageState(p); writeUrl(p, pidRef.current)
   }, [])
   const afterLeaving = async () => {
+    // Every opening waits on the same save, so a second one cannot slip past it (review round 15).
     const wait = leaving.current
-    leaving.current = null
     if (!wait) return
     const timedOut = await Promise.race([
       wait.then(() => false, () => false),
       new Promise<boolean>((ok) => window.setTimeout(() => ok(true), 60000)),
     ])
-    if (timedOut) setError('The last project was still saving after a minute. Its latest settings may not be saved.')
+    if (leaving.current === wait) leaving.current = null
+    if (!timedOut) return
+    setError('The last project was still saving after a minute. Its latest settings may not be saved.')
+    // The next project's work must not queue behind a request that never answers.
+    queueRound.current++
+    queue.current = Promise.resolve()
+    inQueue.current = 0
+    setSaving(false)
   }
 
   const run = useCallback(async (label: string, fn: () => Promise<void>) => {
@@ -245,6 +258,7 @@ export function useStudy() {
   const startStudy = useCallback((bbl: string) => run('starting study', async () => {
     const ticket = ++latest.current
     await afterLeaving()
+    if (ticket !== latest.current) return
     live.current = null; session.current++; setPid(null); resetStudy()
     const s = previewSite?.site.bbl === bbl ? previewSite : await api.prepare(bbl)
     const p = await api.createProject(`Study · ${s.site.address ?? bbl}`, bbl)
@@ -259,6 +273,7 @@ export function useStudy() {
   const openProject = useCallback((id: string, toPage?: Page) => run('opening study', async () => {
     const ticket = ++latest.current
     await afterLeaving()
+    if (ticket !== latest.current) return
     live.current = null; session.current++; setPid(null); resetStudy()
     const pv = await api.project(id)
     const p = pv.project
