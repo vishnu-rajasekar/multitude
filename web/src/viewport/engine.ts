@@ -301,7 +301,9 @@ export class Engine {
     el.addEventListener('dblclick', this.onDbl)
     window.addEventListener('keydown', this.onKey)
     window.addEventListener('keyup', this.onKeyUp)
-    new ResizeObserver(() => this.layout()).observe(host)
+    // Drawn in the same frame as the new size. Resizing clears the canvas, so waiting for the next
+    // frame flashes an empty view each time a tray folds.
+    new ResizeObserver(() => { this.layout(); if (this.host.clientWidth && this.host.clientHeight) this.render() }).observe(host)
     this.layout()
     ;(window as unknown as { __multitude?: Engine }).__multitude = this // for the browser check
     const loop = () => { if (this.dirty) this.render(); this.raf = requestAnimationFrame(loop) }

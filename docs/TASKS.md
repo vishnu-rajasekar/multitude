@@ -1,6 +1,6 @@
 # Multitude task ledger
 
-Status as of 30 Oct 2026. Owner "Claude" means Claude Code in this repo. Codex is the
+Status as of 31 Oct 2026. Owner "Claude" means Claude Code in this repo. Codex is the
 reviewer for now (no live channel; reviews are run with the Codex CLI and recorded in
 `docs/reviews/`).
 
@@ -43,6 +43,8 @@ reviewer for now (no live channel; reviews are run with the Codex CLI and record
 | MT-35 | Regenerate button; recipe settings preview until kept | Claude | done | D18; `study.ts`, `DesignPage.tsx`; browser check |
 | MT-36 | Draw keeps the massing; model on top of any recipe | Claude | done | D18; `service.py`, `test_edits.py`; browser check |
 | MT-37 | Passages and lowered sides on several elevations at once | Claude | done | `grammar.py`, `contracts.py`; old projects still load |
+| MT-38 | Clean plans from bent lot lines; every Fill storey inside the envelope | Claude | done, needs review | D20; `zoning.py`, `fill.py`, `test_fill.py` |
+| MT-39 | Verbs panel floats over the views, so opening it moves nothing | Claude | done | `Viewport.tsx`, `viewport.css`; browser check compares view size |
 
 ## Task record template
 

@@ -149,3 +149,7 @@ Option+scroll rotates and Shift+scroll pans for anyone without a right button to
 Not matched: Ctrl+Shift+right-drag does not rotate parallel views, because picking in them assumes
 they stay square to the plane. McNeel's help pages refused automated reading, so this follows their
 search excerpts and memory of Rhino, not a side-by-side test in Rhino.
+
+## D20. Lot lines are offset as one line; Fill's walls are tidied inward (31 Oct 2026)
+The designer saw fins and kinks on Fill. Each lot-line segment had its own rectangle of yard or setback, and on a bent line the rectangles splayed apart, leaving thin wedges of "buildable" land inside the yard. That was wrong in law as well as ugly, so the bands now join at bends and the envelope is slightly smaller. Fill also tidies its plans: slivers under 2 m wide, corners under 1.5 m², and court arms under 8 m wide go. It cuts walls only inward, so the plan stays inside the limits, at the cost of a little floor area, which the recipe makes up elsewhere. Real jogs in a lot line that are too big to count as noise stay, because the law follows the lot line.
+Two more faults found on the way: a base storey crossing 75 ft stood on the shallower rear yard's plan, so Fill failed its own envelope check; and a partial top storey was cut along map north. Each storey now fits over its whole height, and the cut is square to the plan's long side. The court and bars recipes are unchanged, and can still make wedge-shaped wings on an irregular lot.

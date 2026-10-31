@@ -98,7 +98,10 @@ export function DesignPage({ s, theme }: { s: Study; theme: Theme }) {
     if (v || s.draft?.masses.length) { s.keepShown(); s.commitParams({ ...p, family: f }) }
     else { s.revertParams(); s.setParams({ ...p, family: f }) }
   }
-  const changed = !v ? family !== 'manual' : !s.sameParams(p, v.option.params)
+  const moved = !v ? family !== 'manual' : !s.sameParams(p, v.option.params)
+  // Built under older rules or an older brief: the same settings would now give something else.
+  const outOfDate = v?.freshness.geometry === 'stale'
+  const changed = moved || outOfDate
   const ftf = s.brief?.floor_to_floor_m ?? 3
   const target = s.brief?.target_floor_area_m2.value ?? null
   const selected = shownMasses.filter((m) => sel.includes(m.id))
@@ -171,8 +174,8 @@ export function DesignPage({ s, theme }: { s: Study; theme: Theme }) {
           {family !== 'manual' ? (
             <div className="actions regen">
               <button type="button" className={changed ? 'primary' : ''} disabled={!!s.busy || !changed} onClick={() => s.commitParams({ ...p })}>{v ? 'Regenerate' : 'Generate'}</button>
-              {v && changed ? <button type="button" className="link dim" onClick={s.revertParams}>Revert</button> : null}
-              <span className="dim">{!changed ? 'Up to date' : v?.option.edits?.length ? `Preview. Keeps your ${v.option.edits.length} edit${v.option.edits.length > 1 ? 's' : ''}` : 'Preview, not saved yet'}</span>
+              {v && moved ? <button type="button" className="link dim" onClick={s.revertParams}>Revert</button> : null}
+              <span className="dim">{!changed ? 'Up to date' : !moved ? 'Built under older rules' : v?.option.edits?.length ? `Preview. Keeps your ${v.option.edits.length} edit${v.option.edits.length > 1 ? 's' : ''}` : 'Preview, not saved yet'}</span>
             </div>
           ) : null}
           <div className="actions small">

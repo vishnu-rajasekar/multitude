@@ -107,6 +107,33 @@ def clean_outline(poly: Polygon, min_turn_deg: float = 3.0) -> Polygon:
     return orient(Polygon(pts), 1.0)
 
 
+def trim_corners(poly: Polygon, max_cut_m2: float = 1.5) -> Polygon:
+    """Take out small jogs and corners of an outer wall, only ever cutting inward, so the result
+    stays inside whatever limit the plan was already inside. A courtyard ring is left as it is."""
+    ring = list(orient(Polygon(poly.exterior), 1.0).exterior.coords)[:-1]
+    holes = [list(r.coords) for r in poly.interiors]
+    best = Polygon(ring, holes)
+    while len(ring) > 4:
+        cuts = []
+        for i, b in enumerate(ring):
+            a, c = ring[i - 1], ring[(i + 1) % len(ring)]
+            cross = (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0])
+            chord = math.dist(a, c)
+            # Corners that stick out cut inward. A corner that turns in moves the wall outward,
+            # so it goes only when the wall barely bends there.
+            if (cross > 0 and cross / 2 <= max_cut_m2) or (chord and abs(cross) / chord < 0.01):
+                cuts.append((abs(cross), i))
+        for _, i in sorted(cuts):
+            trial = Polygon(ring[:i] + ring[i + 1:], holes)
+            if trial.is_valid:
+                ring = ring[:i] + ring[i + 1:]
+                best = trial
+                break
+        else:
+            break
+    return best
+
+
 def facing_of(dx: float, dy: float) -> Facing:
     """Compass facing of the outward normal of a counter-clockwise edge (dx, dy).
 

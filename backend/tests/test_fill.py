@@ -1,10 +1,14 @@
 """Fill the envelope to a target: legal by construction, at or under the target."""
 
-from shapely.geometry import box
+import math
+
+import pytest
+from shapely import affinity
+from shapely.geometry import LineString, Polygon, box
 
 from multitude import service, zoning
 from multitude.contracts import Brief, Declared, DesignOption
-from multitude.fill import fill
+from multitude.fill import _part, fill
 from multitude.metrics import envelope_check, gfa
 
 FT = 0.3048
@@ -106,3 +110,44 @@ def test_fill_on_a_corner_lot_respects_coverage_portion_by_portion():
     masses, trace = fill(za, Brief())
     checks = {c.key: c.assessment for c in zoning_checks(opt(masses), za)}
     assert trace[-1].applied and checks["lot_coverage"] == "pass"
+
+
+def bent_rear_lot():
+    """An interior lot whose rear line bends twice, as real lot lines do."""
+    lot = Polygon([(0, 0), (60, 0), (60, 40), (40, 43), (20, 41), (0, 44)])
+    behind = Polygon([(-30, 44), (0, 44), (20, 41), (40, 43), (60, 40), (90, 40), (90, 80),
+                      (-30, 80)])
+    nbrs = [box(-30, 0, 0, 44), box(60, 0, 90, 40), behind, box(-30, -60, 90, -30)]
+    return zoning.analyse("x", "R7A", lot, nbrs, track="qualifying_affordable")
+
+
+def test_a_bent_lot_line_leaves_no_slivers_in_the_yard():
+    """User report, 31 Oct: separate rectangles left thin fins standing in the rear yard."""
+    za = bent_rear_lot()
+    assert za.lot_kind == "interior"
+    ground = zoning.envelope_at(0.01, za)
+    opened = ground.buffer(-1, join_style="mitre").buffer(1, join_style="mitre")
+    assert ground.difference(opened).area < 0.5, "a sliver under 2 m wide stands in the yard"
+    # Nothing buildable within the yard's depth of the rear line, at the bends too.
+    rear = LineString([(60, 40), (40, 43), (20, 41), (0, 44)])
+    assert ground.distance(rear) >= 20 * FT - 0.01
+
+
+def test_every_storey_fits_where_the_rear_yard_deepens():
+    """User report, 31 Oct: a base storey crossing 75 ft stood on the shallower yard's plan, so
+    the recipe failed its own envelope check."""
+    za = bent_rear_lot()
+    masses, trace = fill(za, Brief(floor_to_floor_m=3.0))
+    assert max(m.base_m + m.height_m for m in masses) > 75 * FT, "needs a storey over 75 ft"
+    assert envelope_check(opt(masses), za)[0], envelope_check(opt(masses), za)[1]
+
+
+def test_a_partial_storey_is_cut_square_to_the_building():
+    """User report, 31 Oct: the cut followed map north, leaving a slanted end on a turned plan."""
+    turned = affinity.rotate(box(0, 0, 60, 12), 37, origin=(0, 0))
+    part = _part(turned, 300)
+    assert part.area == pytest.approx(300, abs=0.5)
+    pts = list(part.exterior.coords)
+    sides = [math.degrees(math.atan2(b[1] - a[1], b[0] - a[0])) % 90
+             for a, b in zip(pts, pts[1:], strict=False)]
+    assert all(abs(s - 37) < 1e-3 for s in sides), sides

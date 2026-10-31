@@ -10,7 +10,11 @@
 .vp-gap { height: 1px; width: 20px; margin: 4px 0; background: var(--line); flex: none; }
 .vp-rail .vp-fold, .vp-verbs .vp-fold { color: var(--dim); height: 20px; font-size: 13px; }
 .vp-unfold { position: absolute; left: 0; top: 8px; z-index: 6; width: 20px; height: 34px; padding: 0; border: 1px solid var(--line); border-left: 0; border-radius: 0 var(--r-s) var(--r-s) 0; background: var(--surface); color: var(--dim); }
-.vp-verbs { width: 92px; padding: 6px; background: var(--surface); border-right: 1px solid var(--line); display: flex; flex-direction: column; gap: 1px; overflow-y: auto; }
+/* Floats over the views instead of taking room from them: nothing resizes, so nothing jumps. */
+.vp-verbs { position: absolute; left: 44px; top: 66px; z-index: 7; width: 104px; max-height: calc(100% - 140px); padding: 6px; background: var(--glass); backdrop-filter: blur(10px); border: 1px solid var(--line); border-radius: var(--r-m); box-shadow: var(--shadow); display: flex; flex-direction: column; gap: 1px; overflow-y: auto;
+  opacity: 0; transform: translateX(-6px); visibility: hidden; transition: opacity 140ms ease, transform 140ms ease, visibility 0s linear 140ms; }
+.vp-verbs.open { opacity: 1; transform: none; visibility: visible; transition: opacity 140ms ease, transform 140ms ease; }
+@media (prefers-reduced-motion: reduce) { .vp-verbs, .vp-verbs.open { transition: none; transform: none; } }
 .vp-verbs-head { display: flex; align-items: center; justify-content: space-between; padding: 0 2px 4px 6px; color: var(--dim); }
 .vp-verbs-head small { font-size: 10.5px; }
 .vp-verbs-head .vp-fold { width: 20px; flex: none; }
