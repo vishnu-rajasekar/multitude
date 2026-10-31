@@ -26,7 +26,7 @@ from shapely.ops import unary_union
 from .contracts import Brief, Check, DesignOption, Metric, StudyRun, ZoningAnalysis
 from .geometry import facing_of, mass_depth, polygons, same_footprint, to_polygon, union_touching
 
-ADAPTER_VERSION = "metrics/0.11.0"  # 0.11: every passage closed, from its recorded gap
+ADAPTER_VERSION = "metrics/0.12.0"  # 0.12: every passage closed, by its gap or its pieces
 
 
 def level_unions(option: DesignOption) -> list[Polygon]:
@@ -316,19 +316,21 @@ def run_metrics(option: DesignOption, site: Polygon, brief: Brief, input_hash: s
         court = [h for p in polygons(footprint) for h in p.interiors]
         cuts = [t for t in option.trace if t.op == "open_passage" and t.applied]
         if not court and cuts:
-            # Fill only each passage itself, as the grammar recorded it. The rest of the footprint
-            # is untouched, so a court is never filled in, however wide the passage. Options saved
-            # before the gap was recorded use the convex hull of the two pieces, less the pieces.
-            closed = footprint
+            # Fill only each passage itself. The rest of the footprint is untouched, so a court is
+            # never filled in, however wide the passage. Two ways to find a passage, because each
+            # can miss: the gap the grammar recorded stays behind if the court is later moved, and
+            # the two pieces of the cut wing (convex hull less the pieces) can be renamed by a lock.
+            recorded = [to_polygon(t.params["gap"]) for t in cuts if t.params.get("gap")]
+            between = []
             for cut in cuts:
-                if cut.params.get("gap"):
-                    closed = closed.union(to_polygon(cut.params["gap"]))
-                    continue
                 pieces = [to_polygon(m.footprint) for m in option.masses if m.id in cut.masses_out]
                 if len(pieces) == 2:
                     both = unary_union(pieces)
-                    closed = closed.union(both.convex_hull.difference(both))
-            court = [h for p in polygons(closed) for h in p.interiors]
+                    between.append(both.convex_hull.difference(both))
+            for fills in (recorded, between):
+                court = [h for p in polygons(unary_union([footprint, *fills])) for h in p.interiors]
+                if court:
+                    break
         need = brief.min_court_width_m.value
         if court:
             cpoly = Polygon(max(court, key=lambda r: Polygon(r).area))

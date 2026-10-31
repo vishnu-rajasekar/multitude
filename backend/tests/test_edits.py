@@ -729,3 +729,24 @@ def test_reading_a_project_during_saves_does_not_fail(pid):
         stop.set()
         t.join()
     assert codes and set(codes) == {200}, set(codes)
+
+
+def test_a_moved_court_is_still_measured():
+    """Review round 14: the recorded gap stays behind when every mass is moved."""
+    from multitude.metrics import run_metrics
+    plain = court(passage_sides=["N"])
+    moved = play(plain.masses, edit("move", [m.id for m in plain.masses], dx=2.0, dy=0.0))
+    opt = plain.model_copy(update={"masses": list(moved.values())})
+    site = box(-5, -5, 70, 70)
+    m = {x.key: x.value for x in run_metrics(opt, site, Brief(), "t").metrics}
+    assert m["court_area"] and m["court_width"] > 30
+
+
+def test_a_new_passage_gap_reruns_the_court_measure():
+    """Review round 14: same geometry, so an old answer of no court was reused."""
+    from multitude import graph
+    with_gap = court(passage_sides=["N"])
+    trace = [t.model_copy(update={"params": {k: v for k, v in t.params.items() if k != "gap"}})
+             for t in with_gap.trace]
+    without = with_gap.model_copy(update={"trace": trace})
+    assert graph.measured_passages(with_gap) != graph.measured_passages(without)

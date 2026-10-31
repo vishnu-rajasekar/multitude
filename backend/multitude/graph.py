@@ -32,7 +32,7 @@ from .contracts import Brief, DesignOption, StudyRun, ZoningAnalysis
 
 STUDIES = ("metrics", "solar", "strategies", "structure")
 DEPENDS_ON = {
-    "metrics": ("geometry", "site", "brief", "locks", "zoning"),
+    "metrics": ("geometry", "site", "brief", "locks", "zoning", "passages"),
     "solar": ("geometry", "site", "context", "solar_days"),
     "strategies": ("geometry", "climate", "metrics_used", "solar_used"),
     "structure": ("geometry", "structure_inputs"),
@@ -65,11 +65,18 @@ class RefreshReport:
     reused: list[str] = field(default_factory=list)
 
 
+def measured_passages(option: DesignOption) -> list:
+    """What the court measure reads from the trace, beyond the geometry (review round 14)."""
+    return [[t.params.get("gap"), t.masses_out] for t in option.trace
+            if t.op == "open_passage" and t.applied]
+
+
 def _input_hashes(study: str, option: DesignOption, ctx: StudyContext,
                   runs: dict[str, StudyRun]) -> dict[str, str]:
     parts = {
         "geometry": option.geometry_hash,
         "site": h(ctx.site.wkb_hex),
+        "passages": h(measured_passages(option)),
         # Metrics read the brief, but not the fields only the structure screen uses.
         "brief": h(ctx.brief.model_dump(exclude={"structural_system", "services_zone_m",
                                                  "min_clear_height_m"})),
