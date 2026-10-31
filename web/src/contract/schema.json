@@ -1270,7 +1270,8 @@
       "metrics",
       "solar",
       "strategies",
-      "structure"
+      "structure",
+      "performance"
      ],
      "type": "string"
     }

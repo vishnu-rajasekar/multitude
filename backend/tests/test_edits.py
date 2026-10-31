@@ -372,7 +372,7 @@ def test_deferred_edit_answers_without_the_sun_study_and_can_finish_later(pid):
     f = service.freshness(pid)[b.id]
     assert f["solar"] == "missing" and f["metrics"] == "current"
     service.ensure_studies(pid, b.id)
-    assert set(p.runs[b.id]) == {"metrics", "solar", "strategies", "structure"}
+    assert set(p.runs[b.id]) == {"metrics", "solar", "strategies", "structure", "performance"}
     assert all(v == "current" for v in service.freshness(pid)[b.id].values())
 
 
@@ -455,7 +455,8 @@ def test_an_empty_drawing_has_every_study_and_no_crash(pid):
     assert empty.masses == [] and not empty.generated
     runs = service.get(pid).runs[empty.id]
     assert {k: r.exec_state for k, r in runs.items()} == {s: "ok" for s in (
-        "metrics", "solar", "strategies", "structure")}, {k: r.error for k, r in runs.items()}
+        "metrics", "solar", "strategies", "structure", "performance")}, {
+            k: r.error for k, r in runs.items()}
 
 
 # ---- review round 9 ---------------------------------------------------------------------------
@@ -495,7 +496,8 @@ def test_late_study_answer_does_not_overwrite_results_for_a_newer_brief(pid, mon
     service.ensure_studies(pid, b.id)
     monkeypatch.undo()
     f = service.freshness(pid)[b.id]
-    assert {f[s] for s in ("metrics", "solar", "strategies", "structure")} == {"current"}, f
+    studies = ("metrics", "solar", "strategies", "structure", "performance")
+    assert {f[s] for s in studies} == {"current"}, f
 
 
 def test_locked_cutter_survives_having_its_difference_switched_on(pid):

@@ -16,7 +16,7 @@ def test_workflow_and_staleness(tmp_path, monkeypatch):
     a = c.post(f"/api/projects/{pid}/options",
                json={"params": {"family": "court", "floors": 4, "depth_m": 10}}).json()
     assert a["refresh"]["rerun"] == {s: ["first run"] for s in ("metrics", "solar", "strategies",
-                                                                "structure")}
+                                                                "structure", "performance")}
     oid = a["option"]["id"]
     assert all(v == "current" for v in a["freshness"].values())
 
@@ -24,7 +24,8 @@ def test_workflow_and_staleness(tmp_path, monkeypatch):
     b = c.post(f"/api/projects/{pid}/options", json={
         "params": {"family": "court", "floors": 6, "depth_m": 10},
         "locks": ["court.wing.N1"], "parent_id": oid}).json()
-    assert set(b["refresh"]["rerun"]) == {"metrics", "solar", "strategies", "structure"}
+    assert set(b["refresh"]["rerun"]) == {"metrics", "solar", "strategies", "structure",
+                                          "performance"}
     assert "geometry" in b["refresh"]["rerun"]["solar"]
     checks = {x["key"]: x["assessment"] for x in b["runs"]["metrics"]["checks"]}
     assert checks["locks"] == "pass"
@@ -35,7 +36,7 @@ def test_workflow_and_staleness(tmp_path, monkeypatch):
     shown = b["option"]["id"]
     info = {i["option_id"]: i for i in c.put(f"/api/projects/{pid}/brief", json=brief).json()}
     assert info[shown]["rerun"] == {"metrics": ["brief"]}
-    assert set(info[shown]["reused"]) == {"solar", "strategies", "structure"}
+    assert set(info[shown]["reused"]) == {"solar", "strategies", "structure", "performance"}
     # An option out of view is not recomputed yet, and says so; opening it brings it up to date.
     assert oid not in info
     assert c.get(f"/api/projects/{pid}").json()["freshness"][oid]["metrics"] == "stale"
@@ -46,7 +47,7 @@ def test_workflow_and_staleness(tmp_path, monkeypatch):
     p = c.get(f"/api/projects/{pid}").json()
     assert p["freshness"][oid] == {"geometry": "current", "metrics": "current",
                                    "solar": "current", "strategies": "current",
-                                   "structure": "current"}
+                                   "structure": "current", "performance": "current"}
     assert len(p["history"]) >= 1 and all(r["freshness"] == "stale" for r in p["history"])
 
     r = c.get(f"/api/projects/{pid}/options/{oid}/rhino").json()

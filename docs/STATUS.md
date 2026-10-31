@@ -13,15 +13,15 @@ Rhino-style commands, and the look follows Rayon, with folding trays.
 
 | Area | State | Evidence |
 |---|---|---|
-| Workflow (MT-16) | Chart of the six pages, coloured by who acts, marked by status; 22 of 27 steps working. | `/workflow.html`, `docs/screens/00-workflow.png` |
+| Workflow (MT-16) | Chart of the six pages, coloured by who acts, marked by status; 27 of 30 steps working. | `/workflow.html`, `docs/screens/00-workflow.png` |
 | Site (MT-17) | Dark citywide map (OpenFreeMap), 585 vacant R6/R7 lots, filters and search; first pick downloads a site pack with sources. | browser check; `data/city/` |
 | Rules (MT-18) | R6/R7 limits from ZR text (FAR, base and max height, per-edge setbacks, rear yard, coverage), wide-street portions, standard or affordable track, 3D envelope, "not encoded" list. | `test_zoning.py` (8 hand-worked lots); envelope check in metrics |
 | Brief (MT-19) | Target floor area slider under the zoning maximum; programme values with where they came from. | browser check |
 | Design (MT-20, 21, 28-32) | Rhino-style viewport: four views, navigation, window/crossing selection, gumball (click a handle to type), command line with autocomplete, prompts and options, repeat on Enter or right-click, typed points, grid snap on a plane lined up with the lot, named object snaps, push a wall. 10 verbs ask their questions in the command line with a ghost. Every change is an edit in the History tray; rebuilding plays them again. | `test_edits.py`, `test_verbs.py`, evals E10, E11; browser check drags with the mouse |
-| Evaluate (MT-23, MT-24) | Climate (TMY3 JFK: degree days, daily range, cool nights, ventilation hours, wind; sun on ground), facade (wall sun by facing, 4 rules), structure (spans, depth, clear height, cores, cantilevers). | `test_climate.py`, `test_structure.py`; eval E8 6/6 |
+| Evaluate (MT-23, MT-24, MT-40 to 42) | Climate board (sun path, wind rose, year maps, psychrometric chart), sun on ground, annual daylight, heating, cooling and overheating on assumed rooms in 3D, facade (wall sun by facing, 4 rules), structure (spans, depth, clear height, cores, cantilevers). | `test_climate.py`, `test_performance.py`, `test_structure.py`; evals E8, E12, E13 |
 | Decide | Comparison table, decision sheet, Rhino bake, and .3dm / .glb written in the browser. | `test_sheet.py`; browser check downloads both files and reads the .3dm back with rhino3dm (metres, masses with storeys) |
-| Study graph | Four studies, each keyed on exactly what it reads. | E8 6/6 (incl. structural system change reruns only structure) |
-| Harness | `scripts/check.sh` (lint, version discipline, 174 tests, contract drift, web build, 11 evals; `--ui` walks all six pages with hard assertions); pre-commit hook. | hook blocked a long-line commit this session |
+| Study graph | Five studies, each keyed on exactly what it reads. | E8 6/6 (incl. structural system change reruns only structure) |
+| Harness | `scripts/check.sh` (lint, version discipline, 204 tests, contract drift, web build, 13 evals; `--ui` walks all six pages with hard assertions); pre-commit hook. | hook blocked a long-line commit this session |
 | Rhino (MT-11, MT-12) | Python client; C# dockable panel hosting the app. | rebuilt plugin still needs a live retest after a Rhino restart |
 
 ## Bugs found and fixed this session
@@ -43,16 +43,19 @@ Rhino-style commands, and the look follows Rayon, with folding trays.
 - Verbs: straight extrusions only (no skew, twist, bend, smooth taper). No kernel, on purpose (D15).
 - An edit that targets a mass the recipe no longer makes is skipped and says why; it does not
   find a replacement mass. Switching family usually skips edits for that reason.
-- Structure and climate rules are rules of thumb; no energy, daylight or wind comfort model.
+- Daylight and energy answer for one assumed room type with no blinds: early checks, not LEED, LM-83 or
+  code results. Energy was compared with EnergyPlus only for rooms in open sky with no ground contact, and
+  one factor was set on those same rooms. Per-room figures do not yet reward compactness. No wind model.
+- Structure and climate rules are rules of thumb.
 - Rhino: the rebuilt plugin (undo, document targeting, holes) is not yet tested live.
 - Scale along an axis in the browser check is by typing; dragging is tested for move and push wall.
 - While the sun study runs it competes with the next edit, so an edit can take up to about 650 ms
   in the browser check instead of about 200 ms.
 - Trackpad input on a real Mac is untested: scroll zooms, pinch zooms, Option+scroll rotates, Shift+scroll pans. The browser check sends these events but is not a trackpad.
-- No user testing.
+- No user testing beyond the author. Designers are planned as the project grows into a tool.
 
 ## Next actions
 
-1. Reviews of the 31 Oct work stopped at round 18. All findings were fixed or kept on purpose, bar old-data cases; the last fixes are not re-reviewed. Records in `docs/reviews/`.
-2. Retest the Rhino panel (user): the page inside it changed too.
-3. Case study for the application; designers try the demo task.
+1. Retest the Rhino panel (user, later): the page inside it changed too.
+2. Analysis next steps in `docs/SIMULATION_RESEARCH.md`: shaded rooms against EnergyPlus, room types, "check with Radiance", wind.
+3. Designers try the demo task as the project grows into a tool.

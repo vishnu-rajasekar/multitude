@@ -58,7 +58,7 @@ _LOCKS: dict[str, threading.RLock] = {}
 _LOCKS_GUARD = threading.Lock()
 # The sun study takes about 90% of the time of a small edit, and the strategies read it. These
 # run after the edit has answered, so modelling never waits for them.
-DEFERRED = ("solar", "strategies")
+DEFERRED = ("solar", "strategies", "performance")
 HISTORY_LIMIT = 200
 
 
@@ -84,6 +84,10 @@ def _latlon(bbl: str) -> tuple[float, float]:
 
 
 @lru_cache(maxsize=32)
+def site_latlon(bbl: str) -> tuple[float, float]:
+    return _latlon(bbl)
+
+
 def zoning_for(bbl: str, track: str = "standard") -> ZoningAnalysis:
     return zoning_mod.analyse(bbl, lot_record(bbl)["zone_dist1"], site_polygon(bbl),
                               neighbour_lots(bbl), track)

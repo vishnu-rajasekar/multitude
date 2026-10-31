@@ -29,7 +29,8 @@ def test_manual_option_runs_every_study_and_heights_follow_storeys(pid):
     assert opt.masses[0].height_m == pytest.approx(4 * p.brief.floor_to_floor_m)
     runs = p.runs[opt.id]
     assert {k: r.exec_state for k, r in runs.items()} == {"metrics": "ok", "solar": "ok",
-                                                         "strategies": "ok", "structure": "ok"}
+                                                         "strategies": "ok", "structure": "ok",
+                                                         "performance": "ok"}
     keys = {c.key for c in runs["metrics"].checks}
     assert {"inside_lot", "no_overlap", "envelope"} <= keys
     # Same masses give the same option: editing back to a shape you had finds it again.

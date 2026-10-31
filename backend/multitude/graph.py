@@ -4,6 +4,7 @@
     site, context, solar days ───────────┴───────────► solar ───┼──► strategies
     climate, rules version ─────────────────────────────────────┘
     brief (system, floor height, services, clear height) ───────────► structure
+    site, context ───────────────────────────────────► performance (daylight, energy, overheating)
 
 Each study's identity is a hash of exactly the inputs it reads plus its adapter version.
 On refresh, a study is reused when that hash is unchanged and recomputed otherwise. The old
@@ -25,17 +26,19 @@ from shapely.geometry import Polygon
 
 from . import codeprint
 from . import metrics as metrics_mod
+from . import performance as perf_mod
 from . import solar as solar_mod
 from . import strategies as strat_mod
 from . import structure as struct_mod
 from .contracts import Brief, DesignOption, StudyRun, ZoningAnalysis
 
-STUDIES = ("metrics", "solar", "strategies", "structure")
+STUDIES = ("metrics", "solar", "strategies", "structure", "performance")
 DEPENDS_ON = {
     "metrics": ("geometry", "site", "brief", "locks", "zoning", "passages"),
     "solar": ("geometry", "site", "context", "solar_days"),
     "strategies": ("geometry", "climate", "metrics_used", "solar_used"),
     "structure": ("geometry", "structure_inputs"),
+    "performance": ("geometry", "context", "climate_files"),
 }
 
 
@@ -88,6 +91,7 @@ def _input_hashes(study: str, option: DesignOption, ctx: StudyContext,
                                ctx.brief.services_zone_m.model_dump(),
                                ctx.brief.min_clear_height_m.model_dump(),
                                ctx.brief.net_to_gross.model_dump()]),
+        "climate_files": h(perf_mod.ROOM_AND_SKY),
         "climate": h([{k: v.model_dump() for k, v in strat_mod.CLIMATE.items()},
                       strat_mod.weather_used()]),
         # The lock check compares against the parent, so the lock list and the locked parent
@@ -105,7 +109,8 @@ def _input_hashes(study: str, option: DesignOption, ctx: StudyContext,
         parts["solar_used"] = h(sv)
     version = {"metrics": metrics_mod.ADAPTER_VERSION, "solar": solar_mod.ADAPTER_VERSION,
                "strategies": strat_mod.ADAPTER_VERSION + strat_mod.RULES_VERSION,
-               "structure": struct_mod.ADAPTER_VERSION}[study]
+               "structure": struct_mod.ADAPTER_VERSION,
+               "performance": perf_mod.ADAPTER_VERSION}[study]
     out = {k: parts[k] for k in DEPENDS_ON[study]}
     out["adapter_version"] = h(version)
     # The code itself (codeprint.py): a real change to any module the study runs makes its
@@ -128,6 +133,8 @@ def _compute(study: str, option: DesignOption, ctx: StudyContext, key: str,
                                        ctx.solar_days, ctx.baseline_cache)
         if study == "structure":
             return struct_mod.run_structure(option, ctx.brief, key)
+        if study == "performance":
+            return perf_mod.run_performance(option, ctx.context, key)
         m = runs["metrics"]
         return strat_mod.run_strategies(
             option, {x.key: x.value for x in m.metrics},

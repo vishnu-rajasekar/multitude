@@ -19,13 +19,25 @@
   "fingerprint": "7cde681ab70fef2f",
   "version": "structure/0.3.0"
  },
+ "performance.py": {
+  "fingerprint": "5b44f6f55bb12a6c",
+  "version": "?"
+ },
+ "daylight.py": {
+  "fingerprint": "727d607c014a5d3f",
+  "version": "daylight/0.1.1"
+ },
+ "energy.py": {
+  "fingerprint": "e8bffd5b827a7852",
+  "version": "energy/0.1.0"
+ },
  "zoning.py": {
   "fingerprint": "cc9146b03aa27a3c",
   "version": "zoning/0.5.0"
  },
  "climate.py": {
-  "fingerprint": "cabe6be566c6dd11",
-  "version": "climate/0.2.0"
+  "fingerprint": "e6cac9eefd6301b8",
+  "version": "climate/0.3.0"
  },
  "grammar.py": {
   "fingerprint": "92aebf3cb8946775",

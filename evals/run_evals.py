@@ -23,7 +23,7 @@ import pvlib
 from shapely.geometry import box
 from shapely.ops import unary_union
 
-from multitude import service
+from multitude import daylight, energy, performance, service
 from multitude.contracts import Brief, DesignParams, Edit
 from multitude.edits import compose
 from multitude.geometry import polygons, to_polygon
@@ -33,6 +33,7 @@ from multitude.sites import candidates, context_buildings, site_polygon
 from multitude.solar import TZ, run_solar, shadow, sun_position
 
 HERE = Path(__file__).resolve().parent
+performance.TARGET_ROOMS = 12  # these evals measure other things; the study still has to run
 SITES = [c.bbl for c in candidates()]
 LAT, LON = 40.6563, -73.8748
 results: list[dict] = []
@@ -375,6 +376,47 @@ def e9():
     )
 
 
+# ---------------------------------------------------------------- E12 and E13 slow references
+def e12():
+    """The fast daylight estimate against a strict Radiance run. The run needs Radiance installed,
+    so it is made by scripts/daylight_bench.py; this reports the stored result and fails if it has
+    gone out of date against the code."""
+    d = json.loads((HERE / "daylight_bench.json").read_text())
+    lots = [x for x in d["lots"] if "fast_vs_strong_mae" in x]
+    worst = max(x["fast_vs_strong_mae"] for x in lots)
+    current = d.get("adapter_version") == daylight.ADAPTER_VERSION
+    record(
+        "E12",
+        "Fast daylight vs strict Radiance",
+        "worst lot, mean error per room (points of daylit floor)",
+        round(worst * 100, 1),
+        "< 7, on the current method",
+        worst < 0.07 and current,
+        "; ".join(f"{x['bbl']} {x['params']['family']}: {x['fast_vs_strong_mae'] * 100:.1f} pts, "
+                  f"no mask {x['no_mask_vs_strong_mae'] * 100:.1f}, same verdict "
+                  f"{x['pass_agree_strong']:.0%}" for x in lots),
+    )
+
+
+def e13():
+    d = json.loads((HERE / "energy_bench.json").read_text())
+    current = d.get("adapter_version") == energy.ADAPTER_VERSION
+    ok = d["heating"]["mean_abs_share"] < 0.1 and d["cooling"]["mean_abs_share"] < 0.1 \
+        and d["overheating"]["mean_abs_share"] < 0.2 and current
+    record(
+        "E13",
+        "Fast energy vs EnergyPlus",
+        "mean error on 8 rooms (heating / cooling / overheating)",
+        f"{d['heating']['mean_abs_share']:.0%} / {d['cooling']['mean_abs_share']:.0%} / "
+        f"{d['overheating']['mean_abs_share']:.0%}",
+        "< 10% / < 10% / < 20%, on the current method",
+        ok,
+        f"EnergyPlus {d['ep_seconds_each']:.1f} s a room; fast {d['fast_seconds_all']:.2f} s for "
+        "all 8. Open sky, no ground contact. One factor (glass at low sun angles, 0.85) was set on "
+        "these same rooms.",
+    )
+
+
 # ---------------------------------------------------------------- E10 edits survive a rebuild
 def _edit(i, kind, targets, **params):
     return Edit(id=f"eval-{i}", kind=kind, targets=targets, params=params)
@@ -478,7 +520,7 @@ def e11(n=15):
 def main():
     service.PROJECTS_DIR = HERE / ".eval_projects"  # keep eval projects out of data/
     t0 = time.perf_counter()
-    for fn in (e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11):
+    for fn in (e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11, e12, e13):
         try:
             fn()
         except Exception as e:  # an eval that crashes is a failure, not a skip

@@ -1,0 +1,312 @@
+"""Daylight, energy, overheating and the climate diagrams. Answers by hand where possible.
+
+The comparison with Radiance and EnergyPlus needs those programs installed, so it lives in
+scripts/daylight_bench.py and scripts/energy_bench.py; these tests need nothing but the stored data.
+"""
+
+import math
+
+import numpy as np
+import pytest
+from fastapi.testclient import TestClient
+from shapely.geometry import box
+
+from multitude import climate, daylight, energy, performance, service
+from multitude.api import app
+from multitude.contracts import Brief, DesignParams, Mass
+from multitude.geometry import to_rings
+from multitude.grammar import generate
+from multitude.sites import candidates, site_polygon
+
+
+def mass(id_, plan, floors=4, base=0.0):
+    return Mass(
+        id=id_,
+        role="manual",
+        footprint=to_rings(plan),
+        base_m=base,
+        floors=floors,
+        height_m=floors * 3.0,
+        created_by="test",
+    )
+
+
+def option_of(*masses):
+    bbl = candidates()[0].bbl
+    opt = generate(bbl, site_polygon(bbl), Brief(), DesignParams(family="bars", floors=4))
+    return opt.model_copy(update={"masses": list(masses)})
+
+
+# ------------------------------------------------------------------ the sky
+def test_patches_cover_the_sky():
+    v, omega = daylight.patch_vectors()
+    assert omega[1:].sum() == pytest.approx(2 * math.pi, rel=0.001)
+    # Each patch's directions must really lie in it: the top band's patch is near the zenith.
+    assert v[145][2] == pytest.approx(1.0)
+    assert np.linalg.norm(v[1:], axis=1) == pytest.approx(np.ones(145))
+
+
+def test_patch_order_matches_the_stored_room_table():
+    """A south-facing room gets its light from patches to the south, or masks would hit the wrong
+    sky.
+    This is the check that the order of patches here is the order Radiance used."""
+    v, _ = daylight.patch_vectors()
+    south = daylight.table_for((0.0, -1.0)).sum(axis=0)
+    north = daylight.table_for((0.0, 1.0)).sum(axis=0)
+    assert (south[1:] * v[1:, 1]).sum() < 0 < (north[1:] * v[1:, 1]).sum()
+    east = daylight.table_for((1.0, 0.0)).sum(axis=0)
+    assert (east[1:] * v[1:, 0]).sum() > 0
+
+
+def test_open_sky_is_fully_seen():
+    assert daylight.sky_mask((0, 0, 5), (0, -1), []).min() == 1.0
+
+
+def test_tall_wall_in_front_hides_the_low_sky_only():
+    # A wall 10 m away across the window's outlook, rising 10 m above it: 45 degrees.
+    wall = (box(-500, -10.2, 500, -10), 0.0, 15.0)
+    m = daylight.sky_mask((0, 0, 5), (0, -1), [wall])
+    v, _ = daylight.patch_vectors()
+    alt = np.degrees(np.arcsin(v[:, 2]))
+    south = v[:, 1] < -0.9 * np.cos(np.radians(alt))  # compass direction, whatever the height
+    assert m[(alt < 30) & south].max() == 0.0, "low sky to the south is behind the wall"
+    assert m[(alt > 60) & south].min() == 1.0, "high sky is above it"
+
+
+def test_a_building_below_the_window_blocks_nothing():
+    low = (box(-50, -30, 50, -5), 0.0, 4.0)
+    assert daylight.sky_mask((0, 0, 5), (0, -1), [low]).min() == 1.0
+
+
+def test_lifted_mass_lets_sky_through_underneath():
+    lifted = (box(-5, -20, 5, -10), 30.0, 40.0)
+    m = daylight.sky_mask((0, 0, 5), (0, -1), [lifted])
+    v, _ = daylight.patch_vectors()
+    alt = np.degrees(np.arcsin(v[:, 2]))
+    assert m[(alt < 12) & (v[:, 1] < -0.9)].min() == 1.0
+
+
+def test_window_inside_another_solid_sees_nothing():
+    inside = (box(-5, -5, 5, 5), 0.0, 20.0)
+    assert daylight.sky_mask((0, 0, 5), (0, -1), [inside]).max() == 0.0
+
+
+# ------------------------------------------------------------------ daylight
+def _sda(normal, mask=None):
+    sky = np.load(daylight.SKY_PATH)["sky"][:, daylight.OCCUPIED_IDX]
+    m = np.ones(146) if mask is None else mask
+    return daylight.sda(daylight.annual_lux(daylight.table_for(normal), m, sky))
+
+
+def test_occupied_hours_are_ten_a_day():
+    assert daylight.OCCUPIED.sum() == 3650
+
+
+def test_daylight_follows_the_sun_and_falls_with_the_view():
+    south, north = _sda((0.0, -1.0)), _sda((0.0, 1.0))
+    assert 0 < north < south < 1
+    half = np.ones(146)
+    v, _ = daylight.patch_vectors()
+    half[1:][v[1:, 2] < math.sin(math.radians(40))] = 0.0  # a canyon
+    assert _sda((0.0, -1.0), half) < south
+
+
+def test_annual_lux_is_linear_in_the_sky():
+    sky = np.load(daylight.SKY_PATH)["sky"][:, daylight.OCCUPIED_IDX][:, :50]
+    t = daylight.table_for((0.0, -1.0))
+    a = daylight.annual_lux(t, np.ones(146), sky)
+    b = daylight.annual_lux(t, np.ones(146), 2 * sky)
+    assert b == pytest.approx(2 * a, rel=1e-5)
+
+
+# ------------------------------------------------------------------ energy
+def _room(top=False, bottom=False, n=1):
+    return energy.room_areas(np.full(n, top), np.full(n, bottom))
+
+
+def test_heat_loss_with_no_sun_or_gains_matches_degree_hours():
+    """By hand: no gains or sun, so heating is the skin's loss, UA x (20 C - outside), each hour."""
+    a = _room()
+    zero = np.zeros((1, 8760))
+    r = energy.simulate(**a, window_sun_w=zero, opaque_sun_w=zero, env={"gains_w_m2": 0.0})
+    e = energy.ENVELOPE
+    ua = (
+        e["u_wall"] * a["wall_m2"][0]
+        + e["u_window"] * a["window_m2"][0]
+        + 0.34 * e["air_changes"] * a["volume_m3"][0]
+    )
+    t = np.array([row["t"] for row in climate._rows()])
+    by_hand = (ua * np.maximum(20.0 - t, 0.0)).sum() / 1000.0
+    assert r["heating_kwh"][0] == pytest.approx(by_hand, rel=0.08)
+    assert r["cooling_kwh"][0] < 0.05 * by_hand
+
+
+def test_more_sun_means_less_heating_and_more_cooling():
+    a = _room()
+    zero, sun = np.zeros((1, 8760)), np.full((1, 8760), 60.0)
+    dull = energy.simulate(**a, window_sun_w=zero, opaque_sun_w=zero)
+    bright = energy.simulate(**a, window_sun_w=sun, opaque_sun_w=zero)
+    assert bright["heating_kwh"][0] < dull["heating_kwh"][0]
+    assert bright["cooling_kwh"][0] > dull["cooling_kwh"][0]
+    assert bright["over_hours"][0] > dull["over_hours"][0]
+
+
+def test_a_roof_costs_heat():
+    zero = np.zeros((1, 8760))
+    mid = energy.simulate(**_room(), window_sun_w=zero, opaque_sun_w=zero)
+    top = energy.simulate(**_room(top=True), window_sun_w=zero, opaque_sun_w=zero)
+    assert top["heating_kwh"][0] > mid["heating_kwh"][0]
+
+
+def test_rooms_are_solved_independently():
+    """The whole point of solving together is speed: it must not change any room's answer."""
+    tops = np.array([False, True])
+    a = energy.room_areas(tops, np.zeros(2, dtype=bool))
+    both = energy.simulate(**a, window_sun_w=np.zeros((2, 8760)), opaque_sun_w=np.zeros((2, 8760)))
+    one = energy.simulate(
+        **_room(top=True), window_sun_w=np.zeros((1, 8760)), opaque_sun_w=np.zeros((1, 8760))
+    )
+    assert both["heating_kwh"][1] == pytest.approx(one["heating_kwh"][0])
+
+
+def test_adaptive_limit_is_the_ashrae_line():
+    # 20 C for a week: 0.31 x 20 + 17.8 + 3.5 = 27.5. Below 10 C it is held at 10 C's value.
+    assert energy.adaptive_limit(np.full(8760, 20.0))[100] == pytest.approx(27.5)
+    assert energy.adaptive_limit(np.full(8760, -5.0))[100] == pytest.approx(24.4)
+
+
+# ------------------------------------------------------------------ rooms on a massing
+def test_room_walls_add_up_to_the_outside_walls():
+    plan = box(0, 0, 30, 12)
+    rooms = performance.place_rooms(option_of(mass("a", plan, floors=4)), target=500)
+    # The perimeter 84 m times the 12 m height. The top storey's nominal height is the room's.
+    assert sum(r["wall_m2"] for r in rooms) == pytest.approx(84 * 12, rel=0.02)
+    assert {r["facing"] for r in rooms} == {"N", "E", "S", "W"}
+    assert all(r["top"] == (r["storey"] == 4) for r in rooms)
+    assert all(r["bottom"] == (r["storey"] == 1) for r in rooms)
+
+
+def test_rooms_face_outwards():
+    plan = box(0, 0, 30, 12)
+    for r in performance.place_rooms(option_of(mass("a", plan)), target=200):
+        out = (r["x"] + r["nx"] * 2, r["y"] + r["ny"] * 2)
+        assert not plan.contains(box(out[0], out[1], out[0] + 0.01, out[1] + 0.01))
+
+
+def test_no_room_on_a_wall_where_two_masses_meet():
+    a, b = box(0, 0, 20, 12), box(20, 0, 40, 12)
+    rooms = performance.place_rooms(option_of(mass("a", a), mass("b", b)), target=400)
+    assert not [r for r in rooms if abs(r["x"] - 20) < 0.01 and 0 < r["y"] < 12]
+
+
+def test_a_setback_storey_puts_a_roof_on_the_room_below():
+    low, high = box(0, 0, 30, 12), box(0, 0, 15, 12)
+    rooms = performance.place_rooms(
+        option_of(mass("a", low, floors=2), mass("b", high, floors=2, base=6.0)), target=400
+    )
+    second = [r for r in rooms if r["storey"] == 2]
+    assert any(r["top"] for r in second if r["x"] > 16), "open to the sky beyond the setback"
+    assert not any(r["top"] for r in second if r["x"] < 14), "another storey stands on these"
+
+
+def test_neighbours_take_daylight_and_sun_from_the_study():
+    plan = box(0, 0, 30, 12)
+    opt = option_of(mass("a", plan))
+    open_rooms = performance.analyse(opt, [])["rooms"]
+    wall = (box(-100, -15, 130, -13), 40.0)
+    shaded = performance.analyse(opt, [wall])["rooms"]
+    pick = lambda rs: np.mean([r["sda"] for r in rs if r["facing"] == "S"])  # noqa: E731
+    assert pick(shaded) < pick(open_rooms)
+    heat = lambda rs: np.mean([r["heat"] for r in rs if r["facing"] == "S"])  # noqa: E731
+    assert heat(shaded) > heat(open_rooms)
+
+
+def test_unknown_neighbour_height_is_assumed_not_ignored():
+    opt = option_of(mass("a", box(0, 0, 30, 12)))
+    unknown = performance.analyse(opt, [(box(-100, -15, 130, -13), None)])["rooms"]
+    none = performance.analyse(opt, [])["rooms"]
+    pick = lambda rs: np.mean([r["sda"] for r in rs if r["facing"] == "S"])  # noqa: E731
+    assert pick(unknown) < pick(none)
+
+
+def test_massing_with_no_long_walls_says_so_and_does_not_fail():
+    run = performance.run_performance(option_of(mass("a", box(0, 0, 2, 2))), [], "k")
+    assert run.exec_state == "ok" and run.data["rooms"] == [] and run.metrics == []
+
+
+# ------------------------------------------------------------------ the study graph
+@pytest.fixture
+def pid():
+    return service.create_project("perf", candidates()[0].bbl).id
+
+
+def test_edit_defers_the_study_then_it_arrives_and_reads_current(pid):
+    a, _ = service.generate_option(pid, DesignParams(family="bars", floors=4), defer=True)
+    p = service.get(pid)
+    assert "performance" not in p.runs[a.id]
+    assert service.freshness(pid)[a.id]["performance"] == "missing"
+    service.ensure_studies(pid, a.id)
+    run = service.get(pid).runs[a.id]["performance"]
+    assert run.exec_state == "ok" and run.data["rooms"]
+    assert service.freshness(pid)[a.id]["performance"] == "current"
+    assert {m.key for m in run.metrics} >= {"daylit_rooms", "heating", "cooling", "overheating"}
+
+
+def test_a_brief_change_leaves_the_study_current(pid):
+    a, _ = service.generate_option(pid, DesignParams(family="bars", floors=4))
+    b = service.get(pid).brief.model_copy(deep=True)
+    b.avg_unit_gia_m2.value = 90.0
+    info = service.update_brief(pid, b)
+    assert "performance" not in next(i for i in info if i.option_id == a.id).rerun
+
+
+def test_view_hands_the_rooms_to_the_page(pid):
+    a, _ = service.generate_option(pid, DesignParams(family="bars", floors=4))
+    v = TestClient(app).get(f"/api/projects/{pid}/options/{a.id}").json()
+    assert v["rooms"] and {"sda", "heat", "cool", "over", "facing"} <= set(v["rooms"][0])
+    assert "data" not in v["runs"]["performance"]
+
+
+# ------------------------------------------------------------------ climate diagrams
+def test_chart_data_adds_up():
+    c = climate.charts(40.66, -73.87)
+    for season in ("year", "summer", "winter"):
+        w = c["wind"][season]
+        assert sum(map(sum, w["sectors"])) + w["calm"] == w["hours"]
+    assert c["wind"]["year"]["hours"] == 8760
+    assert all(len(v) == 8760 for v in c["year"].values())
+    assert 4000 < len(c["sun_hours"]) < 4800, "about half the hours of the year have sun"
+    assert all(h[1] >= 0 for h in c["sun_hours"])  # rounded to a tenth of a degree
+
+
+def test_sun_path_noon_heights_by_hand():
+    # Noon altitude is 90 - latitude + declination: about 72.8 degrees on 21 June, 26 on 21 Dec.
+    lat = 40.66
+    c = climate.charts(lat, -73.87)
+    top = {a["month"]: max(p[1] for p in a["points"]) for a in c["arcs"]}
+    assert top["Jun"] == pytest.approx(90 - lat + 23.44, abs=0.2)
+    assert top["Dec"] == pytest.approx(90 - lat - 23.44, abs=0.2)
+    assert top["Mar"] == pytest.approx(90 - lat, abs=1.0)
+
+
+def test_humidity_ratio_by_hand():
+    # Standard psychrometric table: 25 C, 50% at sea level is about 9.9 g of water per kg of air.
+    assert climate._humidity_ratio(25.0, 50.0, 101325.0) * 1000 == pytest.approx(9.9, abs=0.15)
+
+
+def test_comfort_data_is_stored_for_every_hour():
+    c = climate.charts(40.66, -73.87)
+    u = np.array(c["year"]["utci_shade_c"])
+    t = np.array(c["year"]["temperature_c"])
+    assert u.min() < -20 and 28 < u.max() < 46
+    # UTCI follows air temperature; wind and humidity move it around that.
+    assert np.corrcoef(u, t)[0, 1] > 0.9
+    z = c["psychro"]["zones"]
+    assert len(z["summer"]["polygon"]) == len(z["winter"]["polygon"]) == 18
+
+
+def test_chart_endpoint_uses_the_lots_own_place():
+    bbl = candidates()[0].bbl
+    r = TestClient(app).get(f"/api/climate/charts?bbl={bbl}").json()
+    assert r["lat"] == pytest.approx(40.66, abs=0.05) and "JFK" not in r["station"].split("(")[1]
+    assert r["arcs"][5]["month"] == "Jun"

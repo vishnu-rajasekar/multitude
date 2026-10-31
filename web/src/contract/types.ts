@@ -349,7 +349,7 @@ export interface StudyRun {
   metrics: Metric[];
   option_id: string;
   runtime_ms: number;
-  study: "metrics" | "solar" | "strategies" | "structure";
+  study: "metrics" | "solar" | "strategies" | "structure" | "performance";
 }
 /**
  * A passive design or external wall system strategy suggestion.

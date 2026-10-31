@@ -29,7 +29,7 @@ interface Sheet {
     context: { height_m: number | null; footprint: Ring[] }[]
     sun_mar21: [number, number, number][]
   }
-  runs: Partial<Record<'metrics' | 'solar' | 'strategies', StudyRun>>
+  runs: Partial<Record<'metrics' | 'solar' | 'strategies' | 'performance', StudyRun>>
   freshness: Record<string, string>
   exec_state: Record<string, { state: string; error: string | null }>
   alternatives: { id: string; family: string; floors: number; depth_m: number; locks: number; far: number | null; units_est: number | null; coverage: number | null; sun2h_mar21: number | null; fails: string[]; problems: string[] }[]
@@ -154,6 +154,7 @@ function SheetPage() {
           <h3>Metrics</h3>
           {pick.map((k) => { const x = m?.metrics.find((y) => y.key === k); return x ? <MetricRow key={k} m={x} /> : null })}
           {d.runs.solar?.metrics.filter((x) => x.key.endsWith('mar21') || x.key.startsWith('facade_sun_S')).map((x) => <MetricRow key={x.key} m={x} />)}
+          {d.runs.performance?.metrics.filter((x) => ['daylit_rooms', 'heating', 'cooling', 'overheating'].includes(x.key)).map((x) => <MetricRow key={x.key} m={x} />)}
           <h3>Checks</h3>
           {checks.map((c) => <CheckRow key={c.key} c={c} />)}
           <h3>Strategies</h3>

@@ -69,11 +69,19 @@ repair proposes the smallest change.
   **Find the smallest change that passes**: 450 variants in about 9 s, 81 pass; pick one and any
   edits you made stay on it.
 
-## 5. Evaluate (60 s) — `05-evaluate-climate.png`, `05b-...facade.png`, `05c-...structure.png`
+## 5. Evaluate (90 s) — `05-evaluate-climate.png`, `05d-...daylight.png`, `05e-...energy.png`, `05f-...comfort.png`, `05b-...facade.png`, `05c-...structure.png`
 
+- **Climate board:** the sun path, each hour coloured by temperature, shows when sun is wanted and
+  when it is not. Wind rose by season, each hour of the year, psychrometric chart.
 - Climate from NREL's typical-year file for JFK: 2,627 heating degree days, a 7.8 K summer daily
   range, but only 25% of summer night hours below 20 °C. So exposed thermal mass with night
   flushing **fails** here, and the tool says why. It said "unassessed" before it read the file.
+- **Daylight:** every wall coloured in 3D, with the same numbers in a table by storey and facing. The
+  point to make: annual daylight on a whole building in seconds on a laptop, with no GPU and no trained
+  model, within about 4 points of strict Radiance. Say plainly that it assumes one room type.
+- **Energy and comfort:** the same rooms, shaded by the same neighbours. North rooms need the most
+  heating; west rooms overheat most. Heating and cooling within a few percent of EnergyPlus on test
+  rooms in open sky.
 - Facade: wall area and direct sun by facing, with the neighbours; overhang, fin, Trombe wall and
   glazing rules, each with conditions, mechanism, what was calculated and what is missing.
 - Structure: switch concrete to **CLT**. Only the structure study reruns. Spans, structural depth,
@@ -87,13 +95,14 @@ repair proposes the smallest change.
 
 ## If asked "how do you know it is right?"
 
-- 174 tests, many with answers worked out by hand; 11 evals (sun position within 0.013° of pvlib;
-  the study graph reruns exactly what changed in 6 of 6 cases; edits survive 12 of 12 rebuilds); a
-  browser check of all six pages that also drags with the mouse.
+- 204 tests, many with answers worked out by hand; 13 evals (sun position within 0.013° of pvlib;
+  the study graph reruns exactly what changed in 6 of 6 cases; edits survive 12 of 12 rebuilds; daylight
+  and energy against Radiance and EnergyPlus); a browser check of all six pages that also drags with
+  the mouse.
 - Eighteen rounds of review by a second model. Round 4 found 22 defects in the zoning work, most
   of them defaults that quietly allowed a bigger building; round 8 found none serious. The later
   modelling rounds found 12, 3, 1, then 8, 4, 5, 3, 2, 1, and stopped by judgement, without an empty
   round. All were reproduced and fixed bar a few old-data cases; the response is in `docs/reviews/`.
-- Limits, said plainly: R6 and R7 only, not checked by a zoning professional; clear-sky sun and
-  rules of thumb, not energy or structural analysis; masses are straight extrusions (no kernel, on
-  purpose: see D15); nobody but the author has used it yet.
+- Limits, said plainly: R6 and R7 only, not checked by a zoning professional; one assumed room type for
+  daylight and energy, not a certificate; structure by rules of thumb; no wind model; masses are straight
+  extrusions (no kernel, on purpose: see D15); nobody but the author has used it yet.

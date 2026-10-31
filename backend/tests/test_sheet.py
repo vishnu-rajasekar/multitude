@@ -15,7 +15,7 @@ def test_sheet_has_plan_geometry_alternatives_and_unknowns(tmp_path, monkeypatch
     assert [x["id"] for x in s["alternatives"]] == [a.id, b.id]  # considered + selected
     assert s["geometry"]["masses"] and s["geometry"]["site"] and s["geometry"]["sun_mar21"]
     assert all(len(pt) == 3 for pt in s["geometry"]["sun_mar21"])  # x, y, hours in metres
-    assert set(s["runs"]) == {"metrics", "solar", "strategies", "structure"}
+    assert set(s["runs"]) == {"metrics", "solar", "strategies", "structure", "performance"}
     assert s["freshness"]["geometry"] == "current"
     assert any("Zoning" in u for u in s["unknowns"])
     assert s["sources"] and all(len(x["sha256"]) == 12 for x in s["sources"])

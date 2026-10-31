@@ -5,10 +5,12 @@ import type { Study } from '../study'
 import { export3dm, exportGlb } from '../viewport/export'
 import { Empty } from './RulesPage'
 
-const ROWS: [string, string, 'metrics' | 'solar'][] = [
+const ROWS: [string, string, 'metrics' | 'solar' | 'performance'][] = [
   ['gfa', 'Floor area', 'metrics'], ['far', 'FAR', 'metrics'], ['units_est', 'Homes, about', 'metrics'],
   ['coverage', 'Lot coverage', 'metrics'], ['max_height', 'Height', 'metrics'], ['open_ground', 'Open ground', 'metrics'],
   ['sun2h_mar21', 'Open ground with 2 h sun, 21 Mar', 'solar'], ['facade_sun_S_dec21', 'Sun on south walls, 21 Dec', 'solar'],
+  ['daylit_rooms', 'Rooms with enough daylight', 'performance'], ['heating', 'Heating', 'performance'],
+  ['cooling', 'Cooling', 'performance'], ['overheating', 'Overheating, no cooling', 'performance'],
 ]
 
 export function DecidePage({ s }: { s: Study }) {
