@@ -39,7 +39,7 @@ from .geometry import (
     to_rings,
 )
 
-METHOD_VERSION = "grammar/0.3.0"
+METHOD_VERSION = "grammar/0.4.0"
 MIN_PIECE_M2 = 30.0
 MIN_WING_LEN_M = 6.0
 MIN_BAR_GAP_M = 6.0
@@ -196,6 +196,9 @@ def _open_passage(s: State, side: str, w: float) -> bool:
         s.log("open_passage", p, False,
               f"A {w:.1f} m cut through {wing.id} would not leave two clean pieces; not opened.")
         return True
+    # The gap itself, kept so the court can be measured whatever later happens to the pieces.
+    gap = polygons(wing.poly.difference(unary_union(rest)))
+    p["gap"] = to_rings(max(gap, key=lambda q: q.area))
     ux, uy = math.cos(math.radians(ang)), math.sin(math.radians(ang))
     rest.sort(key=lambda q: q.centroid.x * ux + q.centroid.y * uy)  # order along the wing
     s.masses.remove(wing)

@@ -749,10 +749,43 @@ with sync_playwright() as p:
     locked_mass = next(m for m in after["masses"] if m["id"] == held_id)
     assert after["params"]["floors"] == wanted and held_id in after["locks"], after["params"]
     assert locked_mass["floors"] == wanted, f"the lock kept the storeys from before the preview: {locked_mass['floors']}, not {wanted}"
-    # Draw during a preview keeps what the preview shows, and leaves undo steps for both.
+    # A Regenerate while that lock is still saving must not undo it (review round 13).
     page.locator(".lock.on").first.click()
     page.wait_for_function("() => !document.querySelector('.lock.on')", timeout=30000)
     settled()
+    waiting = []
+
+    def hold_lock(route):
+        body = route.request.post_data_json if route.request.method == "POST" else None
+        if body and body.get("locks") and not waiting:
+            waiting.append(route)
+        else:
+            route.continue_()
+    page.route("**/api/projects/*/options", hold_lock)
+    storeys.focus()
+    page.keyboard.press("ArrowRight")
+    page.wait_for_timeout(300)
+    page.locator(".mass", has_text=held_id).first.locator(".lock").click()
+    for _ in range(50):
+        if waiting:
+            break
+        page.wait_for_timeout(100)
+    assert waiting, "the lock save was not held"
+    storeys.focus()
+    page.keyboard.press("ArrowRight")
+    page.wait_for_timeout(300)
+    regen()
+    page.wait_for_timeout(300)
+    assert page.locator(".lock.on").count() == 1, "an earlier answer undid the lock on show"
+    waiting[0].continue_()
+    wanted += 2
+    page.wait_for_function(f"([id, n]) => fetch(`/api/projects/{pid}`).then((r) => r.json()).then((j) => {{ const o = j.project.options[j.project.selected]; return o.params.floors === n && o.locks.includes(id) }})", arg=[held_id, wanted], timeout=30000)
+    page.unroute("**/api/projects/*/options", hold_lock)
+    settled()
+    page.locator(".lock.on").first.click()
+    page.wait_for_function("() => !document.querySelector('.lock.on')", timeout=30000)
+    settled()
+    # Draw during a preview keeps what the preview shows, and leaves undo steps for both.
     storeys.focus()
     page.keyboard.press("ArrowLeft")
     page.wait_for_function("() => document.querySelector('.actions.regen').innerText.includes('Preview')", timeout=10000)

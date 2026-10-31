@@ -108,6 +108,7 @@ export function useStudy() {
   const rev = useRef(0)
   const pending = useRef(0)
   useEffect(() => { viewRef.current = view }, [view])
+  const locksWaiting = useRef(0)
   const locksRef = useRef<string[]>([])
   useEffect(() => { locksRef.current = locks }, [locks])
   const compareRef = useRef<OptionView[]>([])
@@ -186,24 +187,26 @@ export function useStudy() {
   const adopt = (v: OptionView, history = true) => {
     const prev = viewRef.current?.option.id ?? EMPTY_LOT
     if (history && prev !== v.option.id) { past.current.push(prev); future.current = []; syncUndo() }
-    install(v); setLocks(v.option.locks); setRepair(null)
+    install(v); setRepair(null)
+    // A lock still waiting its turn outranks this answer, which was asked for before it. Showing the
+    // answer's locks would let the next request save them, undoing the lock (review round 13).
+    if (!locksWaiting.current) setLocks(v.option.locks)
     // Settings moved since this was asked for stay on show, still waiting for Regenerate.
     if (!unsaved.current) { setDraft(null); setParams(v.option.params) }
     setCompare((cs) => cs.map((c) => (c.option.id === v.option.id ? v : c)))
     studySoon()
   }
 
-  const keepRef = useRef<() => void>(() => undefined)
-  // A preview kept on leaving the page is a promise: opening another project waits for it, since
-  // that drops whatever is still queued for this one (review round 12).
+  const keepRef = useRef<() => boolean>(() => false)
+  // A preview kept on leaving the page is a promise: opening another project waits for it, however
+  // long it takes, since that drops whatever is still queued for this one (reviews 12 and 13).
   const leaving = useRef<Promise<unknown> | null>(null)
   const go = useCallback((p: Page) => {
-    keepRef.current()
-    leaving.current = queue.current
+    if (keepRef.current()) leaving.current = queue.current
     setPageState(p); writeUrl(p, pidRef.current)
   }, [])
   const afterLeaving = async () => {
-    if (leaving.current) await Promise.race([leaving.current, new Promise((ok) => window.setTimeout(ok, 8000))])
+    if (leaving.current) await leaving.current
     leaving.current = null
   }
 
@@ -220,6 +223,7 @@ export function useStudy() {
     previewTicket.current++
     previewWanted.current = null
     unsaved.current = null
+    locksWaiting.current = 0
   }
 
   /** Look at a lot before starting a study on it: fetches its surroundings and zoning. */
@@ -333,7 +337,11 @@ export function useStudy() {
     setParams(viewRef.current?.option.params ?? DEFAULT_PARAMS)
   }
   // Modelling works on what is on show, so settings still waiting are kept first, in queue order.
-  const keepShown = () => { if (unsaved.current) void generate(unsaved.current, true) }
+  const keepShown = () => {
+    if (!unsaved.current) return false
+    void generate(unsaved.current, true)
+    return true
+  }
   useEffect(() => { keepRef.current = keepShown })
 
   /** One new edit from the viewport. */
@@ -443,15 +451,23 @@ export function useStudy() {
     setLocks(next)
     locksRef.current = next
     if (!pid) return
+    locksWaiting.current++
     void enqueue(async () => {
       const shown = viewRef.current
-      if (!shown) return
+      if (!shown) { locksWaiting.current--; return }
       const ticket = ++choice.current
       try {
         const v = await track(api.generate(pid, shown.option.params, next, shown.option.id, shown.option.edits ?? []))
+        locksWaiting.current--
         if (!current(pid) || ticket !== choice.current) return
         adopt(v)
-      } catch (e) { if (current(pid)) { setError(friendly(e)); setResync((n) => n + 1) } }
+      } catch (e) {
+        locksWaiting.current--
+        if (current(pid)) {
+          setError(friendly(e)); setResync((n) => n + 1)
+          if (!locksWaiting.current) setLocks(viewRef.current?.option.locks ?? [])
+        }
+      }
     })
   }
   const toggleLock = (id: string) => {
