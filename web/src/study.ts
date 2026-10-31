@@ -221,8 +221,11 @@ export function useStudy() {
       wait.then(() => false, () => false),
       new Promise<boolean>((ok) => window.setTimeout(() => ok(true), 60000)),
     ])
-    if (leaving.current === wait) leaving.current = null
-    if (!timedOut) return
+    // Only the first to finish waiting acts on it: a later timeout belongs to the past and must not
+    // reset the queue of whichever project is open by then (review round 16).
+    const first = leaving.current === wait
+    if (first) leaving.current = null
+    if (!timedOut || !first) return
     setError('The last project was still saving after a minute. Its latest settings may not be saved.')
     // The next project's work must not queue behind a request that never answers.
     queueRound.current++

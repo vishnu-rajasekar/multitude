@@ -26,7 +26,7 @@ from shapely.ops import unary_union
 from .contracts import Brief, Check, DesignOption, Metric, StudyRun, ZoningAnalysis
 from .geometry import facing_of, mass_depth, polygons, same_footprint, to_polygon, union_touching
 
-ADAPTER_VERSION = "metrics/0.13.0"  # 0.12: every passage closed, by its gap or its pieces
+ADAPTER_VERSION = "metrics/0.14.0"  # 0.12: every passage closed, by its gap or its pieces
 
 
 def level_unions(option: DesignOption) -> list[Polygon]:
@@ -321,7 +321,9 @@ def run_metrics(option: DesignOption, site: Polygon, brief: Brief, input_hash: s
             # can miss: the gap the grammar recorded stays behind if the court is later moved, and
             # the two pieces of the cut wing (convex hull less the pieces) can be renamed by a lock.
             # Pieces pulled apart would span far more than the passage and invent a court, so what
-            # lies between them must be no bigger than the gap that was cut (review round 15).
+            # lies between them must keep the share of the pieces that the gap had when it was cut
+            # (review round 15). A share, not an area, so moving, turning or scaling the whole
+            # court does not change the answer (review round 16).
             recorded = [to_polygon(t.params["gap"]) for t in cuts if t.params.get("gap")]
             between = []
             for cut in cuts:
@@ -329,8 +331,9 @@ def run_metrics(option: DesignOption, site: Polygon, brief: Brief, input_hash: s
                 if len(pieces) == 2:
                     both = unary_union(pieces)
                     fill = both.convex_hull.difference(both)
-                    gap = cut.params.get("gap")
-                    if not gap or fill.area <= to_polygon(gap).area * 1.05:
+                    gap, made = cut.params.get("gap"), cut.params.get("pieces_m2")
+                    if not gap or not made or (
+                            fill.area / both.area <= to_polygon(gap).area / made * 1.05):
                         between.append(fill)
             for fills in (recorded, between):
                 court = [h for p in polygons(unary_union([footprint, *fills])) for h in p.interiors]
