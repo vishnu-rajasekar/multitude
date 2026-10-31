@@ -3,7 +3,8 @@ import type { Metric } from './contract/types'
 // Values compared against centimetre thresholds need two decimals to read correctly.
 const CM = new Set(['clear_height', 'structure_depth'])
 const PERCENT = new Set(['coverage', 'core_area_share', 'sun2h_mar21', 'sun2h_dec21', 'sun2h_jun21',
-  'sun2h_empty_mar21', 'sun2h_empty_dec21', 'sun2h_empty_jun21'])
+  'sun2h_empty_mar21', 'sun2h_empty_dec21', 'sun2h_empty_jun21', 'daylit_rooms', 'daylight_sda', 'overheated_rooms',
+  'daylit_N', 'daylit_E', 'daylit_S', 'daylit_W'])
 
 /** Format a value with its unit. null stays visibly unknown, never "0". */
 export function fmt(value: number | null | undefined, unit: string, key = ''): string {
@@ -13,7 +14,8 @@ export function fmt(value: number | null | undefined, unit: string, key = ''): s
   if (unit === 'count') return value.toFixed(0)
   if (unit === 'm2') return `${Math.round(value).toLocaleString('en-GB')} m²`
   if (unit === 'm') return `${value.toFixed(CM.has(key) ? 2 : 1)} m`
-  if (unit === 'h') return `${value.toFixed(1)} h`
+  if (unit === 'h') return `${value >= 50 ? Math.round(value).toLocaleString('en-GB') : value.toFixed(1)} h`
+  if (unit === 'kWh/m2') return `${value.toFixed(0)} kWh/m²`
   return `${value.toFixed(2)} ${unit}`
 }
 

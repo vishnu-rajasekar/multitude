@@ -51,6 +51,39 @@ export interface ClimateSummary {
   annual_ghi_kwh_m2: number
 }
 
+export interface ClimateCharts {
+  lat: number
+  lon: number
+  station: string
+  /** azimuth, altitude, temperature, month, day, hour, sun on the ground */
+  sun_hours: number[][]
+  arcs: { month: string; points: number[][] }[]
+  analemmas: { hour: number; points: number[][] }[]
+  wind: {
+    speed_edges: number[]
+    sectors: string[]
+    year: WindSeason
+    summer: WindSeason
+    winter: WindSeason
+  }
+  year: { temperature_c: number[]; humidity_pct: number[]; solar_w_m2: number[]; wind_ms: number[]; utci_shade_c: number[] }
+  psychro: {
+    points: number[][]
+    rh_lines: { rh: number; points: number[][] }[]
+    zones: { summer: { clo: number; polygon: number[][] }; winter: { clo: number; polygon: number[][] } }
+    settings: string
+    tool: string
+  }
+}
+export interface WindSeason { sectors: number[][]; calm: number; hours: number }
+
+/** One assumed room behind a wall of the massing, and how it performs. */
+export interface RoomResult {
+  x: number; y: number; z: number; nx: number; ny: number; dx: number; dy: number
+  storey: number; facing: string; wall_m2: number; top: boolean; bottom: boolean
+  sda: number; sky: number; heat: number; cool: number; over: number
+}
+
 export interface VerbSpec {
   name: string
   group: 'add' | 'displace' | 'subtract' | 'aggregate'
@@ -69,11 +102,12 @@ export interface LocalSite {
 export interface OptionView {
   option: DesignOption
   geojson: Fc
-  runs: Partial<Record<'metrics' | 'solar' | 'strategies' | 'structure', StudyRun>>
+  runs: Partial<Record<'metrics' | 'solar' | 'strategies' | 'structure' | 'performance', StudyRun>>
   freshness: Freshness
   /** Studies an edit left for later. They follow on their own. */
   pending?: string[]
   solar_points?: Record<string, Fc>
+  rooms?: RoomResult[]
   refresh?: RefreshInfo
 }
 
@@ -152,6 +186,7 @@ export const api = {
   city: () => call<Fc>('GET', '/city/candidates'),
   prepare: (bbl: string) => call<PreparedSite>('POST', `/sites/${bbl}/prepare`),
   climate: () => call<ClimateSummary>('GET', '/climate'),
+  climateCharts: (bbl: string) => call<ClimateCharts>('GET', `/climate/charts?bbl=${encodeURIComponent(bbl)}`),
   verbs: () => call<VerbSpec[]>('GET', '/verbs'),
   fill: (pid: string) => call<OptionView>('POST', `/projects/${pid}/options/fill`, { defer: true }),
   addEdit: (pid: string, oid: string | null, edit: Edit, locks: string[]) =>

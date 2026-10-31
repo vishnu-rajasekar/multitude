@@ -72,6 +72,8 @@ def _option_view(p, oid: str) -> dict:
             "pending": [s for s in service.graph.STUDIES if fresh.get(s) != "current"]}
     if "solar" in runs:
         view["solar_points"] = service.solar_points_geojson(runs["solar"])
+    if "performance" in runs:
+        view["rooms"] = runs["performance"].data.get("rooms", [])
     return view
 
 
@@ -241,6 +243,14 @@ def climate():
     from .climate import summary
 
     return summary()
+
+
+@app.get("/api/climate/charts")
+def climate_charts(bbl: str):
+    from .climate import charts
+
+    lat, lon = service.site_latlon(bbl)
+    return charts(round(lat, 3), round(lon, 3))
 
 
 @app.get("/api/verbs")

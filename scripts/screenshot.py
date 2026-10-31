@@ -824,13 +824,36 @@ with sync_playwright() as p:
     page.locator(".top nav button", has_text="Design").click()
     page.wait_for_selector(".vp-canvas", timeout=30000)
 
-    # 5 Evaluate: three tabs.
+    # 5 Evaluate: climate diagrams, sun, then the room results.
     page.get_by_role("button", name="Evaluate →").click()
     page.wait_for_selector(".tabs", timeout=10000)
+    assert "Heating degree days" in page.locator(".panel").inner_text(), "climate summary missing"
+    page.wait_for_selector("[data-chart='sun-path'] svg path", timeout=15000)
+    for chart in ("sun-path", "wind-rose", "year", "psychro"):
+        assert page.locator(f"[data-chart='{chart}']").count() == 1, f"climate chart {chart} missing"
+    page.wait_for_timeout(500)
+    page.screenshot(path=out / "05-evaluate-climate.png")
+    page.locator(".tabs button", has_text="sun").click()
     page.wait_for_timeout(2500)
     assert_map(page, "evaluate")
-    assert "Heating degree days" in page.locator(".panel").inner_text(), "climate summary missing"
-    page.screenshot(path=out / "05-evaluate-climate.png")
+    page.screenshot(path=out / "05a-evaluate-sun.png")
+    # Rooms follow by themselves: wait for the study, then every tab must draw and read them.
+    page.locator(".tabs button", has_text="daylight").click()
+    page.wait_for_selector(".rooms-view canvas", timeout=30000)
+    page.wait_for_selector("[data-storey-table] td", timeout=30000)
+    daylight = page.locator(".panel").inner_text()
+    assert "rooms with enough daylight" in daylight and "unknown" not in daylight, "daylight study missing"
+    assert int(page.locator(".rooms-view").get_attribute("data-rooms")) > 20, "too few rooms"
+    page.wait_for_timeout(500)
+    page.screenshot(path=out / "05d-evaluate-daylight.png")
+    page.locator(".tabs button", has_text="energy").click()
+    page.wait_for_timeout(500)
+    assert "kWh/m²" in page.locator(".panel").inner_text(), "energy study missing"
+    page.screenshot(path=out / "05e-evaluate-energy.png")
+    page.locator(".tabs button", has_text="comfort").click()
+    page.wait_for_timeout(500)
+    assert "no heat or cold stress" in page.locator(".panel").inner_text(), "comfort study missing"
+    page.screenshot(path=out / "05f-evaluate-comfort.png")
     page.locator(".tabs button", has_text="facade").click()
     page.wait_for_timeout(800)
     page.screenshot(path=out / "05b-evaluate-facade.png")

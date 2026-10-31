@@ -621,3 +621,18 @@ Round 12 found eight real bugs in work every check had passed. Then 4, 5, 3, 2, 
 
 ### 53. The ugly thing was also the wrong thing
 The designer called some fins "weird kinks", which sounds like polish. They were a law error: each lot-line segment got its own rectangle of rear yard, and on a bent line the rectangles splay apart, so thin wedges inside the yard counted as buildable. Looking into it turned up two more faults: a storey over 75 ft ignored the deeper yard, so the recipe failed its own check, and a partial storey was cut along map north. Writing the test then found a fourth wedge the fix had missed. **Lesson:** when geometry looks wrong, measure it before tidying it. A cosmetic cleanup would have hidden the fins and left the rule wrong.
+
+### 54. Measure the shortcut against the slow thing, and read your own tests
+The designer asked which fancy route to fast daylight to take: a GPU tool or an AI model. The useful
+question came first: what is slow, and does it need redoing? Tracing light around a room is the slow part,
+and at massing stage the room is an assumption, so it can be done once. That is an old idea (daylight
+coefficients) used at the right moment, and it needs no GPU and nothing trained. What made it believable
+was installing Radiance and EnergyPlus and comparing room by room, including a reference strict enough to
+catch shared errors. The comparison caught my mistakes too: a missing unit factor showed every room dark,
+and windows between two masses looked bright because they saw straight up through a shell. A plain hand
+test then caught a filter that ignored long walls, which the benchmark on real lots had not noticed.
+**Lesson:** before choosing a clever tool, find the slow step and ask if it must repeat. A shortcut is only
+worth what you can measure against the thing it replaces, and a benchmark on typical cases does not
+replace small tests on the awkward ones. Also read licences before writing code: AGPL ruled out one obvious
+library, and a missing Mac build ruled out another.
+

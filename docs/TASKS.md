@@ -45,6 +45,12 @@ reviewer for now (no live channel; reviews are run with the Codex CLI and record
 | MT-37 | Passages and lowered sides on several elevations at once | Claude | done | `grammar.py`, `contracts.py`; old projects still load |
 | MT-38 | Clean plans from bent lot lines; every Fill storey inside the envelope | Claude | done, needs review | D20; `zoning.py`, `fill.py`, `test_fill.py` |
 | MT-39 | Verbs panel floats over the views, so opening it moves nothing | Claude | done | `Viewport.tsx`, `viewport.css`; browser check compares view size |
+| MT-40 | Climate diagrams: sun path, wind rose, year maps, psychrometric chart | Claude | done | `climate.py`, `ClimateCharts.tsx`, `test_performance.py`; browser check |
+| MT-41 | Annual daylight in seconds, checked against Radiance | Claude | done, needs review | D21; `daylight.py`, `scripts/daylight_bench.py`, eval E12 |
+| MT-42 | Heating, cooling and overheating, checked against EnergyPlus | Claude | done, needs review | D21; `energy.py`, `performance.py`, `scripts/energy_bench.py`, eval E13 |
+| MT-43 | Research: faster simulation; response on USD BRep | Claude | done | `docs/SIMULATION_RESEARCH.md`, D21, D22 |
+| MT-44 | Case study update and demo recording for a PDF and a website | Claude | done | `docs/CASE_STUDY.md`, `scripts/record_demo.py`, `docs/demo/` |
+| MT-45 | More room types; "check with Radiance"; shaded rooms against EnergyPlus; wind | Claude | next | `docs/SIMULATION_RESEARCH.md` next steps |
 
 ## Task record template
 

@@ -19,6 +19,8 @@ from __future__ import annotations
 
 import csv
 import json
+import math
+from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 from statistics import mean
 
@@ -26,7 +28,7 @@ from .data.nyc import ROOT
 
 CLIMATE_DIR = ROOT / "data" / "climate"
 EPW = CLIMATE_DIR / "USA_NY_New.York-J.F.Kennedy.Intl.AP.744860_TMY3.epw"
-ADAPTER_VERSION = "climate/0.2.0"
+ADAPTER_VERSION = "climate/0.3.0"
 SECTORS = ["N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSW", "SW", "WSW", "W", "WNW",
            "NW", "NNW"]
 MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
@@ -41,7 +43,8 @@ def _rows() -> list[dict]:
                 continue
             out.append({"month": int(row[1]), "day": int(row[2]), "hour": int(row[3]),
                         "t": float(row[6]), "dew": float(row[7]), "rh": float(row[8]),
-                        "ghi": float(row[13]), "wdir": float(row[20]), "wspd": float(row[21])})
+                        "ghi": float(row[13]), "wdir": float(row[20]), "wspd": float(row[21]),
+                        "p": float(row[9])})
     return out
 
 
@@ -95,4 +98,92 @@ def summary() -> dict:
         "wind_summer": _wind([r for r in rows if r["month"] in (6, 7, 8)]),
         "wind_winter": _wind([r for r in rows if r["month"] in (12, 1, 2)]),
         "annual_ghi_kwh_m2": sum(r["ghi"] for r in rows) / 1000,
+    }
+
+
+def _humidity_ratio(t_c: float, rh: float, p_pa: float) -> float:
+    """Kilograms of water per kilogram of dry air (Magnus formula for saturation pressure)."""
+    es = 610.94 * math.exp(17.625 * t_c / (t_c + 243.04))
+    e = es * rh / 100.0
+    return 0.622 * e / (p_pa - e)
+
+
+@lru_cache(maxsize=8)
+def charts(lat: float, lon: float) -> dict:
+    """Everything the climate diagrams draw. Sun geometry is for the lot; weather is the file's.
+
+    Times are local standard time, as in the weather file (no daylight saving), so each hour's sun
+    dot sits at the middle of the hour the file's row describes.
+    """
+    from .solar import sun_position
+
+    tz = timezone(timedelta(hours=-5))
+    rows = _rows()
+    comfort = json.loads((CLIMATE_DIR / "comfort_jfk.json").read_text())
+    hours = []
+    start = datetime(2026, 1, 1, tzinfo=tz)
+    for i, r in enumerate(rows):
+        az, alt = sun_position(start + timedelta(hours=i, minutes=30), lat, lon)
+        if alt > 0:
+            hours.append([round(az, 1), round(alt, 1), r["t"], r["month"], r["day"], r["hour"],
+                          round(r["ghi"])])
+    arcs = []
+    for m in range(1, 13):
+        pts = []
+        for k in range(0, 24 * 6 + 1):
+            at = datetime(2026, m, 21, tzinfo=tz) + timedelta(minutes=10 * k)
+            az, alt = sun_position(at, lat, lon)
+            if alt > -0.5:
+                pts.append([round(az, 1), round(max(alt, 0.0), 1)])
+        arcs.append({"month": MONTHS[m - 1], "points": pts})
+    analemmas = []
+    for clock in range(5, 20):
+        pts = []
+        for d in range(0, 366, 7):
+            at = datetime(2026, 1, 1, clock, tzinfo=tz) + timedelta(days=d)
+            az, alt = sun_position(at, lat, lon)
+            pts.append([round(az, 1), round(alt, 1)])
+        if any(p[1] > 0 for p in pts):
+            analemmas.append({"hour": clock, "points": pts})
+    speed_edges = [0.5, 2, 4, 6, 8, 100]
+    def rose(sel):
+        out = [[0] * (len(speed_edges) - 1) for _ in range(16)]
+        calm = 0
+        for r in sel:
+            if r["wspd"] <= speed_edges[0]:
+                calm += 1
+                continue
+            s = int(((r["wdir"] % 360) + 11.25) // 22.5) % 16
+            b = next(i for i in range(len(speed_edges) - 1) if r["wspd"] <= speed_edges[i + 1])
+            out[s][b] += 1
+        return {"sectors": out, "calm": calm, "hours": len(sel)}
+    return {
+        "lat": lat, "lon": lon, "station": summary()["station"],
+        "sun_hours": hours, "arcs": arcs, "analemmas": analemmas,
+        "wind": {"speed_edges": speed_edges, "sectors": SECTORS,
+                 "year": rose(rows),
+                 "summer": rose([r for r in rows if r["month"] in (6, 7, 8)]),
+                 "winter": rose([r for r in rows if r["month"] in (12, 1, 2)])},
+        "year": {
+            "temperature_c": [r["t"] for r in rows],
+            "humidity_pct": [r["rh"] for r in rows],
+            "solar_w_m2": [r["ghi"] for r in rows],
+            "wind_ms": [r["wspd"] for r in rows],
+            "utci_shade_c": comfort["utci_shade_c"],
+        },
+        "psychro": {
+            "points": [[r["t"], round(_humidity_ratio(r["t"], r["rh"], r["p"]) * 1000, 2)]
+                       for r in rows],
+            "rh_lines": [{"rh": rh,
+                          "points": [[t, round(_humidity_ratio(t, rh, 101325.0) * 1000, 2)]
+                                               for t in range(-20, 41, 2)]}
+                         for rh in (20, 40, 60, 80, 100)],
+            "zones": {k: {"clo": z["clo"],
+                          "polygon": [[c, round(_humidity_ratio(c, h, 101325.0) * 1000, 2)]
+                                      for c, h in zip(z["cold_c"], z["rh"], strict=True)]
+                          + [[c, round(_humidity_ratio(c, h, 101325.0) * 1000, 2)]
+                             for c, h in reversed(list(zip(z["warm_c"], z["rh"], strict=True)))]}
+                      for k, z in comfort["pmv_zones"].items()},
+            "settings": comfort["pmv_settings"], "tool": comfort["tool"],
+        },
     }

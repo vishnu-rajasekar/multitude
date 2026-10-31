@@ -78,6 +78,9 @@ Egan and Ashford are about 20 m apart; Elton is about 99 m from both.
 | Candidate lots citywide: vacant (LandUse 11), R6/R7 districts, 5,000 sq ft or more (585 lots) | NYC DCP MapPLUTO 26v2 feature service | NYC Open Data, free | `data/city/candidates.geojson` | `data/city/candidates.sources.json` (URL, query, time, sha256) |
 | Site packs: lots within 150 m and buildings within 250 m of a picked lot | MapPLUTO; NYC building footprints (5zhs-2jue) | NYC Open Data, free | `data/city/sites/<bbl>/` (not committed; refetched on demand) | `pack.json` sources |
 | Typical weather year for New York JFK | NREL TMY3 (1991-2005), U.S. DOE EnergyPlus weather library | U.S. government data | `data/climate/` | `data/climate/sources.json` |
+| The year's sky, visible and solar | Made from that weather file with Radiance 6.0.2 `gendaymtx` (BSD-style licence) | Derived from U.S. government data | `data/climate/sky_*.npz` | `scripts/daylight_bench.py --tables` |
+| Assumed room table, per facing | Made with Radiance 6.0.2 `rfluxmtx`, room as in `daylight.py` | Our own output | `data/climate/room_table_v1.npz` | `scripts/daylight_bench.py --tables` |
+| Outdoor comfort by hour, indoor comfort zones | Made from that weather file with pythermalcomfort (MIT) | Derived from U.S. government data | `data/climate/comfort_jfk.json` | `scripts/build_comfort_data.py` |
 | OpenFreeMap vector tiles (site map basemap) | openfreemap.org, OpenStreetMap data | free, no key; OSM data ODbL, attribution shown | loaded live in the browser | attribution on the map |
 | Zoning Resolution text, sections 23-22, 23-322, 23-335, 23-342, 23-362, 23-432, 23-433 | zr.planning.nyc.gov (last amended 5 Dec 2024) | public law | encoded in `zoning.py` | section numbers on every limit |
 

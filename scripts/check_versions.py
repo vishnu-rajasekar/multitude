@@ -27,7 +27,8 @@ RECORD = ROOT / "scripts" / "versions.json"
 MODULES = {  # module file -> the constant that names its method version
     "metrics.py": "ADAPTER_VERSION", "solar.py": "ADAPTER_VERSION",
     "facade_sun.py": None, "strategies.py": ("ADAPTER_VERSION", "RULES_VERSION"),
-    "structure.py": "ADAPTER_VERSION",
+    "structure.py": "ADAPTER_VERSION", "performance.py": "ADAPTER_VERSION",
+    "daylight.py": "ADAPTER_VERSION", "energy.py": "ADAPTER_VERSION",
     "zoning.py": "ADAPTER_VERSION", "climate.py": "ADAPTER_VERSION", "grammar.py": "METHOD_VERSION",
     "verbs.py": "VERBS_VERSION", "fill.py": "FILL_VERSION", "edits.py": "EDITS_VERSION",
     "geometry.py": None,

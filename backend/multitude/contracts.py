@@ -268,7 +268,7 @@ class Finding(BaseModel):
 
 
 class StudyRun(BaseModel):
-    study: Literal["metrics", "solar", "strategies", "structure"]
+    study: Literal["metrics", "solar", "strategies", "structure", "performance"]
     adapter_version: str
     option_id: str
     input_hash: str

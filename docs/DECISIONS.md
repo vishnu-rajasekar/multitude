@@ -153,3 +153,36 @@ search excerpts and memory of Rhino, not a side-by-side test in Rhino.
 ## D20. Lot lines are offset as one line; Fill's walls are tidied inward (31 Oct 2026)
 The designer saw fins and kinks on Fill. Each lot-line segment had its own rectangle of yard or setback, and on a bent line the rectangles splayed apart, leaving thin wedges of "buildable" land inside the yard. That was wrong in law as well as ugly, so yards and setbacks now join at bends of up to 45 degrees and run on to a side lot line skewed by up to about 30 degrees. This can reach slightly past the true distance from the lot line, so the envelope is a little smaller: the stricter reading, and a choice not checked by a zoning professional. Bands that grant something, like the wide-street portions, stay exact, because a join there added floor area (review round 18). Fill also tidies its plans: slivers under 2 m wide, corners under 1.5 m², and court arms under 8 m wide go. It cuts walls only inward, so the plan stays inside the limits, at the cost of a little floor area, which the recipe makes up elsewhere. Real jogs in a lot line that are too big to count as noise stay, because the law follows the lot line.
 Two more faults found on the way: a base storey crossing 75 ft stood on the shallower rear yard's plan, so Fill failed its own envelope check; and a partial top storey was cut along map north. Each storey now fits over its whole height, and the cut is square to the plan's long side. The court and bars recipes are unchanged, and can still make wedge-shaped wings on an irregular lot.
+
+## D21. Fast daylight and energy by stored physics, checked against slow engines; no GPU or AI model yet (31 Oct 2026)
+The user asked for daylight, energy and comfort modules like ClimateStudio, and for a quicker method than
+annual runs of 8 minutes or more: surrogates, Cyclops, NVIDIA tools or AI simulation firms.
+Chosen: for a massing, the room is an assumption, so tracing light around it is done once per facing with
+Radiance and stored. Each option only needs a sky mask per window. Energy uses the ISO 13790 hourly room
+model, shaded by the same masks. Measured against Radiance and EnergyPlus; see `docs/SIMULATION_RESEARCH.md`.
+Rejected for now:
+- Cyclops as an engine: needs an NVIDIA card and Grasshopper, and its beta expires every 90 days.
+- Accelerad as a dependency: needs NVIDIA. Kept as the fast route to the reference on such a machine.
+- A trained surrogate: physics has a shortcut here, and a surrogate needs a validated slow evaluator
+  first (handoff). Now that the evaluator exists, wind is the first candidate.
+- Ladybug Tools as a library: AGPL-3.0 would cover the whole app. Our models and charts are our own.
+Assumed and shown in the app: one room type, IECC 2021 zone 4A envelope values, no blinds.
+The app needs neither Radiance nor EnergyPlus: it reads stored files in `data/climate/`.
+
+## D22. USD BRep (NVIDIA SMLib): not now; a candidate for hand-over, not for the model (31 Oct 2026)
+The user asked about SMLib for USD B-reps that AI can use downstream. NVIDIA released USD BRep this month
+(first public release 8 Oct 2026, Apache-2.0): SMLib solid modelling with a Python interface, read and
+written as `BrepArray` prims in USD.
+Not adopted now, for four reasons checked today:
+- The PyPI package has builds only for CPython 3.12 on Linux and Windows. There is none for macOS, and we
+  run 3.13 on an Intel Mac. Building from source is possible and was not tried.
+- The USD schema (`omniSolid`) is a proposal, so another tool may not read these files. Reported limits
+  include repairs that can fail without saying so.
+- Every mass is a straight extrusion, and metrics stay exact because of it (D15). A kernel adds nothing to
+  what we measure until we model sloped forms.
+- For AI downstream, the useful thing is already what we store: a recipe, a list of named edits and metrics
+  in checked JSON. An agent can read, edit and replay that. A B-rep tells it shape, not intent or rules.
+Where it could fit: an export next to .3dm and .glb, for tools that want solids in USD; and a candidate
+kernel for sloped forms, next to Manifold and OpenCascade.js. Try it when a user or downstream tool actually
+needs USD, on a Linux or Windows worker. Not tested by me; this rests on its docs and package listing.
+
