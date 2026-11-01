@@ -14,6 +14,10 @@
     <RhinoResources Condition="'$(RhinoResources)' == ''">/Applications/Rhino 8.app/Contents/Frameworks/RhCore.framework/Versions/A/Resources</RhinoResources>
   </PropertyGroup>
   <ItemGroup>
+    <!-- Rhino takes the plug-in's icon from an embedded .ico; the panel gets it from OnLoad. -->
+    <EmbeddedResource Include="Resources/multitude.ico" LogicalName="Multitude.Resources.multitude.ico" />
+  </ItemGroup>
+  <ItemGroup>
     <Reference Include="RhinoCommon"><HintPath>$(RhinoResources)/RhinoCommon.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="Rhino.UI"><HintPath>$(RhinoResources)/Rhino.UI.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="System.Drawing.Common"><HintPath>$(RhinoResources)/System.Drawing.Common.dll</HintPath><Private>false</Private></Reference>

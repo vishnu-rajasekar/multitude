@@ -6,7 +6,7 @@ import { StrictMode, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import type { DesignOption, StudyRun } from './contract/types'
 import { fmt, sunColor } from './format'
-import { CheckRow, Chip, MetricRow } from './ui'
+import { CheckRow, Chip, MetricRow, LogoMark } from './ui'
 import './index.css'
 import './sheet.css'
 
@@ -110,7 +110,7 @@ function SheetPage() {
   return (
     <div className="sheet">
       <header className="sheet-head">
-        <div><b>MULTITUDE</b> · decision sheet · RIBA Stage 1–2 feasibility</div>
+        <div className="sheet-brand"><LogoMark size={12} /><b>MULTITUDE</b> · decision sheet · RIBA Stage 1–2 feasibility</div>
         <div className="dim">{d.project.name} · {d.project.id} · option {d.option.id} · {d.generated_utc} · commit {d.commit ?? 'n/a'} · {d.sheet_version}</div>
         <button type="button" className="noprint" onClick={() => window.print()}>Print / save PDF</button>
       </header>

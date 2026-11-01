@@ -50,6 +50,7 @@ reviewer for now (no live channel; reviews are run with the Codex CLI and record
 | MT-42 | Heating, cooling and overheating, checked against EnergyPlus | Claude | done, needs review | D21; `energy.py`, `performance.py`, `scripts/energy_bench.py`, eval E13 |
 | MT-43 | Research: faster simulation; response on USD BRep | Claude | done | `docs/SIMULATION_RESEARCH.md`, D21, D22 |
 | MT-44 | Case study update and demo recording for a PDF and a website | Claude | done | `docs/CASE_STUDY.md`, `scripts/record_demo.py`, `docs/demo/` |
+| MT-46 | Logo for the website and the Rhino plug-in | Claude | done; panel icon needs a Rhino restart to see | `docs/brand/`, `scripts/build_logo.py`, `LogoMark` in `ui.tsx`, `Resources/multitude.ico` |
 | MT-45 | More room types; "check with Radiance"; shaded rooms against EnergyPlus; wind | Claude | next | `docs/SIMULATION_RESEARCH.md` next steps |
 
 ## Task record template

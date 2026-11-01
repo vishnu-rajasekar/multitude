@@ -7,7 +7,7 @@ import { EvaluatePage } from './pages/EvaluatePage'
 import { RulesPage } from './pages/RulesPage'
 import { SitePage } from './pages/SitePage'
 import { PAGES, useStudy } from './study'
-import { useStored } from './ui'
+import { useStored, LogoMark } from './ui'
 import type { Theme } from './viewport/engine'
 
 export default function App() {
@@ -19,7 +19,7 @@ export default function App() {
   return (
     <div className={`shell ${rhinoHost ? 'in-rhino' : ''}`}>
       <header className="top">
-        <b className="brand">Multitude</b>
+        <b className="brand"><LogoMark size={13} />Multitude</b>
         <nav>
           {PAGES.map((p) => (
             <button key={p.id} type="button" className={s.page === p.id ? 'on' : ''} disabled={needsStudy(p.id)}
