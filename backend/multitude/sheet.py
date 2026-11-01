@@ -76,7 +76,8 @@ def sheet_payload(pid: str, oid: str) -> dict:
             "Resolution text (R6 and R7 only) and not checked by a zoning professional. "
             + "; ".join(p.zoning.not_encoded if p.zoning else []) + " are not encoded.",
             "Site availability and any existing HPD project: not checked.",
-            "Sun study is clear-sky geometric sun only; no weather file, daylight or energy model.",
+            "Sun on the ground and walls is clear-sky geometry with no weather file. Daylight and "
+            "energy come from one assumed room type, with no blinds. Wind is not modelled.",
             "Party walls are not deducted from facade areas.",
         ],
     }
