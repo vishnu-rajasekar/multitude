@@ -865,6 +865,9 @@ with sync_playwright() as p:
     # 6 Decide: comparison and the decision sheet.
     page.get_by_role("button", name="Decide →").click()
     page.wait_for_selector("table.compare", timeout=10000)
+    compare = page.locator("table.compare").inner_text()
+    assert "These numbers" in compare and "Rooms with enough daylight" in compare, "comparison lost a row"
+    assert page.locator(".brand svg").count() == 1, "the logo is missing from the header"
     page.screenshot(path=out / "06-decide.png")
     # Hand over as files written in the browser; read the .3dm back with McNeel's rhino3dm.
     import rhino3dm

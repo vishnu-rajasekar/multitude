@@ -30,6 +30,8 @@ export type { Ring, VMass } from './edit-local'
 export interface SceneData {
   site: Ring[]
   context: { footprint: Ring[]; height_m: number | null }[]
+  /** Height drawn for a neighbour whose height is not known, the same one the studies assume. */
+  unknownHeight: number
   envelope: { footprint: Ring[]; base_m: number; top_m: number }[]
 }
 export interface VerbInfo {
@@ -358,7 +360,7 @@ export class Engine {
     const edgeMat = new THREE.LineBasicMaterial({ color: c.ctx })
     const fillMat = new THREE.MeshLambertMaterial({ color: c.ctxFill })
     for (const b of d.context) {
-      const g = prism(b.footprint, 0, b.height_m ?? 3)
+      const g = prism(b.footprint, 0, b.height_m ?? d.unknownHeight)
       const mesh = new THREE.Mesh(g, fillMat)
       onLayers(mesh, LAYER_SHADED)
       const edges = new THREE.LineSegments(new THREE.EdgesGeometry(g, 30), edgeMat)

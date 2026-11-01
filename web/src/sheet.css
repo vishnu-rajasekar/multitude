@@ -24,3 +24,5 @@ tr.sel td { font-weight: 500; }
   .sheet details > p { display: block; }
 }
 .sheet-brand { display: flex; align-items: center; gap: 6px; }
+.perf-limits { margin: 6px 0 10px; font-size: 10.5px; line-height: 1.35; }
+.perf-limits p { margin: 2px 0; }

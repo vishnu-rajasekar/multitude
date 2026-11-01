@@ -59,7 +59,7 @@ export function RoomsView({ rooms, masses, local, scale }: { rooms: RoomResult[]
     for (const c of local?.context ?? []) {
       if (!c.footprint?.[0]?.length) continue
       if (!c.footprint[0].some((p) => Math.hypot(p[0] - ox, p[1] - oy) < 220)) continue
-      const g = prism(c.footprint, 0, c.height_m ?? 12, ox, oy); disposables.push(g)
+      const g = prism(c.footprint, 0, c.height_m ?? local?.unknown_height_m ?? 12, ox, oy); disposables.push(g)
       scene.add(new THREE.Mesh(g, ctxMat))
     }
     // One thin coloured panel per room, standing just off the wall.

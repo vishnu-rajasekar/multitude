@@ -452,6 +452,7 @@ def local_context(bbl: str, radius: float = 200.0) -> dict:
     ctx, _ = _context(bbl)
     sa = study_area()
     return {"crs": sa["crs"], "local_origin": sa["local_origin"], "site": _rings(site),
+            "unknown_height_m": graph.perf_mod.UNKNOWN_HEIGHT_M,
             "context": [{"height_m": h, "footprint": _rings(poly)} for poly, h in ctx
                         if poly.intersects(near)]}
 
@@ -663,6 +664,7 @@ def rhino_payload(pid: str, oid: str) -> dict:
                     "footprint": [list(map(list, r)) for r in m.footprint]}
                    for m in opt.masses],
         "floor_to_floor_m": p.brief.floor_to_floor_m,
+        "unknown_height_m": graph.perf_mod.UNKNOWN_HEIGHT_M,
         "context": [{"height_m": hgt, "footprint": [list(map(list, r)) for r in _rings(poly)]}
                     for poly, hgt in ctx if poly.intersects(near)],
     }

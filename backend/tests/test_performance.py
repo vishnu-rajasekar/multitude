@@ -346,15 +346,81 @@ def test_a_shaded_roof_takes_less_sun():
 
 
 def test_the_study_key_covers_weather_and_the_code_that_reads_it():
-    assert "weather" in performance.ROOM_AND_SKY
+    assert "weather" in performance.room_and_sky()
     assert "climate.py" in codeprint.STUDY_CODE["performance"]
 
 
 def test_a_stored_reference_run_goes_out_of_date_with_its_inputs(monkeypatch):
     before = performance.reference_fingerprint("energy")
-    changed = {**performance.ROOM_AND_SKY, "envelope": {**energy.ENVELOPE, "u_window": 200.0}}
-    monkeypatch.setattr(performance, "ROOM_AND_SKY", changed)
+    monkeypatch.setitem(energy.ENVELOPE, "u_window", 200.0)
     assert performance.reference_fingerprint("energy") != before
+
+
+# ------------------------------------------------------------------ review round 20
+def test_a_changed_file_on_disk_changes_the_study_key_while_the_app_runs(tmp_path, monkeypatch):
+    weather = tmp_path / "w.epw"
+    weather.write_text("one")
+    monkeypatch.setattr(performance, "EPW", weather)
+    before = performance.room_and_sky()["weather"]
+    weather.write_text("other text")
+    assert performance.room_and_sky()["weather"] != before
+    fp = performance.reference_fingerprint("daylight")
+    weather.write_text("a third text")
+    assert performance.reference_fingerprint("daylight") != fp
+
+
+def test_missing_stored_files_fail_the_study_not_the_app(tmp_path, monkeypatch):
+    monkeypatch.setattr(performance, "SKY_PATH", tmp_path / "gone.npz")
+    monkeypatch.setattr(daylight, "SKY_PATH", tmp_path / "gone.npz")
+    assert performance.room_and_sky()["sky"] == "missing"
+    pid = service.create_project("gone", candidates()[0].bbl).id
+    a, _ = service.generate_option(pid, DesignParams(family="bars", floors=4))
+    p = service.get(pid)
+    run = p.runs[a.id]["performance"]
+    assert run.exec_state == "error" and "gone.npz" in run.error
+    assert p.runs[a.id]["metrics"].exec_state == "ok", "the rest of the tool still works"
+    v = TestClient(app).get(f"/api/projects/{pid}/options/{a.id}").json()
+    assert v["runs"]["performance"]["exec_state"] == "error" and not v.get("rooms")
+
+
+def test_a_neighbouring_mass_ending_partway_up_a_storey():
+    # Two storeys of 3 m beside a 4 m mass: the shared wall is covered up to 4 m, open above.
+    tall = mass("a", box(0, 0, 20, 12), floors=2)
+    low = mass("b", box(20, 0, 40, 12), floors=1).model_copy(update={"height_m": 4.0})
+    opt = option_of(tall, low)
+    tall_wall = (20 + 12 + 20) * 6 + 12 * 2  # three open sides, and the shared side above 4 m
+    low_wall = (20 + 12 + 20) * 4
+    assert performance.outside_wall_m2(opt) == pytest.approx(tall_wall + low_wall)
+
+
+def test_a_storey_too_low_for_the_room_is_not_assessed():
+    low = mass("a", box(0, 0, 20, 12), floors=1).model_copy(update={"height_m": 2.0})
+    r = performance.analyse(option_of(low), [])
+    assert r["rooms"] == [] and r["assessed_share"] == 0.0
+
+
+def test_only_this_machines_pages_may_use_the_api():
+    c = TestClient(app)
+    bad = {"Origin": "https://untrusted.example"}
+    assert c.get("/api/health", headers=bad).status_code == 403
+    assert c.post("/api/projects", json={"site_bbl": "x"}, headers=bad).status_code == 403
+    refused = c.options("/api/health", headers={**bad, "Access-Control-Request-Method": "GET"})
+    assert refused.status_code >= 400 and "access-control-allow-origin" not in refused.headers
+    good = c.get("/api/health", headers={"Origin": "http://127.0.0.1:5173"})
+    assert good.status_code == 200
+    assert good.headers["access-control-allow-origin"] == "http://127.0.0.1:5173"
+    lookalike = {"Origin": "http://127.0.0.1.evil.example"}
+    assert c.get("/api/health", headers=lookalike).status_code == 403
+    assert c.get("/api/health", headers={"Host": "evil.example"}).status_code == 400
+    assert c.get("/api/health").status_code == 200, "a script or Rhino sends no origin"
+
+
+def test_the_same_height_is_assumed_for_unknown_neighbours_everywhere():
+    bbl = candidates()[0].bbl
+    assert service.local_context(bbl)["unknown_height_m"] == performance.UNKNOWN_HEIGHT_M
+    pid = service.create_project("h", bbl).id
+    a, _ = service.generate_option(pid, DesignParams(family="bars", floors=4))
+    assert service.rhino_payload(pid, a.id)["unknown_height_m"] == performance.UNKNOWN_HEIGHT_M
 
 
 # ------------------------------------------------------------------ the study graph

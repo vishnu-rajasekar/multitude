@@ -91,7 +91,7 @@ def _input_hashes(study: str, option: DesignOption, ctx: StudyContext,
                                ctx.brief.services_zone_m.model_dump(),
                                ctx.brief.min_clear_height_m.model_dump(),
                                ctx.brief.net_to_gross.model_dump()]),
-        "climate_files": h(perf_mod.ROOM_AND_SKY),
+        "climate_files": h(perf_mod.room_and_sky()),
         "climate": h([{k: v.model_dump() for k, v in strat_mod.CLIMATE.items()},
                       strat_mod.weather_used()]),
         # The lock check compares against the parent, so the lock list and the locked parent

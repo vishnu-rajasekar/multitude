@@ -95,7 +95,7 @@ repair proposes the smallest change.
 
 ## If asked "how do you know it is right?"
 
-- 216 tests, many with answers worked out by hand; 13 evals (sun position within 0.013° of pvlib;
+- 222 tests, many with answers worked out by hand; 13 evals (sun position within 0.013° of pvlib;
   the study graph reruns exactly what changed in 6 of 6 cases; edits survive 12 of 12 rebuilds; daylight
   and energy against Radiance and EnergyPlus); a browser check of all six pages that also drags with
   the mouse.

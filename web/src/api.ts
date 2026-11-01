@@ -96,6 +96,8 @@ export interface LocalSite {
   crs: string
   local_origin: { x: number; y: number }
   site: [number, number][][]
+  /** Used for neighbours whose height the city data does not hold, and marked wherever it is. */
+  unknown_height_m: number
   context: { footprint: [number, number][][]; height_m: number | null }[]
 }
 

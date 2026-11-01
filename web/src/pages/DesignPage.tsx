@@ -33,7 +33,7 @@ export function DesignPage({ s, theme }: { s: Study; theme: Theme }) {
   const [sel, setSel] = useState<string[]>([])
   const [live, setLive] = useState<VMass[] | null>(null)
   const scene = useMemo<SceneData | null>(() => (s.local ? {
-    site: s.local.site, context: s.local.context,
+    site: s.local.site, context: s.local.context, unknownHeight: s.local.unknown_height_m,
     envelope: (s.zoning?.analysis.envelope ?? []).map((t) => ({ footprint: t.footprint as [number, number][][], base_m: t.base_m, top_m: t.top_m })),
   } : null), [s.local, s.zoning])
   // One lock state: a mass locked in the panel is locked in the viewport too, so verbs and hand

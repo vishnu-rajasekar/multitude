@@ -22,6 +22,7 @@ window is spread across a sky patch, and reflected light from neighbours is appr
 
 from __future__ import annotations
 
+import hashlib
 import math
 
 import numpy as np
@@ -36,7 +37,7 @@ DATA = ROOT / "data" / "climate"
 SKY_PATH = DATA / "sky_jfk_mf1.npz"
 SOLAR_SKY_PATH = DATA / "sky_solar_jfk_mf1.npz"
 ROOM_TABLE_PATH = DATA / "room_table_v1.npz"
-ADAPTER_VERSION = "daylight/0.2.0"
+ADAPTER_VERSION = "daylight/0.2.1"
 
 # The assumed room. A residential room with typical finishes and low-e double glazing.
 ROOM = {
@@ -216,18 +217,57 @@ def room_sensors(a, d, n, s0: float, z0: float) -> np.ndarray:
     return np.array(out)
 
 
-_tables: dict | None = None
+_files: dict = {}
+
+
+def _stored(path, make):
+    """A value made from a stored file, made again if the file changes. Nothing is read on import,
+    so a missing file fails the study that needs it, not the whole app."""
+    st = path.stat()
+    stamp = (st.st_mtime_ns, st.st_size)
+    hit = _files.get((path, make))
+    if hit is None or hit[0] != stamp:
+        hit = (stamp, make(path))
+        _files[(path, make)] = hit
+    return hit[1]
+
+
+def file_sha(path) -> str:
+    """Checksum of a stored file, kept until the file changes. A missing file reads as missing."""
+    try:
+        return _stored(path, _sha_of)
+    except FileNotFoundError:
+        return "missing"
+
+
+def _sha_of(path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _read_tables(path) -> dict:
+    data = np.load(path)
+    return {k: data[k] for k in data.files}
+
+
+def _read_occupied_sky(path) -> np.ndarray:
+    return np.load(path)["sky"][:, OCCUPIED_IDX]
+
+
+def _read_sky(path) -> np.ndarray:
+    return np.load(path)["sky"]
+
+
+def load_sky() -> np.ndarray:
+    """The year's sky in visible light, patches x occupied hours."""
+    return _stored(SKY_PATH, _read_occupied_sky)
 
 
 def table_for(normal: tuple[float, float]) -> np.ndarray:
     """The stored room table nearest to this facing: sensors x 146."""
-    global _tables
-    if _tables is None:
-        data = np.load(ROOM_TABLE_PATH)
-        _tables = {k: data[k] for k in data.files}
+    tables = _stored(ROOM_TABLE_PATH, _read_tables)
     az = math.degrees(math.atan2(normal[0], normal[1])) % 360
     n = ROOM["facings"]
-    return _tables[f"f{round(az / (360 / n)) % n}"]
+    return tables[f"f{round(az / (360 / n)) % n}"]
 
 
 def _occupied() -> np.ndarray:
@@ -263,7 +303,7 @@ def sda(lux: np.ndarray) -> float:
 
 def load_solar_sky() -> np.ndarray:
     """The year's sky in solar watts per square metre and steradian, patches x 8760."""
-    return np.load(SOLAR_SKY_PATH)["sky"]
+    return _stored(SOLAR_SKY_PATH, _read_sky)
 
 
 def patch_vectors() -> tuple[np.ndarray, np.ndarray]:

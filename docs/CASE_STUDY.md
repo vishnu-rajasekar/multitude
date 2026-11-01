@@ -80,13 +80,13 @@ Only what each window can see changes between options, and that is plain geometr
 
 | Per room, on a 2019 Intel laptop | Time | Mean error against strict Radiance |
 |---|---|---|
-| Stored room table, sky mask, year sky | 0.013 s | 3.5 points of daylit floor |
-| Same, ignoring the neighbours | 0.013 s | 14.1 points |
-| Radiance, ordinary settings | 0.16 s | 2.5 points |
-| Radiance, strict settings | 0.67 s | reference |
+| Stored room table, sky mask, year sky | 0.014 s | 3.5 points of daylit floor |
+| Same, ignoring the neighbours | 0.014 s | 14.1 points |
+| Radiance, ordinary settings | 0.18 s | 2.0 points |
+| Radiance, strict settings | 0.77 s | reference |
 
 On 191 rooms across three lots, it gave the same verdict on the 55% daylit floor test as strict
-Radiance for 93% of rooms, though only 77% on the lot with the fewest rooms, where many sit close to the
+Radiance for 93% of rooms, though only 81% on the lot with the fewest rooms, where many sit close to the
 line. Energy uses the same sky masks in an ISO 13790 hourly room model, about 35 times faster per room
 than EnergyPlus. On eight test rooms the total error was 2% for heating, 5% for cooling and 9% for
 overheating hours; the worst single room was off by 9%, 13% and 31%. Limits: one assumed room shape, no
@@ -96,7 +96,7 @@ tools and AI surrogates are in `docs/SIMULATION_RESEARCH.md`.
 
 ## How I know it works
 
-- **216 tests**, many with answers worked out by hand: zoning on made-up lots (an 18 m street is
+- **222 tests**, many with answers worked out by hand: zoning on made-up lots (an 18 m street is
   narrow, a 25 m one is wide; a 50 m deep lot splits at 100 ft), verbs on a plain block, structure
   spans and depths, heat loss against degree hours, sun height at noon.
 - **13 evals** that measure quality rather than pass or fail: sun position agrees with pvlib to 0.013°;
@@ -117,7 +117,8 @@ tools and AI surrogates are in `docs/SIMULATION_RESEARCH.md`.
   were defaults that quietly allowed a bigger building when data was uncertain. The rule since is to
   take the stricter reading and say so. Round 19 tried to break the new physics and found 12 problems,
   including a lifted mass that the sky mask could not see; it also confirmed the sky ordering and the
-  thermal equations independently. Findings were reproduced before they were fixed, and fixed with a
+  thermal equations independently. Round 20 walked the whole tool and found 10 more, none serious, such
+  as rebaking into Rhino deleting a designer's own objects. Findings were reproduced before they were fixed, and fixed with a
   test, bar a few old-data cases listed in `docs/reviews/`.
 - **Bugs found by the work itself:** the fin-shaped kinks a designer reported on bent lots turned out to
   be a law error, thin wedges of "buildable" land inside the rear yard. A plain hand test of the sky mask

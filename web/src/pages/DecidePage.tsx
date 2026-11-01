@@ -33,7 +33,7 @@ export function DecidePage({ s }: { s: Study }) {
     <div className="page page-decide">
       <div className="decide">
         <h1>Compare and hand over</h1>
-        <p className="lead">Same lot, same brief. {s.compare.length ? `${s.compare.length} options in the comparison.` : 'Add options from Design to compare them.'}</p>
+        <p className="lead">Same lot{views.some((v) => v.freshness.geometry === 'stale') ? '. Some options below were built before the latest brief' : ', same brief'}. {s.compare.length ? `${s.compare.length} options in the comparison.` : 'Add options from Design to compare them.'}</p>
         {views.length ? (
           <table className="compare">
             <thead>
@@ -60,8 +60,28 @@ export function DecidePage({ s }: { s: Study }) {
               <tr>
                 <td>Failing checks</td>
                 {views.map((v) => {
-                  const f = [...(v.runs.metrics?.checks ?? []), ...(v.runs.solar?.checks ?? [])].filter((c) => c.assessment === 'fail')
-                  return <td key={v.option.id} className={f.length ? 'bad' : 'good'}>{f.length ? f.map((c) => c.label).join('; ') : 'none'}</td>
+                  const all = [...(v.runs.metrics?.checks ?? []), ...(v.runs.solar?.checks ?? []), ...(v.runs.structure?.checks ?? [])]
+                  const f = all.filter((c) => c.assessment === 'fail')
+                  const open = all.filter((c) => c.assessment === 'unassessed').length
+                  return (
+                    <td key={v.option.id} className={f.length ? 'bad' : open ? '' : 'good'}>
+                      {f.length ? f.map((c) => c.label).join('; ') : 'none'}{open ? ` · ${open} not assessed` : ''}
+                    </td>
+                  )
+                })}
+              </tr>
+              <tr>
+                <td>These numbers</td>
+                {views.map((v) => {
+                  const failed = Object.values(v.runs).filter((r) => r?.exec_state === 'error').map((r) => r?.study)
+                  const waiting = v.pending ?? []
+                  const old = v.freshness.geometry === 'stale'
+                  const words = [
+                    old ? 'built before the latest brief' : null,
+                    failed.length ? `did not run: ${failed.join(', ')}` : null,
+                    waiting.length && !old ? `still working: ${waiting.join(', ')}` : null,
+                  ].filter(Boolean)
+                  return <td key={v.option.id} className={failed.length || old ? 'bad' : ''}>{words.length ? words.join('; ') : 'current'}</td>
                 })}
               </tr>
             </tbody>
@@ -81,7 +101,7 @@ export function DecidePage({ s }: { s: Study }) {
               ) : null}
             </div>
             {exportNote ? <p className="note">{exportNote}</p> : null}
-            <p className="note">The decision sheet records the plan, numbers, checks, unknowns, sources and the alternatives considered.</p>
+            <p className="note">The decision sheet records the plan, numbers, checks, unknowns, sources and the alternatives considered. Daylight, heating, cooling and overheating describe assumed rooms behind the walls, not the whole building, and are not LEED, LM-83 or code results.</p>
           </div>
         ) : null}
       </div>

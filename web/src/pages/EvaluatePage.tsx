@@ -104,8 +104,11 @@ export function EvaluatePage({ s }: { s: Study }) {
   const pm = perf?.metrics
   const rooms = v.rooms ?? []
   // Studies an edit left for later are on their way; they are not "not run".
-  const fresh = (k: string) => <Chip state={v.pending?.includes(k) ? 'updating' : v.freshness[k] ?? 'missing'} />
+  const failed = (k: string) => v.runs[k as keyof typeof v.runs]?.exec_state === 'error'
+  const fresh = (k: string) => <Chip state={failed(k) ? 'error' : v.pending?.includes(k) ? 'updating' : v.freshness[k] ?? 'missing'} />
   const perfWaiting = v.pending?.includes('performance') || !perf
+  const perfFailed = perf?.exec_state === 'error'
+  const perfMissing = perfFailed ? <p className="warn">This study did not run: {perf?.error}. Its numbers are missing, not zero.</p> : null
   const roomTab = tab === 'daylight' || tab === 'energy' || tab === 'comfort'
   const scale = tab === 'daylight' ? SCALES.sda : tab === 'energy' ? (load === 'heat' ? SCALES.heat : SCALES.cool) : SCALES.over
   const show = tab === 'daylight' ? pct : (x: number) => x.toFixed(0)
@@ -124,7 +127,7 @@ export function EvaluatePage({ s }: { s: Study }) {
             <ScaleNote scale={scale} unit={unit} />
           </>
         ) : null}
-        {roomTab && !rooms.length ? <div className="climate-board"><p className="note">{perfWaiting ? 'Working out the rooms…' : 'No walls long enough to hold a room.'}</p></div> : null}
+        {roomTab && !rooms.length ? <div className="climate-board"><p className="note">{perfFailed ? `This study did not run: ${perf?.error}` : perfWaiting ? 'Working out the rooms…' : 'No outside wall here can hold the assumed room.'}</p></div> : null}
         {tab === 'sun' || tab === 'facade' || tab === 'structure' ? (
           <MapView context={s.site.context} siteBbl={s.site.site.bbl} masses={v.geojson}
             sun={tab === 'sun' ? v.solar_points?.[day] ?? null : null} />
@@ -160,6 +163,8 @@ export function EvaluatePage({ s }: { s: Study }) {
             <p className="note">Clear-sky direct sun on a 2 m grid every 15 minutes, with every surrounding building. Not daylight or comfort.</p>
           </>
         ) : null}
+
+        {roomTab ? perfMissing : null}
 
         {tab === 'daylight' ? (
           <>
