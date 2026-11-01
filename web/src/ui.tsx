@@ -9,6 +9,17 @@ const STATE: Record<string, [string, string]> = {
   missing: ['○', 'not run'], ok: ['●', 'ok'], error: ['!', 'error'], updating: ['◌', 'updating'],
 }
 
+/** The mark: a lowercase m drawn like a massing plan, with one leg in the accent colour. The drawing
+ * lives in docs/brand; scripts/build_logo.py makes the other sizes from it. */
+export function LogoMark({ size = 18 }: { size?: number }) {
+  return (
+    <svg className="logo-mark" viewBox="6 7 20 18" width={size * (20 / 18)} height={size} aria-hidden="true">
+      <path d="M6 7h20v18h-4.5V11.5h-11V25H6z" fill="currentColor" />
+      <rect x="13.75" y="11.5" width="4.5" height="13.5" fill="#ff5a1f" />
+    </svg>
+  )
+}
+
 /** State that survives a reload: how the designer left their trays. */
 export function useStored<T>(key: string, initial: T): [T, (v: T | ((old: T) => T)) => void] {
   const [v, setV] = useState<T>(() => {

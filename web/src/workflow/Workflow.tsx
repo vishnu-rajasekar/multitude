@@ -2,6 +2,7 @@
 // thin elbow connectors, colour by role. Layout is computed here (no chart library) so the
 // positions are plain numbers we can test and the tiles stay real HTML text.
 import { useState } from 'react'
+import { LogoMark } from '../ui'
 import { LOOPS, MODES, STAGES, STATUS_LABEL, type Stage, type Step } from './data'
 
 const PAD = 40
@@ -52,7 +53,7 @@ export function Workflow() {
     <div className="wf">
       <header className="wf-head">
         <div className="wf-brand">
-          <span className="wf-logo">multitude</span>
+          <span className="wf-logo"><LogoMark size={15} />multitude</span>
           <span className="wf-rule" />
           <span className="wf-title">workflow <em>october 2026</em></span>
         </div>

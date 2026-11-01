@@ -27,8 +27,24 @@ public class MultitudePlugIn : PlugIn
 
     protected override LoadReturnCode OnLoad(ref string errorMessage)
     {
-        Panels.RegisterPanel(this, typeof(MultitudePanel), "Multitude", null);
+        Panels.RegisterPanel(this, typeof(MultitudePanel), "Multitude", PanelIcon());
         return LoadReturnCode.Success;
+    }
+
+    /// <summary>The logo for the panel. A missing or unreadable icon must never stop the plug-in.</summary>
+    private static System.Drawing.Icon? PanelIcon()
+    {
+        try
+        {
+            using var stream = typeof(MultitudePlugIn).Assembly
+                .GetManifestResourceStream("Multitude.Resources.multitude.ico");
+            return stream is null ? null : new System.Drawing.Icon(stream);
+        }
+        catch (Exception e)
+        {
+            RhinoApp.WriteLine($"Multitude: no panel icon ({e.Message})");
+            return null;
+        }
     }
 }
 

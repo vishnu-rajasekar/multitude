@@ -20,6 +20,9 @@ In Rhino 8: drag `Multitude.rhp` onto the window (or PluginManager > Install), t
 Built against the RhinoCommon, Rhino.UI and Eto in `/Applications/Rhino 8.app` (Rhino 8.15,
 .NET 7). Override with `dotnet build -p:RhinoResources=<path>` on another machine.
 
+The panel and Plugin Manager icon is `Resources/multitude.ico`, built into the plug-in. To change it, edit
+`docs/brand/multitude-mark.svg` and run `uv run --with pillow python scripts/build_logo.py`, then rebuild.
+
 Commands: `Multitude` (open panel), `MultitudeBake` (bake by project and option id).
 
 Verified on 28 Oct 2026 in Rhino 8.15 (macOS): plugin loads, panel connects, the app generates an
