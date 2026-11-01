@@ -5,10 +5,14 @@ Run: uv run uvicorn multitude.api:app --reload --port 8000
 
 from __future__ import annotations
 
+import os
+import re
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.trustedhost import TrustedHostMiddleware
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -18,7 +22,27 @@ from .sheet import sheet_payload
 from .sites import candidates, study_area
 
 app = FastAPI(title="Multitude API", version="0.1.0")
-app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+# The API has no login, so only this machine's pages may use it: a web page from anywhere else must
+# not be able to read or change saved work, nor reach it by renaming itself (DNS rebinding). The
+# Rhino panel loads the app from the same address. MULTITUDE_ALLOWED_HOSTS adds others (commas).
+_HOSTS = ["127.0.0.1", "localhost", "testserver"] + [
+    h.strip() for h in os.environ.get("MULTITUDE_ALLOWED_HOSTS", "").split(",") if h.strip()
+]
+_ORIGIN = re.compile(rf"^https?://({'|'.join(re.escape(h) for h in _HOSTS)})(:\d+)?$")
+
+
+@app.middleware("http")
+async def only_local_pages(request: Request, call_next):
+    origin = request.headers.get("origin")
+    if origin is not None and not _ORIGIN.match(origin):
+        return JSONResponse({"detail": "This address may not use the Multitude API."}, 403)
+    return await call_next(request)
+
+
+app.add_middleware(
+    CORSMiddleware, allow_origin_regex=_ORIGIN.pattern, allow_methods=["*"], allow_headers=["*"]
+)
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=_HOSTS)
 
 
 class NewProject(BaseModel):

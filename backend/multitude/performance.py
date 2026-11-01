@@ -24,7 +24,6 @@ from .contracts import DesignOption, Metric, StudyRun
 from .daylight import ADAPTER_VERSION as DAYLIGHT_VERSION
 from .daylight import (
     LUX,
-    OCCUPIED_IDX,
     ROOM,
     ROOM_TABLE_PATH,
     SKY_PATH,
@@ -32,6 +31,8 @@ from .daylight import (
     TIME_SHARE,
     SkyScene,
     annual_lux,
+    file_sha,
+    load_sky,
     load_solar_sky,
     patch_vectors,
     sda,
@@ -42,34 +43,31 @@ from .energy import ADAPTER_VERSION as ENERGY_VERSION
 from .energy import ENVELOPE, room_areas, simulate
 from .geometry import facing_of, polygons, to_polygon
 
-ADAPTER_VERSION = f"performance/0.2.0+{DAYLIGHT_VERSION}+{ENERGY_VERSION}"
+ADAPTER_VERSION = f"performance/0.3.0+{DAYLIGHT_VERSION}+{ENERGY_VERSION}"
 TARGET_ROOMS = 180
 ROOM_OK = 0.55  # IES LM-83: at least 55% of a space reaching the target is "nominally acceptable"
 UNKNOWN_HEIGHT_M = 12.0
 FACINGS = ("N", "E", "S", "W")
 
 
-def _file_sha(path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
-
-
-# The room, envelope, weather, sky and room table are inputs too: changing any of them must make old
-# results stale.
-ROOM_AND_SKY = {
-    "room": ROOM,
-    "envelope": ENVELOPE,
-    "target_rooms": TARGET_ROOMS,
-    "weather": _file_sha(EPW),
-    "sky": _file_sha(SKY_PATH),
-    "solar_sky": _file_sha(SOLAR_SKY_PATH),
-    "room_table": _file_sha(ROOM_TABLE_PATH),
-}
+def room_and_sky() -> dict:
+    """The room, envelope, weather, sky and room table are inputs too: changing any of them, even a
+    file on disk while the app runs, must make old results stale."""
+    return {
+        "room": ROOM,
+        "envelope": ENVELOPE,
+        "target_rooms": TARGET_ROOMS,
+        "weather": file_sha(EPW),
+        "sky": file_sha(SKY_PATH),
+        "solar_sky": file_sha(SOLAR_SKY_PATH),
+        "room_table": file_sha(ROOM_TABLE_PATH),
+    }
 
 
 def reference_fingerprint(kind: str) -> str:
     """What a stored reference run was made with: every input and the method's code. An eval
     compares this with the stored run, so a change to any of them means a new comparison."""
-    parts = {k: v for k, v in ROOM_AND_SKY.items() if k != "target_rooms"}
+    parts = {k: v for k, v in room_and_sky().items() if k != "target_rooms"}
     files = ["daylight.py"] if kind == "daylight" else ["daylight.py", "energy.py", "climate.py"]
     if kind == "daylight":
         parts.pop("envelope")
@@ -77,54 +75,59 @@ def reference_fingerprint(kind: str) -> str:
     return hashlib.sha256(json.dumps([parts, code], sort_keys=True).encode()).hexdigest()[:16]
 
 
-_sky: np.ndarray | None = None
-_solar: np.ndarray | None = None
-_vec = None
-
-
-def _skies():
-    global _sky, _solar, _vec
-    if _sky is None:
-        _sky = np.load(SKY_PATH)["sky"][:, OCCUPIED_IDX]
-        _solar = load_solar_sky()
-        _vec = patch_vectors()
-    return _sky, _solar, _vec
-
-
 def _storey_walls(option: DesignOption) -> list[dict]:
     """Each mass, storey by storey: the lengths of its walls that face outside. A wall is outside
-    where no other mass stands against it at that height."""
+    where no other mass stands against it. A neighbouring mass can end partway up a storey, so a
+    storey is cut into bands there and each band is judged by itself. `window` marks the band that
+    holds the storey's windows, the only one that gets rooms; the others still count as wall."""
     masses = [
         (to_polygon(m.footprint), m.base_m, m.base_m + m.height_m, max(1, m.floors))
         for m in option.masses
     ]
+    mid_window = (ROOM["sill_m"] + ROOM["head_m"]) / 2
     out = []
     for mi, (plan, bottom, top, floors) in enumerate(masses):
         h = (top - bottom) / floors
         for i in range(floors):
             z = bottom + i * h
-            mid = z + h / 2
-            others = [m[0] for j, m in enumerate(masses) if j != mi and m[1] <= mid < m[2]]
-            other = shapely.union_all(others) if others else None
-            cut = other.buffer(1e-6) if other is not None else None
-            standing = shapely.union_all([plan, *others])
-            walls = []
-            for poly in polygons(plan):
-                p = orient(poly, 1.0)
-                for ring in (p.exterior, *p.interiors):
-                    c = list(ring.coords)
-                    for a, b in zip(c[:-1], c[1:], strict=True):
-                        edge = LineString([a, b])
-                        pieces = [edge] if cut is None else _lines(edge.difference(cut))
-                        for piece in pieces:
-                            pa, pb = piece.coords[0], piece.coords[-1]
-                            # Keep the edge's direction: it decides which way is outside.
-                            if (pb[0] - pa[0]) * (b[0] - a[0]) + (pb[1] - pa[1]) * (
-                                b[1] - a[1]
-                            ) < 0:
-                                pa, pb = pb, pa
-                            walls.append((pa, pb, piece.length))
-            out.append({"z": z, "h": h, "walls": walls, "standing": standing})
+            cuts = {z, z + h}
+            for j, m in enumerate(masses):
+                # Only a mass that actually touches this one can cover part of its wall.
+                if j != mi and plan.distance(m[0]) < 1e-6:
+                    cuts |= {v for v in (m[1], m[2]) if z + 1e-6 < v < z + h - 1e-6}
+            cuts = sorted(cuts)
+            at_window = z + min(mid_window, h / 2)
+            for lo, hi in zip(cuts[:-1], cuts[1:], strict=True):
+                mid = (lo + hi) / 2
+                others = [m[0] for j, m in enumerate(masses) if j != mi and m[1] <= mid < m[2]]
+                other = shapely.union_all(others) if others else None
+                cut = other.buffer(1e-6) if other is not None else None
+                walls = []
+                for poly in polygons(plan):
+                    p = orient(poly, 1.0)
+                    for ring in (p.exterior, *p.interiors):
+                        c = list(ring.coords)
+                        for a, b in zip(c[:-1], c[1:], strict=True):
+                            edge = LineString([a, b])
+                            pieces = [edge] if cut is None else _lines(edge.difference(cut))
+                            for piece in pieces:
+                                pa, pb = piece.coords[0], piece.coords[-1]
+                                # Keep the edge's direction: it decides which way is outside.
+                                along = (pb[0] - pa[0]) * (b[0] - a[0])
+                                along += (pb[1] - pa[1]) * (b[1] - a[1])
+                                if along < 0:
+                                    pa, pb = pb, pa
+                                walls.append((pa, pb, piece.length))
+                out.append(
+                    {
+                        "z": z,
+                        "h": h,
+                        "band": hi - lo,
+                        "window": lo <= at_window < hi,
+                        "walls": walls,
+                        "standing": shapely.union_all([plan, *others]),
+                    }
+                )
     return out
 
 
@@ -142,9 +145,9 @@ def _has_solid(masses: list, x: float, y: float, z: float) -> bool:
 
 def place_rooms(option: DesignOption, target: int | None = None) -> list[dict]:
     """Rooms behind the outside walls, where the assumed room fits. Each room stands for its share
-    of the wall, so sparse sampling still adds up. A wall too short or a plan too narrow for the
-    room gets none: `assessed_share` says how much of the outside wall that leaves."""
-    storeys = _storey_walls(option)
+    of the wall, so sparse sampling still adds up. A wall too short, a plan too narrow or a storey
+    too low for the room gets none: `assessed_share` says how much of the wall that leaves."""
+    storeys = [s for s in _storey_walls(option) if s["window"] and s["h"] >= ROOM["height_m"]]
     total = sum(L for s in storeys for *_, L in s["walls"] if L >= ROOM["width_m"])
     if total <= 0:
         return []
@@ -189,7 +192,7 @@ def place_rooms(option: DesignOption, target: int | None = None) -> list[dict]:
                         "dy": dy,
                         "storey": levels[round(z, 1)],
                         "facing": facing_of(b[0] - a[0], b[1] - a[1]),
-                        "wall_m2": (L / n) * h,
+                        "wall_m2": (L / n) * st["band"],
                         "top": not _has_solid(masses, cx, cy, z + h + 0.05),
                         "bottom": ground,
                         "soffit": not ground and not _has_solid(masses, cx, cy, z - 0.05),
@@ -199,7 +202,7 @@ def place_rooms(option: DesignOption, target: int | None = None) -> list[dict]:
 
 
 def outside_wall_m2(option: DesignOption) -> float:
-    return sum(L * s["h"] for s in _storey_walls(option) for *_, L in s["walls"])
+    return sum(L * s["band"] for s in _storey_walls(option) for *_, L in s["walls"])
 
 
 def _weighted(
@@ -212,7 +215,7 @@ def _weighted(
 
 def analyse(option: DesignOption, context: list) -> dict:
     """Numbers for every room. `context` is (plan, height or None) as in the other studies."""
-    sky, solar, vec = _skies()
+    sky, solar, vec = load_sky(), load_solar_sky(), patch_vectors()
     rooms = place_rooms(option)
     wall = outside_wall_m2(option)
     if not rooms:

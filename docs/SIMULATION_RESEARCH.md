@@ -10,9 +10,9 @@ reused, so no GPU and no training are needed. This is built and measured:
 
 | | Annual daylight, per room | Needs | Error against strict Radiance |
 |---|---|---|---|
-| **Multitude's method** (room table, sky mask, year sky) | 0.013 s | no GPU | 3.5 points on average |
-| Radiance, ordinary settings | 0.16 s | 16 CPU threads | 2.5 points on average |
-| Radiance, strict settings (the reference) | 0.67 s | 16 CPU threads | – |
+| **Multitude's method** (room table, sky mask, year sky) | 0.014 s | no GPU | 3.5 points on average |
+| Radiance, ordinary settings | 0.18 s | 16 CPU threads | 2.0 points on average |
+| Radiance, strict settings (the reference) | 0.77 s | 16 CPU threads | – |
 
 Measured on this 2019 Intel MacBook Pro, on 191 rooms cut into real massing on three New York lots,
 with real neighbours and the JFK weather file. The rerun recipe is `scripts/daylight_bench.py`; the raw
@@ -44,7 +44,7 @@ is the point to bring in step 2, and later step 4.
 
 **What the numbers do not show.** Only one room type was tested. The room in the test is the same as the
 room in the table, so this is the method at its best. It reads about 2.5 points high on
-average. It gives the same 55% verdict as strict Radiance for 93% of rooms overall, but 77% on one lot with many rooms close to that line, so treat a room near 55% as undecided. Lifted masses and plans with holes were not in the test. Blinds are not modelled, so these are not LM-83 or LEED results. Sun is spread over a sky patch
+average. It gives the same 55% verdict as strict Radiance for 93% of rooms overall, but 81% on one lot with many rooms close to that line, so treat a room near 55% as undecided. Lifted masses and plans with holes were not in the test. Blinds are not modelled, so these are not LM-83 or LEED results. Sun is spread over a sky patch
 in the fast method and over a much smaller one in the strict run. I have not compared Radiance itself
 with measured buildings; I am relying on its published validation.
 
@@ -54,7 +54,7 @@ The study uses the ISO 13790 hourly room model, shaded by the same sky masks. Al
 
 | Eight test rooms (four facings, mid-building and under a roof) | EnergyPlus | Fast |
 |---|---|---|
-| Time | 2.2 s a room | 0.50 s for all 8 |
+| Time | 2.3 s a room | 0.52 s for all 8 |
 | Heating error, total / worst room | reference | 2% / 9% |
 | Cooling error, total / worst room | reference | 5% / 13% |
 | Overheating hours error, total / worst room | reference | 9% / 31% |

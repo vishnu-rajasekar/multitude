@@ -1,6 +1,6 @@
 # Multitude status
 
-**Updated:** 31 October 2026, by Claude (Claude Code, Opus 5.5).
+**Updated:** 1 November 2026, by Claude (Claude Code, Opus 5.5).
 **Branch:** `main` in the project's own git repo (local only, nothing pushed).
 **Deadline:** application on 31 October 2026. Scope is a convincing pilot, not a complete product.
 **Phase:** the user reviewed the workflow chart and agreed the plan. The app is now six pages by
@@ -21,7 +21,7 @@ Rhino-style commands, and the look follows Rayon, with folding trays.
 | Evaluate (MT-23, MT-24, MT-40 to 42) | Climate board (sun path, wind rose, year maps, psychrometric chart), sun on ground, annual daylight, heating, cooling and overheating on assumed rooms in 3D, facade (wall sun by facing, 4 rules), structure (spans, depth, clear height, cores, cantilevers). | `test_climate.py`, `test_performance.py`, `test_structure.py`; evals E8, E12, E13 |
 | Decide | Comparison table, decision sheet, Rhino bake, and .3dm / .glb written in the browser. | `test_sheet.py`; browser check downloads both files and reads the .3dm back with rhino3dm (metres, masses with storeys) |
 | Study graph | Five studies, each keyed on exactly what it reads. | E8 6/6 (incl. structural system change reruns only structure) |
-| Harness | `scripts/check.sh` (lint, version discipline, 216 tests, contract drift, web build, 13 evals; `--ui` walks all six pages with hard assertions); pre-commit hook. | hook blocked a long-line commit this session |
+| Harness | `scripts/check.sh` (lint, version discipline, 222 tests, contract drift, web build, 13 evals; `--ui` walks all six pages with hard assertions); pre-commit hook. | hook blocked a long-line commit this session |
 | Rhino (MT-11, MT-12) | Python client; C# dockable panel hosting the app. | rebuilt plugin still needs a live retest after a Rhino restart |
 
 ## Bugs found and fixed this session
@@ -47,7 +47,7 @@ Rhino-style commands, and the look follows Rayon, with folding trays.
   code results. Energy was compared with EnergyPlus only for rooms in open sky with no ground contact, and
   one factor was set on those same rooms. Per-room figures do not yet reward compactness. No wind model.
 - Structure and climate rules are rules of thumb.
-- Rhino: the rebuilt plugin (undo, document targeting, holes) is not yet tested live.
+- Rhino: the rebuilt plugin (undo, document targeting, holes, bake rule, icon) is not yet tested live.
 - Scale along an axis in the browser check is by typing; dragging is tested for move and push wall.
 - While the sun study runs it competes with the next edit, so an edit can take up to about 650 ms
   in the browser check instead of about 200 ms.
@@ -56,6 +56,6 @@ Rhino-style commands, and the look follows Rayon, with folding trays.
 
 ## Next actions
 
-1. Retest the Rhino panel (user, later): the page inside it changed too.
+1. Retest the Rhino panel (user, later): the page inside it changed too, and the C# bake rule and panel icon have only been compiled. The same bake rule in the Python client was run in live Rhino on a hidden document.
 2. Analysis next steps in `docs/SIMULATION_RESEARCH.md`: shaded rooms against EnergyPlus, room types, "check with Radiance", wind.
 3. Designers try the demo task as the project grows into a tool.

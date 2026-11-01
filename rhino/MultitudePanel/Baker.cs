@@ -16,6 +16,9 @@ namespace MultitudeRhino;
 /// </summary>
 public static class Baker
 {
+    /// <summary>Marks an object as made by a bake, so a later bake may replace it.</summary>
+    private const string BakedTag = "multitude.baked";
+
     public static JsonElement Fetch(string pid, string oid)
     {
         using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
@@ -37,9 +40,11 @@ public static class Baker
             var ctx = Layer(doc, "Multitude::Context", Color.FromArgb(200, 200, 200));
             var opt = Layer(doc, "Multitude::Option " + oid, Color.Black);
             var locked = Layer(doc, $"Multitude::Option {oid}::Locked", Color.FromArgb(70, 70, 70));
-            foreach (var idx in new[] { site, opt, locked, ctx }) Clear(doc, idx);
+            var kept = 0;
+            foreach (var idx in new[] { site, opt, locked, ctx }) kept += Clear(doc, idx);
 
             var sa = new ObjectAttributes { LayerIndex = site, Name = "site " + option.GetProperty("site_bbl").GetString() };
+            sa.SetUserString(BakedTag, oid);
             doc.Objects.AddCurve(Curve(payload.GetProperty("site")[0], scale), sa);
 
             var masses = 0;
@@ -51,6 +56,7 @@ public static class Baker
                 if (ext is null) continue;
                 var id = m.GetProperty("id").GetString()!;
                 var a = new ObjectAttributes { LayerIndex = isLocked ? locked : opt, Name = id };
+                a.SetUserString(BakedTag, oid);
                 a.SetUserString("multitude.option", oid);
                 a.SetUserString("multitude.mass", id);
                 a.SetUserString("multitude.floors", m.GetProperty("floors").GetInt32().ToString());
@@ -60,18 +66,26 @@ public static class Baker
             }
 
             var context = 0;
+            var assumed = 0;
+            var unknownHeight = payload.GetProperty("unknown_height_m").GetDouble();
             foreach (var c in payload.GetProperty("context").EnumerateArray())
             {
                 var h = c.GetProperty("height_m");
-                if (h.ValueKind == JsonValueKind.Null) continue; // unknown height: not drawn, never as zero
-                var ext = Extrude(c.GetProperty("footprint"), 0, h.GetDouble(), scale);
+                var isKnown = h.ValueKind != JsonValueKind.Null;
+                // Unknown height: the same assumption as the studies, and marked as one.
+                var ext = Extrude(c.GetProperty("footprint"), 0, isKnown ? h.GetDouble() : unknownHeight, scale);
                 if (ext is null) continue;
-                Add(doc, ext, new ObjectAttributes { LayerIndex = ctx });
+                var a = new ObjectAttributes { LayerIndex = ctx };
+                a.SetUserString(BakedTag, oid);
+                if (!isKnown) { a.SetUserString("multitude.height_assumed", "true"); assumed++; }
+                Add(doc, ext, a);
                 context++;
             }
             doc.Views.Redraw();
             var note = Math.Abs(scale - 1.0) < 1e-12 ? "" : $" (scaled from metres by {scale:g})";
-            return $"Baked {oid}: {masses} masses, {context} context buildings{note}";
+            var heights = assumed > 0 ? $" ({assumed} at an assumed {unknownHeight:g} m)" : "";
+            var left = kept > 0 ? $"; {kept} other objects on these layers left alone" : "";
+            return $"Baked {oid}: {masses} masses, {context} context buildings{heights}{note}{left}";
         }
         finally
         {
@@ -90,10 +104,18 @@ public static class Baker
         return doc.Layers.Add(new Rhino.DocObjects.Layer { Name = name, Color = color, ParentLayerId = parent });
     }
 
-    private static void Clear(RhinoDoc doc, int layerIndex)
+    /// <summary>Removes what an earlier bake made and nothing else; returns how many others stay.
+    /// Masses from older versions carry only multitude.option, so that counts as ours too.</summary>
+    private static int Clear(RhinoDoc doc, int layerIndex)
     {
+        var kept = 0;
         foreach (var o in doc.Objects.FindByLayer(doc.Layers[layerIndex]) ?? Array.Empty<RhinoObject>())
-            doc.Objects.Delete(o, true);
+        {
+            if (o.Attributes.GetUserString(BakedTag) is not null
+                || o.Attributes.GetUserString("multitude.option") is not null) doc.Objects.Delete(o, true);
+            else kept++;
+        }
+        return kept;
     }
 
     private static PolylineCurve Curve(JsonElement ring, double scale)

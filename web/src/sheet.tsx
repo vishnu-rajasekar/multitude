@@ -154,7 +154,13 @@ function SheetPage() {
           <h3>Metrics</h3>
           {pick.map((k) => { const x = m?.metrics.find((y) => y.key === k); return x ? <MetricRow key={k} m={x} /> : null })}
           {d.runs.solar?.metrics.filter((x) => x.key.endsWith('mar21') || x.key.startsWith('facade_sun_S')).map((x) => <MetricRow key={x.key} m={x} />)}
-          {d.runs.performance?.metrics.filter((x) => ['daylit_rooms', 'heating', 'cooling', 'overheating'].includes(x.key)).map((x) => <MetricRow key={x.key} m={x} />)}
+          {d.runs.performance?.metrics.filter((x) => ['walls_assessed', 'daylit_rooms', 'heating', 'cooling', 'overheating'].includes(x.key)).map((x) => <MetricRow key={x.key} m={x} />)}
+          {d.runs.performance?.metrics.length ? (
+            <div className="perf-limits">
+              <p><b>What the daylight and energy numbers are.</b> An early check on assumed rooms behind the outside walls, not the whole building, and not a LEED, LM-83 or energy code result. Compared with Radiance and EnergyPlus only on test rooms.</p>
+              {d.runs.performance.assumptions.map((a) => <p key={a} className="dim">{a}</p>)}
+            </div>
+          ) : null}
           <h3>Checks</h3>
           {checks.map((c) => <CheckRow key={c.key} c={c} />)}
           <h3>Strategies</h3>

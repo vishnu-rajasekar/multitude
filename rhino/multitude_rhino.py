@@ -19,13 +19,15 @@ Usage inside Rhino:
 import json
 import urllib.request
 
-import Rhino
 import scriptcontext
 import System
+
+import Rhino
 
 API = "http://127.0.0.1:8000/api"
 PROJECT = ""
 OPTION = ""
+BAKED_TAG = "multitude.baked"  # marks an object as made by a bake, so a later bake may replace it
 BAKE_CONTEXT = True
 
 
@@ -50,8 +52,16 @@ def _layer(doc, path, color):
 
 
 def _clear_layer(doc, idx):
+    """Remove what an earlier bake made and nothing else; return how many others stay. Masses from
+    older versions carry only multitude.option, so that counts as ours too."""
+    kept = 0
     for obj in doc.Objects.FindByLayer(doc.Layers[idx]) or []:
-        doc.Objects.Delete(obj, True)
+        if obj.Attributes.GetUserString(BAKED_TAG) is None and \
+                obj.Attributes.GetUserString("multitude.option") is None:
+            kept += 1
+        else:
+            doc.Objects.Delete(obj, True)
+    return kept
 
 
 def _curve(ring, scale):
@@ -107,12 +117,12 @@ def _bake(payload, doc, to_doc, oid, black, grey, dark):
     l_ctx = _layer(doc, "Multitude::Context", grey)
     l_opt = _layer(doc, "Multitude::Option " + oid, black)
     l_lock = _layer(doc, "Multitude::Option " + oid + "::Locked", dark)
-    for idx in (l_site, l_opt, l_lock):
-        _clear_layer(doc, idx)
+    kept = sum(_clear_layer(doc, idx) for idx in (l_site, l_opt, l_lock))
 
     attrs = Rhino.DocObjects.ObjectAttributes()
     attrs.LayerIndex = l_site
     attrs.Name = "site " + payload["option"]["site_bbl"]
+    attrs.SetUserString(BAKED_TAG, oid)
     doc.Objects.AddCurve(_curve(payload["site"][0], to_doc), attrs)
 
     n_mass = 0
@@ -124,6 +134,7 @@ def _bake(payload, doc, to_doc, oid, black, grey, dark):
         a = Rhino.DocObjects.ObjectAttributes()
         a.LayerIndex = l_lock if m["locked"] else l_opt
         a.Name = m["id"]
+        a.SetUserString(BAKED_TAG, oid)
         a.SetUserString("multitude.option", oid)
         a.SetUserString("multitude.mass", m["id"])
         a.SetUserString("multitude.floors", str(m["floors"]))
@@ -132,20 +143,30 @@ def _bake(payload, doc, to_doc, oid, black, grey, dark):
         n_mass += 1
 
     n_ctx = 0
+    n_assumed = 0
     if BAKE_CONTEXT and doc.Layers[l_ctx].IsValid:
-        _clear_layer(doc, l_ctx)
+        kept += _clear_layer(doc, l_ctx)
         for c in payload["context"]:
-            if c["height_m"] is None:
-                continue  # unknown height: not drawn, never drawn as zero
-            ext = _extrusion(c["footprint"], 0.0, c["height_m"], to_doc)
+            # Unknown height: the same assumption as the studies, and marked as one.
+            known = c["height_m"] is not None
+            height = c["height_m"] if known else payload["unknown_height_m"]
+            ext = _extrusion(c["footprint"], 0.0, height, to_doc)
             if ext is not None:
                 a = Rhino.DocObjects.ObjectAttributes()
                 a.LayerIndex = l_ctx
+                a.SetUserString(BAKED_TAG, oid)
+                if not known:
+                    a.SetUserString("multitude.height_assumed", "true")
+                    n_assumed += 1
                 _add(doc, ext, a)
                 n_ctx += 1
     doc.Views.Redraw()
     note = "" if to_doc == 1.0 else " (scaled from metres by %g)" % to_doc
-    return "Baked %s: %d masses, %d context buildings%s" % (oid, n_mass, n_ctx, note)
+    assumed_m = payload["unknown_height_m"]
+    heights = " (%d at an assumed %g m)" % (n_assumed, assumed_m) if n_assumed else ""
+    left = "; %d other objects on these layers left alone" % kept if kept else ""
+    return "Baked %s: %d masses, %d context buildings%s%s%s" % (
+        oid, n_mass, n_ctx, heights, note, left)
 
 
 def main(doc):

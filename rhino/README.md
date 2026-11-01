@@ -15,7 +15,14 @@ cd rhino/MultitudePanel && dotnet build -c Release
 
 In Rhino 8: drag `Multitude.rhp` onto the window (or PluginManager > Install), then run the
 `Multitude` command to open the panel. Start the API first:
-`uv run uvicorn multitude.api:app --port 8000`. Set `MULTITUDE_URL` to use another address.
+`uv run uvicorn multitude.api:app --port 8000`. Set `MULTITUDE_URL` to use another address, and give the
+server the same host name in `MULTITUDE_ALLOWED_HOSTS`: it only answers this machine's pages otherwise.
+
+Baking again replaces what an earlier bake made and nothing else: anything you draw on the Multitude
+layers stays, and the message says how many such objects were left alone. Objects baked before this rule
+existed can't be told apart, so old site and context objects stay too; delete them by hand once.
+Neighbours with no known height are baked at the height the studies assume (12 m) and carry the user text
+`multitude.height_assumed`.
 
 Built against the RhinoCommon, Rhino.UI and Eto in `/Applications/Rhino 8.app` (Rhino 8.15,
 .NET 7). Override with `dotnet build -p:RhinoResources=<path>` on another machine.

@@ -20,12 +20,12 @@
   "version": "structure/0.3.0"
  },
  "performance.py": {
-  "fingerprint": "d93434be1e658ed4",
+  "fingerprint": "8e0dda6e2db2a006",
   "version": "?"
  },
  "daylight.py": {
-  "fingerprint": "fa106f3ca06e73ea",
-  "version": "daylight/0.2.0"
+  "fingerprint": "417876eb8c00c0f0",
+  "version": "daylight/0.2.1"
  },
  "energy.py": {
   "fingerprint": "3ddaee737ad02d16",

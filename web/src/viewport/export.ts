@@ -52,8 +52,9 @@ export async function exportGlb(h: Handover) {
     groups.Masses.add(mesh)
   }
   for (const [i, c] of h.local.context.entries()) {
-    const mesh = new THREE.Mesh(prism(c.footprint as Ring[], 0, c.height_m ?? 3), ctxMat)
+    const mesh = new THREE.Mesh(prism(c.footprint as Ring[], 0, c.height_m ?? h.local.unknown_height_m), ctxMat)
     mesh.name = `context.${i}`
+    if (c.height_m === null) mesh.userData = { height_assumed: true }
     groups.Context.add(mesh)
   }
   scene.userData = { option: h.optionId, units: 'm', crs: h.crs, local_origin: h.origin }
@@ -123,7 +124,11 @@ export async function export3dm(h: Handover) {
     a.setUserString('option', h.optionId)
     add(m.footprint as Ring[], m.base_m, m.height_m, a)
   }
-  for (const [i, c] of h.local.context.entries()) add(c.footprint as Ring[], 0, c.height_m ?? 3, attrs(L.ctx, `context.${i}`))
+  for (const [i, c] of h.local.context.entries()) {
+    const a = attrs(L.ctx, `context.${i}`)
+    if (c.height_m === null) a.setUserString('height_assumed', 'true')
+    add(c.footprint as Ring[], 0, c.height_m ?? h.local.unknown_height_m, a)
+  }
   for (const r of h.local.site) doc.objects().addPolyline(r.map(([x, y]) => [x, y, 0]), attrs(L.site, 'site'))
   save(doc.toByteArray() as Uint8Array<ArrayBuffer>, `${h.optionId}.3dm`, 'application/octet-stream')
 }
