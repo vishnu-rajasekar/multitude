@@ -25,7 +25,7 @@ from shapely.geometry import Polygon, box
 from .contracts import Mass
 from .geometry import polygons, to_polygon, to_rings
 
-VERBS_VERSION = "verbs/0.1.0"
+VERBS_VERSION = "verbs/0.2.0"
 DIRS = {"N": (0, 1), "E": (1, 0), "S": (0, -1), "W": (-1, 0)}
 MIN_AREA = 4.0
 
@@ -100,8 +100,15 @@ CATALOGUE = [
         "puncture",
         "subtract",
         False,
-        {"width": (8.0, "m"), "depth": (8.0, "m")},
-        "Cut a light well through the full height at the centre.",
+        {
+            "width": (8.0, "m, along the alignment"),
+            "depth": (8.0, "m, across it"),
+            "angle": (0.0, "degrees, anticlockwise from the alignment"),
+            "align": ("world", "world (east), mass (its longest edge) or cplane"),
+            "cplane_deg": (0.0, "direction of the CPlane's x axis when placed (align=cplane)"),
+        },
+        "Cut a light well through the full height at the centre, square to the world, the "
+        "mass or the CPlane, turned by an angle.",
     ),
     VerbSpec(
         "taper",
@@ -137,6 +144,21 @@ def _rect_dir(poly: Polygon, side: str) -> tuple[float, float]:
     if side not in DIRS:
         raise VerbError(f"side must be one of N, E, S, W, not {side!r}")
     return DIRS[side]
+
+
+def _alignment(poly: Polygon, align: str, cplane_deg: float) -> float:
+    """Degrees anticlockwise from east: 0 for world, the longest edge of the plan for mass (the
+    first one found if several tie), the CPlane's x axis as recorded when placed for cplane."""
+    a = align.lower()
+    if a == "world":
+        return 0.0
+    if a == "cplane":
+        return cplane_deg
+    if a != "mass":
+        raise VerbError(f"align must be world, mass or cplane, not {align!r}")
+    ring = list(poly.exterior.coords)
+    p, q = max(zip(ring[:-1], ring[1:], strict=True), key=lambda e: math.dist(*e))
+    return math.degrees(math.atan2(q[1] - p[1], q[0] - p[0])) % 180.0
 
 
 def _band(poly: Polygon, side: str, depth: float) -> Polygon:
@@ -312,10 +334,14 @@ def apply(
             c = poly.centroid
             w, d = float(p["width"]), float(p["depth"])
             hole = box(c.x - w / 2, c.y - d / 2, c.x + w / 2, c.y + d / 2)
+            turn = _alignment(poly, str(p["align"]), float(p["cplane_deg"])) + float(p["angle"])
+            if turn % 360:  # a puncture placed before v1.0.1 has no turn, so it stays as it was
+                hole = affinity.rotate(hole, turn, origin=(c.x, c.y))
             if not poly.buffer(-1.0).contains(hole):
                 raise VerbError("the light well does not fit inside this mass with 1 m to spare")
             out.append(_mass(m, m.id, poly.difference(hole), f, m.base_m, ftf, tag))
-            notes.append(f"{m.id}: light well {w:g} x {d:g} m through all storeys")
+            turned = f", turned {turn % 360:.4g} degrees" if turn % 360 else ""
+            notes.append(f"{m.id}: light well {w:g} x {d:g} m through all storeys{turned}")
         elif verb == "taper":
             step, start = float(p["step"]), max(1, int(p["from_storey"]))
             current = poly

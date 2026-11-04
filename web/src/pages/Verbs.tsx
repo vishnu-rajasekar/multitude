@@ -49,7 +49,7 @@ export function Verbs({ verbs, selected, busy, onApply }: {
       {spec ? (
         <div className="verb-form">
           <p className="note">{spec.summary}</p>
-          {Object.entries(spec.params).map(([k, p]) => (
+          {Object.entries(spec.params).filter(([k]) => k !== 'cplane_deg').map(([k, p]) => (
             <label key={k} className="row2">
               <span>{k.replace('_', ' ')}</span>
               <input value={vals[k] ?? ''} onChange={(e) => {

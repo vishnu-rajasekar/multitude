@@ -86,6 +86,40 @@ def test_puncture_makes_a_light_well_through_every_storey():
     assert len(to_polygon(out[0].footprint).interiors) == 1
 
 
+def _hole(out):
+    from shapely.geometry import Polygon
+    return Polygon(out[0].footprint[1])
+
+
+def test_puncture_turns_by_an_angle_and_follows_the_mass_or_the_cplane():
+    from shapely import affinity
+    turned = affinity.rotate(BLOCK, 30, origin=(20, 10))
+    # Square to the world, turned 45 degrees: a diamond whose corners are 6 / sqrt 2 * 2 apart.
+    out = run("puncture", {"width": 6, "depth": 6, "angle": 45})
+    x0, y0, x1, y1 = _hole(out).bounds
+    assert x1 - x0 == pytest.approx(6 * 2 ** 0.5, abs=2e-3)
+    assert area(out) == pytest.approx(5 * (800 - 36), abs=0.05)
+    # Following the mass: a 12 x 4 hole in a block turned 30 degrees lies along its long edge.
+    out = run("puncture", {"width": 12, "depth": 4, "align": "mass"}, ms=[block(fp=turned)])
+    back = affinity.rotate(_hole(out), -30, origin=(20, 10))
+    bx0, by0, bx1, by1 = back.bounds
+    assert (bx1 - bx0, by1 - by0) == (pytest.approx(12, abs=2e-3), pytest.approx(4, abs=2e-3))
+    # Following the CPlane recorded when placed is the same as typing its angle.
+    a = run("puncture", {"width": 12, "depth": 4, "align": "cplane", "cplane_deg": 30})
+    b = run("puncture", {"width": 12, "depth": 4, "angle": 30})
+    assert a[0].footprint == b[0].footprint
+
+
+def test_a_puncture_placed_before_alignment_existed_is_unchanged():
+    out = run("puncture", {"width": 6, "depth": 6})
+    assert sorted(_hole(out).exterior.coords)[:4] == [(17, 7), (17, 7), (17, 13), (23, 7)]
+
+
+def test_puncture_refuses_an_unknown_alignment():
+    with pytest.raises(verbs.VerbError, match="align must be"):
+        run("puncture", {"width": 6, "depth": 6, "align": "north"})
+
+
 def test_lift_raises_the_mass_on_a_support():
     out = run("lift", {"storeys": 2, "support": 0.25})
     top = next(m for m in out if m.id == "m")

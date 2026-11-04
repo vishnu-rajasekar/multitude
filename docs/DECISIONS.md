@@ -207,9 +207,21 @@ UX is what designers already know; verbs sit one level above it (D24 onward). Fi
   active plane; Box stays a plan box in the lot frame until masses can be solids (step 2). World
   planes pass through the lot's centre rather than the data's origin, which is far away and means
   nothing to a designer.
-- **Planar stays on for now.** Points picked without a snap after the first stay on a plane
-  through the last point (Rhino's Planar mode). Rhino starts with Planar off; Multitude always
-  behaved as if on. It is a toggle in the status bar; which default to keep is the user's call.
+- **Planar starts off, as in Rhino** (the user, 4 Nov, after trying step 2: "match rhino"). A point
+  picked without a snap lands on the active CPlane. Planar is a toggle in the status bar; on, later
+  points stay on a plane through the last one, which is how Multitude behaved before.
+- **Option letters, as in Rhino** (the user, 4 Nov). Each option in a prompt has one underlined
+  letter: its first letter if free, else its next capital, else another letter of its name.
+  Typing that letter and pressing Enter or Space chooses the option (a number then asks for its
+  value; a choice moves to the next value). Letters that are values themselves (N, E, S, W for a
+  side) are never used, so typing them still gives the value.
+- **Curves draw in front of the grid.** The grid is drawn first and writes no depth, as Rhino
+  draws it. Before, a curve on the grid's plane lost about half its pixels to the grid in
+  Perspective (369 against 679 bright pixels in the same view). Curves stay 1 pixel wide, Rhino's
+  default.
+- **Puncture takes an alignment and an angle** (the user, 4 Nov). Align=world (east, as before),
+  mass (its longest edge) or cplane (the active view's CPlane, recorded when placed), then Angle
+  turns the hole further. A puncture placed earlier has neither, so it rebuilds exactly as before.
 - **Option ids do not change.** `edits.py` is now version 0.5, but option ids keep the key
   `edits/0.4.0`: every edit valid before replays to the same masses. `scripts/saved_projects.py`
   rebuilds every saved option and compares id and geometry with a record taken on the previous

@@ -41,9 +41,17 @@ const TOOLS: [string, string, string][] = [
   ['Rotate', 'Rotate: centre, then an angle or two points', 'M16 6a7 7 0 1 0 1 6 M16 2v4h-4'],
   ['Scale', 'Scale: plan scale about a point', 'M3 8V3h5 M3 3l6 6 M11 11h6v6h-6z'],
   ['Mirror', 'Mirror: about a line in plan', 'M10 2v16 M8 5L3 15h5z M12 5l5 10h-5z'],
+  ['Array', 'Array: copies in rows along x, y and up', 'M2 12h4v6H2z M8 12h4v6H8z M14 12h4v6h-4z M2 3h4v6H2z M8 3h4v6H8z M14 3h4v6h-4z'],
+  ['', '', ''],
+  ['Twist', 'Twist: turn objects about an axis, more toward its end', 'M6 18h8 M6 2h8 M6 18C6 12 14 8 14 2 M14 18C14 12 6 8 6 2'],
+  ['Bend', 'Bend: curve objects along a spine through a point', 'M3 17C3 9 9 3 17 3 M7 17C7 11 11 7 17 7'],
+  ['Taper', 'Taper: narrow or widen objects along an axis', 'M3 18h14L13 2H7z'],
+  ['Shear', 'Shear: slant objects along a line', 'M3 18h9l5-16H8z'],
   ['', '', ''],
   ['PushWall', 'PushWall: pick one wall or roof, then push or pull it (or Ctrl+Shift+click it)', 'M4 4h6v12H4z M10 10h7 M14 7l3 3-3 3'],
+  ['BooleanUnion', 'BooleanUnion: join touching masses into one', 'M3 3h11v5h3v9H6v-3H3z'],
   ['BooleanDifference', 'BooleanDifference: cut masses out of others', 'M3 3h11v11H3z M8 8h9v9H8z'],
+  ['BooleanSplit', 'BooleanSplit: split masses where others cross them, keeping both parts', 'M3 3h11v11H3z M8 8h9v9H8z M8 8h6v6H8z'],
   ['Delete', 'Delete the selection', 'M5 5l10 10 M15 5L5 15'],
   ['Lock', 'Lock the selection: rebuilds keep it exactly as it is', 'M5 9h10v8H5z M7 9V6a3 3 0 0 1 6 0v3'],
 ]
@@ -52,6 +60,7 @@ const VERB_ICON: Record<string, string> = {
   shift: 'M2 5h8v9H2z M10 8h8v9h-8z', rotate: 'M5 5h11v8H5z M6 15l9-11 4 3-9 11z', notch: 'M3 3h9v6h5v8H3z',
   carve: 'M3 8h6V3h8v14H3z', puncture: 'M3 3h14v14H3z M8 8h4v4H8z', taper: 'M2 18h16v-4h-3v-4h-3V6H9V3H6v15', array: 'M2 6h4v9H2z M8 6h4v9H8z M14 6h4v9h-4z',
 }
+const BOOK_DEFORM = TOOLS.filter(([cmd]) => cmd === 'Bend' || cmd === 'Twist')
 const GRID_SIZES = [0.25, 0.5, 1, 1.5, 3, 5]
 const SNAPS: SnapName[] = ['End', 'Mid', 'Cen', 'Quad', 'Vertex', 'Int', 'Perp', 'Near']
 const TABS: [ViewKind | null, string][] = [[null, '4 views'], ['perspective', 'Perspective'], ['top', 'Top'], ['front', 'Front'], ['right', 'Right']]
@@ -67,7 +76,7 @@ export function Viewport({ scene, masses, curves, floorToFloor, theme, verbs, se
   const [prompt, setPrompt] = useState<PromptView>({ text: 'Command', options: [], active: false })
   const [log, setLog] = useState<string[]>(['Type a command, or start typing anywhere. Enter or right-click repeats the last one.'])
   const [cursor, setCursor] = useState<[number, number, number] | null>(null)
-  const [state, setState] = useState<EngineState>({ grid: true, ortho: false, osnap: true, snaps: ['End', 'Mid', 'Cen', 'Int'], snapSize: 1, cplane: 'lot', plane: 'Lot Top', planar: true, maxed: null, walls: false })
+  const [state, setState] = useState<EngineState>({ grid: true, ortho: false, osnap: true, snaps: ['End', 'Mid', 'Cen', 'Int'], snapSize: 1, cplane: 'lot', plane: 'Lot Top', planar: false, maxed: null, walls: false })
   const [text, setText] = useState('')
   const [pick, setPick] = useState(0)
   const [past, setPast] = useState<string[]>([])
@@ -210,6 +219,13 @@ export function Viewport({ scene, masses, curves, floorToFloor, theme, verbs, se
               {I(VERB_ICON[v.name] ?? '')}<span>{v.name}</span>
             </button>
           ))}
+          {/* The book's Bend and Twist need sloped solids, so for now they run Rhino's commands.
+              Step 3 of v1.0.1 turns them into verbs of their own. */}
+          {BOOK_DEFORM.map(([cmd, tip, icon]) => (
+            <button key={cmd} type="button" title={tip} onClick={() => run(cmd)}>
+              {I(icon)}<span>{cmd.toLowerCase()}</span>
+            </button>
+          ))}
         </div>
       ) : null}
       <div className="vp-main">
@@ -237,8 +253,8 @@ export function Viewport({ scene, masses, curves, floorToFloor, theme, verbs, se
             <form onSubmit={(ev) => { ev.preventDefault(); submit() }}>
               <label className={prompt.active ? 'asking' : ''}>{prompt.text}
                 {prompt.options.map((o) => (
-                  <button key={o.name} type="button" className="vp-opt" title={`Change ${o.name}`} onClick={() => { eng.current?.chooseOption(o.name); input.current?.focus() }}>
-                    {o.value === '' ? o.name : <>{o.name}=<b>{o.value}</b></>}
+                  <button key={o.name} type="button" className="vp-opt" title={o.key === undefined ? `Change ${o.name}` : `Change ${o.name}: click, or type ${o.name[o.key].toUpperCase()} and press Enter`} onClick={() => { eng.current?.chooseOption(o.name); input.current?.focus() }}>
+                    {o.key === undefined ? o.name : <>{o.name.slice(0, o.key)}<u>{o.name[o.key]}</u>{o.name.slice(o.key + 1)}</>}{o.value === '' ? null : <>=<b>{o.value}</b></>}
                   </button>
                 ))}
                 <span className="colon">:</span>
