@@ -1,13 +1,23 @@
 # Multitude status
 
-**Updated:** 1 November 2026, by Claude (Claude Code, Opus 5.5).
+**Updated:** 4 November 2026, by Claude (Claude Code, Opus 5.5).
 **Branch:** `main` in the project's own git repo (local only, nothing pushed).
-**Deadline:** application on 31 October 2026. Scope is a convincing pilot, not a complete product.
-**Phase:** the user reviewed the workflow chart and agreed the plan. The app is now six pages by
-use case, with citywide site search, zoning from the Zoning Resolution, a Rhino-like viewport,
-spatial verbs, a weather file and a structure screen. On 30 Oct the modelling was rebuilt at the
-user's request: an option is now a recipe plus replayable edits, the viewport works through
-Rhino-style commands, and the look follows Rayon, with folding trays.
+**Phase:** v1.0.1. On 3 and 4 Nov the user reset priorities: how a design is produced comes first;
+climate and everything downstream is parked, and so is the Rhino plug-in. The plan has three layers:
+Rhino-exact modelling (primitives), verbs one level above it that behave like Rhino blocks, and a
+grammar that composes verbs to explore designs inside the lot and zoning envelope, without bias.
+*Operative Design* (Di Mari and Yoo) is the source for the verbs. Plan and the user's decisions:
+`docs/TASKS.md` MT-47 to MT-52 and `docs/DECISIONS.md` D23 onward.
+
+## v1.0.1 progress
+
+| Step | State | Evidence |
+|---|---|---|
+| 1. Rhino fidelity: Undo inside commands; curves as objects (Line, Polyline, Rectangle, Circle); ExtrudeCrv; a construction plane per view with CPlane (origin, 3Point, Elevation, Object, World, Lot, Previous); Planar toggle; Quad snap | done; needs the user's hands | `test_curves.py` (13); browser checks for Undo, curves and CPlanes; full browser check passes; every saved option rebuilds with the same id and geometry (`scripts/saved_projects.py`, 1,889 options) |
+| 2. Solids with Manifold, metrics on storey plates, Booleans, deformations, face push and pull | in progress | |
+| 3 to 6. Verb definitions, verbs as blocks, grammar, Explore mode | planned | |
+
+Open question for the user: Planar on (as Multitude always behaved) or off (Rhino's default).
 
 ## What exists and was checked
 
