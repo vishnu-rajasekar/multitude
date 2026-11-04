@@ -199,6 +199,17 @@ UX is what designers already know; verbs sit one level above it (D24 onward). Fi
   the active view's construction plane; ExtrudeCrv makes masses from closed flat curves and keeps
   the curves (Rhino's DeleteInput=No). Box still makes a mass directly, as in Rhino. Move, Copy,
   Rotate, Scale, Mirror and Delete act on curves; studies ignore them.
+- **Each view has its own construction plane.** Top and Perspective start in plan, Front and Right
+  upright, all lined up with the lot (or the world, from the status bar). The grid is drawn on each
+  view's own plane. CPlane acts on the active view: a point moves the origin; 3Point, Elevation,
+  Object (a face of a mass or a flat closed curve), World (Top, Front, Right), Lot and Previous.
+  Typed x,y,z are in the active view's plane; a leading w means world. Drawing commands use the
+  active plane; Box stays a plan box in the lot frame until masses can be solids (step 2). World
+  planes pass through the lot's centre rather than the data's origin, which is far away and means
+  nothing to a designer.
+- **Planar stays on for now.** Points picked without a snap after the first stay on a plane
+  through the last point (Rhino's Planar mode). Rhino starts with Planar off; Multitude always
+  behaved as if on. It is a toggle in the status bar; which default to keep is the user's call.
 - **Option ids do not change.** `edits.py` is now version 0.5, but option ids keep the key
   `edits/0.4.0`: every edit valid before replays to the same masses. `scripts/saved_projects.py`
   rebuilds every saved option and compares id and geometry with a record taken on the previous

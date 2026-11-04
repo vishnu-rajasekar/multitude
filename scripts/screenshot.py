@@ -148,6 +148,56 @@ def check_curves(page, url):
     print("curves are objects: Line, Polyline, Rectangle, Circle, ExtrudeCrv, SelCrv, Delete")
 
 
+def check_cplanes(page, url):
+    """v1.0.1, as in Rhino: each view has its own construction plane; drawing and typed points use
+    the active view's plane; CPlane Elevation, 3Point and Previous change it."""
+    pid = page.evaluate(
+        "async (lot) => (await fetch('/api/projects', {method: 'POST', headers: {'Content-Type':"
+        " 'application/json'}, body: JSON.stringify({name: 'cplanes', site_bbl: lot})})"
+        ".then((r) => r.json())).id", LOT)
+    page.goto(f"{url}?pid={pid}#design")
+    page.wait_for_selector(".vp-canvas", timeout=30000)
+    page.wait_for_timeout(1200)
+    cmd = page.locator("input.vp-cmd")
+    last_z = ("(p) => fetch(`/api/projects/${p}`).then((r) => r.json()).then((j) => {"
+              " const o = j.project.selected ? j.project.options[j.project.selected] : null;"
+              " const c = o?.curves.at(-1); return c ? [o.curves.length,"
+              " Math.min(...c.points.map((q) => q[2])), Math.max(...c.points.map((q) => q[2]))] : [0] })")
+
+    def typed(*words):
+        for t in words:
+            cmd.fill(t)
+            cmd.press("Enter")
+            page.wait_for_timeout(150)
+
+    def rect_z(n):
+        for _ in range(100):
+            r = page.evaluate(last_z, pid)
+            if r[0] == n:
+                return [round(r[1], 6), round(r[2], 6)]
+            page.wait_for_timeout(150)
+        raise AssertionError(f"curve {n} never arrived: {page.evaluate(last_z, pid)}")
+
+    def plane():
+        return page.locator(".vp-status button", has_text="CPlane:").inner_text()
+
+    typed("Top", "Rectangle", "0,0", "@6,4")
+    assert rect_z(1) == [0, 0], "Top view: the rectangle should lie flat at 0"
+    typed("Front", "Rectangle", "0,0", "@6,4")
+    assert rect_z(2) == [0, 4], "Front view: the rectangle should stand up 4 m"
+    assert "Front" in plane(), plane()
+    typed("Top", "CPlane", "Elevation", "3", "Rectangle", "0,0", "@5,5")
+    assert rect_z(3) == [3, 3], "CPlane Elevation 3: the rectangle should lie at 3 m"
+    assert "raised 3" in plane(), plane()
+    typed("CPlane", "Previous", "Rectangle", "0,0", "@5,5")
+    assert rect_z(4) == [0, 0], "CPlane Previous: back on the ground"
+    typed("CPlane", "3Point", "0,0", "10,0", "0,0,10", "Rectangle", "0,0", "@4,3")
+    assert rect_z(5) == [0, 3], "CPlane 3Point upright: the rectangle should stand 3 m"
+    assert "3Point" in plane(), plane()
+    typed("CPlane", "Lot", "4View")
+    print("construction planes per view: Top, Front, Elevation, Previous, 3Point, Lot")
+
+
 with sync_playwright() as p:
     b = p.chromium.launch(channel="chrome", headless=True,
                           args=["--use-angle=swiftshader", "--enable-unsafe-swiftshader"])
@@ -1163,6 +1213,7 @@ with sync_playwright() as p:
     assert not wrong, f"project A's edit used an option from elsewhere: {wrong}, B has {b_opts}"
     check_undo_inside_commands(page, url)
     check_curves(page, url)
+    check_cplanes(page, url)
     print("console errors:", errors or "none")
     assert not errors, errors
     b.close()
