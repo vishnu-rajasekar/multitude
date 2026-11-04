@@ -66,7 +66,7 @@ export function Viewport({ scene, masses, curves, floorToFloor, theme, verbs, se
   const [prompt, setPrompt] = useState<PromptView>({ text: 'Command', options: [], active: false })
   const [log, setLog] = useState<string[]>(['Type a command, or start typing anywhere. Enter or right-click repeats the last one.'])
   const [cursor, setCursor] = useState<[number, number, number] | null>(null)
-  const [state, setState] = useState<EngineState>({ grid: true, ortho: false, osnap: true, snaps: ['End', 'Mid', 'Cen', 'Int'], snapSize: 1, cplane: 'lot', maxed: null, walls: false })
+  const [state, setState] = useState<EngineState>({ grid: true, ortho: false, osnap: true, snaps: ['End', 'Mid', 'Cen', 'Int'], snapSize: 1, cplane: 'lot', plane: 'Lot Top', planar: true, maxed: null, walls: false })
   const [text, setText] = useState('')
   const [pick, setPick] = useState(0)
   const [past, setPast] = useState<string[]>([])
@@ -251,8 +251,9 @@ export function Viewport({ scene, masses, curves, floorToFloor, theme, verbs, se
           <span className="dim">Metres</span>
           <span className="coords">{cursor ? `${cursor[0].toFixed(2)}, ${cursor[1].toFixed(2)}, ${cursor[2].toFixed(2)}` : ''}</span>
           <span className="spacer" />
-          <button type="button" className={state.cplane === 'lot' ? 'on' : ''} title="Grid and parallel views lined up with the lot, or with the world"
-            onClick={() => run('CPlane')}>{state.cplane === 'lot' ? 'Plane: lot' : 'Plane: world'}</button>
+          <button type="button" className={state.cplane === 'lot' ? 'on' : ''} title={`Active view's construction plane: ${state.plane}. Click to line every view up with the ${state.cplane === 'lot' ? 'world' : 'lot'}; type CPlane for more`}
+            onClick={() => run(`CPlane ${state.cplane === 'lot' ? 'World' : 'Lot'}`)}>CPlane: {state.plane}</button>
+          <button type="button" className={state.planar ? 'on' : ''} title="Planar: points without a snap stay on a plane through the last point" onClick={() => run('Planar')}>Planar</button>
           <span className="vp-gridmenu">
             <button type="button" className={state.grid ? 'on' : ''} title="Grid snap (F9)" onClick={() => run('Grid')}>Grid snap</button>
             <button type="button" className="size" title="Grid size" aria-label="Grid size" aria-expanded={gridMenu} onClick={() => setGridMenu(!gridMenu)}>{state.snapSize} m ▾</button>

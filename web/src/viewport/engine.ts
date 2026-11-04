@@ -45,7 +45,7 @@ export interface PromptView { text: string; options: PromptOption[]; active: boo
 export type SnapName = 'End' | 'Mid' | 'Cen' | 'Quad' | 'Int' | 'Perp' | 'Near'
 export interface EngineState {
   grid: boolean; ortho: boolean; osnap: boolean; snaps: SnapName[]; snapSize: number
-  cplane: 'lot' | 'world'; maxed: ViewKind | null; walls: boolean
+  cplane: 'lot' | 'world'; plane: string; planar: boolean; maxed: ViewKind | null; walls: boolean
 }
 export interface Callbacks {
   onSelect: (ids: string[]) => void
@@ -67,18 +67,25 @@ export interface Callbacks {
 export type ViewKind = 'top' | 'front' | 'right' | 'perspective'
 interface ViewPose { position: THREE.Vector3; up: THREE.Vector3; target: THREE.Vector3; zoom: number }
 
+/** A construction plane: origin and two axes in world metres; the normal is x cross y. */
+interface CPlane { name: string; o: THREE.Vector3; x: THREE.Vector3; y: THREE.Vector3 }
+
 interface View {
   kind: ViewKind
   title: string
   camera: THREE.PerspectiveCamera | THREE.OrthographicCamera
   rect: { x: number; y: number; w: number; h: number }
   target: THREE.Vector3
+  // Each view has its own construction plane, as in Rhino. Null: the standard plane for its kind
+  // (Top and Perspective in plan, Front and Right upright), lined up with the lot or the world.
+  cp: CPlane | null
+  cpPrev: CPlane[]
 }
 
 // What a command asks for next, and what it gets back.
 interface Ask {
   prompt: string
-  want: 'point' | 'height' | 'pick' | 'enter'
+  want: 'point' | 'height' | 'pick' | 'enter' | 'face'
   from?: THREE.Vector3 // rubber band start, Ortho and typed @ are relative to this
   elev?: number // height of the plane points are picked on
   options?: PromptOption[]
@@ -95,6 +102,7 @@ type Answer =
   | { t: 'text'; s: string }
   | { t: 'option'; name: string; value: string }
   | { t: 'enter' }
+  | { t: 'face'; o: THREE.Vector3; x: THREE.Vector3; y: THREE.Vector3; name: string }
 type Flow = Generator<Ask, void, Answer>
 
 const THEMES = {
@@ -145,7 +153,8 @@ export const COMMANDS: [string, string][] = [
   ['Top', 'Maximise the Top view'], ['Front', 'Maximise the Front view'], ['Right', 'Maximise the Right view'], ['Perspective', 'Maximise Perspective'],
   ['4View', 'Back to four views'], ['Undo', 'Step back'], ['Redo', 'Step forward'],
   ['Grid', 'Grid snap on or off (F9)'], ['SnapSize', 'Grid size in metres'], ['Ortho', 'Ortho on or off (F8)'], ['Osnap', 'Object snap on or off (F3)'],
-  ['CPlane', 'Line the grid up with the lot, or with the world'],
+  ['CPlane', 'Construction plane of the active view: origin, 3Point, Elevation, Object, World, Lot, Previous'],
+  ['Planar', 'Points without a snap stay on a plane through the last point (on or off)'],
   ['UndoView', 'Back to the previous view (Home)'], ['RedoView', 'Forward again (End)'], ['Distance', 'Measure between two points'], ['Area', 'Plan area of the selection'], ['What', 'Describe the selection'],
   ['Help', 'List the commands'],
 ]
@@ -265,6 +274,10 @@ export class Engine {
   private cpAngle = 0
   private cpOrigin = new THREE.Vector3()
   private cpMode: 'lot' | 'world' = 'lot'
+  // Points picked without a snap after the first stay on a plane through the last point, parallel
+  // to the construction plane (Rhino's Planar mode). On, as Multitude always behaved; Rhino starts
+  // with it off. Kept on until the designer says which they want.
+  private planar = true
   private theme: Theme = 'dark'
   private ghostTicket = 0
   private ghostTimer = 0
@@ -632,22 +645,64 @@ export class Engine {
   private get cpX() { return new THREE.Vector3(Math.cos(this.cpAngle), Math.sin(this.cpAngle), 0) }
   private get cpY() { return new THREE.Vector3(-Math.sin(this.cpAngle), Math.cos(this.cpAngle), 0) }
 
-  /** World to construction plane. */
-  toCP(p: THREE.Vector3): THREE.Vector3 {
+  /** World to the plan frame lined up with the lot (or the world): masses are drawn in it. */
+  private toBase(p: THREE.Vector3): THREE.Vector3 {
     const d = p.clone().sub(this.cpOrigin)
     return new THREE.Vector3(d.dot(this.cpX), d.dot(this.cpY), p.z)
   }
 
-  fromCP(x: number, y: number, z = 0): THREE.Vector3 {
+  private fromBase(x: number, y: number, z = 0): THREE.Vector3 {
     return this.cpOrigin.clone().add(this.cpX.multiplyScalar(x)).add(this.cpY.multiplyScalar(y)).setZ(z)
+  }
+
+  /** The standard plane of a view, from the lot (or world) frame. */
+  private stdCP(kind: ViewKind, frame?: { o: THREE.Vector3; x: THREE.Vector3; y: THREE.Vector3; name: string }): CPlane {
+    const f = frame ?? { o: this.cpOrigin.clone(), x: this.cpX, y: this.cpY, name: this.cpMode === 'lot' ? 'Lot' : 'World' }
+    const up = new THREE.Vector3(0, 0, 1)
+    if (kind === 'front') return { name: `${f.name} Front`, o: f.o.clone(), x: f.x.clone(), y: up }
+    if (kind === 'right') return { name: `${f.name} Right`, o: f.o.clone(), x: f.y.clone(), y: up }
+    return { name: `${f.name} Top`, o: f.o.clone(), x: f.x.clone(), y: f.y.clone() }
+  }
+
+  private cpOf(v: View | null): CPlane {
+    const k = v ?? this.views[1]
+    return k.cp ?? this.stdCP(k.kind)
+  }
+
+  private static normal(cp: CPlane) { return cp.x.clone().cross(cp.y).normalize() }
+  private static flat(cp: CPlane) { return Math.abs(Engine.normal(cp).z) > 1 - 1e-9 }
+
+  /** World to the active view's construction plane: x and y on it, z along its normal. */
+  toCP(p: THREE.Vector3): THREE.Vector3 {
+    const cp = this.cpOf(this.active)
+    const d = p.clone().sub(cp.o)
+    return new THREE.Vector3(d.dot(cp.x), d.dot(cp.y), d.dot(Engine.normal(cp)))
+  }
+
+  fromCP(x: number, y: number, z = 0): THREE.Vector3 {
+    const cp = this.cpOf(this.active)
+    return cp.o.clone().add(cp.x.clone().multiplyScalar(x)).add(cp.y.clone().multiplyScalar(y)).add(Engine.normal(cp).multiplyScalar(z))
   }
 
   /** Line the grid and the parallel views up with the lot's longest side, or with the world.
    * New York lots are rarely square to north, so a world grid would be useless for snapping. */
   setCPlane(mode: 'lot' | 'world') {
     this.cpMode = mode
-    this.cpAngle = 0
-    this.cpOrigin.set(0, 0, 0)
+    const f = this.frameFor(mode)
+    this.cpAngle = f.angle
+    this.cpOrigin.copy(f.o)
+    for (const v of this.views) { if (v.cp) { v.cpPrev.push(v.cp); v.cp = null } }
+    this.placeGrid()
+    for (const v of this.views) if (v.kind !== 'perspective') this.placeCamera(v)
+    this.buildGumball()
+    this.pushState()
+    this.dirty = true
+  }
+
+  /** The plan frame for a mode. Lot: x along the lot's longest side (kept within 45 degrees of east),
+   * origin at the lot corner nearest the south-west in those axes, so x,y count into the lot. World:
+   * world axes, origin at the lot's centre rounded to the metre. */
+  private frameFor(mode: 'lot' | 'world'): { angle: number; o: THREE.Vector3 } {
     const r = this.siteRing
     if (mode === 'lot' && r.length > 1) {
       let best = 0, bi = 0
@@ -656,24 +711,32 @@ export class Engine {
         if (L > best) { best = L; bi = i }
       }
       let a = Math.atan2(r[bi + 1][1] - r[bi][1], r[bi + 1][0] - r[bi][0])
-      // Keep the plane within 45 degrees of world, so x stays roughly east.
       while (a > Math.PI / 4) a -= Math.PI / 2
       while (a <= -Math.PI / 4) a += Math.PI / 2
-      this.cpAngle = a
-      // Origin at the lot corner nearest the south-west in the new axes, so x,y count into the lot.
       const ca = Math.cos(a), sa = Math.sin(a)
       let minU = Infinity, minV = Infinity
       for (const [x, y] of r) { minU = Math.min(minU, x * ca + y * sa); minV = Math.min(minV, -x * sa + y * ca) }
-      this.cpOrigin.set(minU * ca - minV * sa, minU * sa + minV * ca, 0)
-    } else if (r.length) {
-      const c = this.ringCentre(r)
-      this.cpOrigin.set(Math.round(c.x), Math.round(c.y), 0)
+      return { angle: a, o: new THREE.Vector3(minU * ca - minV * sa, minU * sa + minV * ca, 0) }
     }
-    this.placeGrid()
-    for (const v of this.views) if (v.kind !== 'perspective') this.placeCamera(v)
-    this.buildGumball()
+    if (r.length) { const c = this.ringCentre(r); return { angle: 0, o: new THREE.Vector3(Math.round(c.x), Math.round(c.y), 0) } }
+    return { angle: 0, o: new THREE.Vector3() }
+  }
+
+  /** The lot's own frame, whatever the status bar's mode. */
+  private lotFrame() {
+    const f = this.frameFor('lot')
+    return { o: f.o, x: new THREE.Vector3(Math.cos(f.angle), Math.sin(f.angle), 0), y: new THREE.Vector3(-Math.sin(f.angle), Math.cos(f.angle), 0), name: 'Lot' }
+  }
+
+  /** Set the active view's plane, as Rhino's CPlane does, keeping the old one for Previous. */
+  private setViewCP(v: View, cp: CPlane | null) {
+    v.cpPrev.push(this.cpOf(v))
+    if (v.cpPrev.length > 20) v.cpPrev.shift()
+    v.cp = cp
+    this.snapCache = null
     this.pushState()
     this.dirty = true
+    this.cb.onLog(`Construction plane of ${v.title}: ${this.cpOf(v).name}`)
   }
 
   setSnapSize(s: number) {
@@ -691,7 +754,7 @@ export class Engine {
   }
 
   private pushState() {
-    this.cb.onState({ grid: this.gridSnap, ortho: this.ortho, osnap: this.osnap, snaps: [...this.snaps], snapSize: this.snapSize, cplane: this.cpMode, maxed: this.maxed, walls: !!this.sub })
+    this.cb.onState({ grid: this.gridSnap, ortho: this.ortho, osnap: this.osnap, snaps: [...this.snaps], snapSize: this.snapSize, cplane: this.cpMode, plane: this.cpOf(this.active).name, planar: this.planar, maxed: this.maxed, walls: !!this.sub })
   }
 
   toggleSnap(name: SnapName) {
@@ -708,7 +771,7 @@ export class Engine {
       camera.layers.disableAll()
       camera.layers.enable(LAYER_ALL)
       camera.layers.enable(kind === 'perspective' ? LAYER_SHADED : LAYER_WIRE)
-      return { kind, title, camera, rect: { x: 0, y: 0, w: 1, h: 1 }, target: new THREE.Vector3() }
+      return { kind, title, camera, rect: { x: 0, y: 0, w: 1, h: 1 }, target: new THREE.Vector3(), cp: null, cpPrev: [] }
     }
     this.views = [mk('top', 'Top'), mk('perspective', 'Perspective'), mk('front', 'Front'), mk('right', 'Right')]
     for (const v of this.views) {
@@ -869,6 +932,10 @@ export class Engine {
       this.snapMarker.scale.setScalar(this.pxSize(v, this.snapMarker.position) * 7)
       // Fine lines that would blur together at this zoom are left out for this view.
       if (this.gridMinor) this.gridMinor.visible = Math.max(this.snapSize, 1) / this.pxSize(v, v.target) >= 5
+      const cp = this.cpOf(v)
+      this.gridGroup.matrixAutoUpdate = false
+      this.gridGroup.matrix.makeBasis(cp.x, cp.y, Engine.normal(cp)).setPosition(cp.o)
+      this.gridGroup.updateMatrixWorld(true)
       // Perspective fades into the background with distance, so far grid lines do not shimmer.
       if (v.kind === 'perspective') {
         const d = v.camera.position.distanceTo(v.target)
@@ -1181,43 +1248,46 @@ export class Engine {
     return best ? { p: best.clone(), label } : null
   }
 
-  /** The point the cursor means: object snap first, then the plane with Ortho, grid and any typed
-   * distance or angle. */
+  /** The point the cursor means: object snap first, then the view's construction plane with Ortho,
+   * grid and any typed distance or angle. After the first point, with Planar on, the plane passes
+   * through the last point; a command can also fix the height of a flat plane (elev). */
   private pointAt(v: View, x: number, y: number, a: Ask | null): { p: THREE.Vector3; label: string } | null {
     const from = a?.from
-    const elev = a?.elev ?? from?.z ?? 0
+    const cp = this.cpOf(v)
+    const n = Engine.normal(cp)
     const r = this.ray(v, x, y)
-    let plane = new THREE.Plane(new THREE.Vector3(0, 0, 1), -elev)
-    const anchor = from ?? this.fromCP(0, 0, 0)
-    if (v.kind === 'front') plane = new THREE.Plane().setFromNormalAndCoplanarPoint(this.cpY, anchor)
-    if (v.kind === 'right') plane = new THREE.Plane().setFromNormalAndCoplanarPoint(this.cpX, anchor)
-    const p = r.ray.intersectPlane(plane, new THREE.Vector3())
-    if (!p || p.distanceTo(v.camera.position) > 3000) return null
+    let anchor = cp.o.clone()
+    if (Engine.flat(cp) && (a?.elev !== undefined || (from && this.planar))) anchor.z = a?.elev ?? from!.z
+    else if (from && this.planar) anchor = from.clone()
+    const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(n, anchor)
+    let p = r.ray.intersectPlane(plane, new THREE.Vector3())
+    // Looking along the plane (an upright plane seen from the top), use the plane through the view's
+    // own target facing the camera instead, so a point can still be picked.
+    if (!p || p.distanceTo(v.camera.position) > 3000) {
+      const facing = new THREE.Plane().setFromNormalAndCoplanarPoint(v.camera.getWorldDirection(new THREE.Vector3()), from ?? anchor)
+      p = r.ray.intersectPlane(facing, new THREE.Vector3())
+      if (!p || p.distanceTo(v.camera.position) > 3000) return null
+    }
     if (this.osnap && !a?.bare && a) {
       const s = this.objectSnap(v, x, y, from)
       if (s) return this.applyLock(s.p, from, s.label)
     }
     let label = ''
     if (!a?.bare) {
-      const cp = this.toCP(p)
+      const local = (q: THREE.Vector3) => { const d = q.clone().sub(cp.o); return new THREE.Vector3(d.dot(cp.x), d.dot(cp.y), d.dot(n)) }
+      const q = local(p)
       if (from && (this.ortho !== this.shift)) {
-        const f = this.toCP(from)
-        if (v.kind === 'top' || v.kind === 'perspective') {
-          if (Math.abs(cp.x - f.x) > Math.abs(cp.y - f.y)) cp.y = f.y
-          else cp.x = f.x
-        } else if (Math.abs(p.z - from.z) > Math.hypot(cp.x - f.x, cp.y - f.y)) { cp.x = f.x; cp.y = f.y }
-        else cp.z = f.z
+        const f = local(from)
+        if (Math.abs(q.x - f.x) > Math.abs(q.y - f.y)) q.y = f.y
+        else q.x = f.x
       }
       if (this.gridSnap) {
-        const s = this.snapSize
-        // In a vertical view only the height is free; the other axis stays on the plane.
-        if (v.kind !== 'right') cp.x = Math.round(cp.x / s) * s
-        if (v.kind !== 'front') cp.y = Math.round(cp.y / s) * s
-        cp.z = Math.round(cp.z / s) * s
+        const g = this.snapSize
+        q.x = Math.round(q.x / g) * g
+        q.y = Math.round(q.y / g) * g
         label = 'grid'
       }
-      const w = this.fromCP(cp.x, cp.y, cp.z)
-      p.copy(w)
+      p = cp.o.clone().add(cp.x.clone().multiplyScalar(q.x)).add(cp.y.clone().multiplyScalar(q.y)).add(n.clone().multiplyScalar(q.z))
     }
     return this.applyLock(p, from, label)
   }
@@ -1273,7 +1343,7 @@ export class Engine {
     const { x, y } = this.local(e)
     const v = this.viewAt(x, y)
     if (!v) return
-    if (this.active !== v) { this.active = v; this.layout() }
+    if (this.active !== v) { this.active = v; this.layout(); this.pushState() }
     this.shift = e.shiftKey
     this.lastXY = [x, y]
     this.renderer.domElement.setPointerCapture(e.pointerId)
@@ -1285,6 +1355,12 @@ export class Engine {
       return
     }
     const a = this.ask
+    if (a?.want === 'face') {
+      const f = this.planeAt(v, x, y)
+      if (f) this.answer({ t: 'face', ...f })
+      else this.cb.onLog('Click a face of a mass, or a flat closed curve')
+      return
+    }
     if (a && a.want !== 'pick' && a.want !== 'enter') {
       if (a.want === 'height') {
         const h = this.heightAt(v, x, y, a.base!)
@@ -1971,11 +2047,14 @@ export class Engine {
         return true
       }
       case 'cplane': {
-        const m = (args[0] ?? (this.cpMode === 'lot' ? 'world' : 'lot')).toLowerCase()
+        if (!args.length) { this.startFlow(() => this.flowCPlane(), 'CPlane'); return true }
+        // CPlane Lot or CPlane World, typed or from the status bar: every view's standard plane.
+        const m = args[0].toLowerCase()
         this.setCPlane(m === 'world' ? 'world' : 'lot')
-        this.cb.onLog(`Construction plane: ${this.cpMode === 'lot' ? 'lined up with the lot' : 'world'}`)
+        this.cb.onLog(`Construction planes: ${this.cpMode === 'lot' ? 'lined up with the lot' : 'world'}`)
         return true
       }
+      case 'planar': this.planar = !this.planar; this.cb.onLog(`Planar ${this.planar ? 'on' : 'off'}`); this.pushState(); return true
       case 'area': {
         const a = sel().reduce((s, m) => s + planArea(m), 0)
         const f = sel().reduce((s, m) => s + planArea(m) * m.floors, 0)
@@ -2055,14 +2134,18 @@ export class Engine {
     if (!m) return null
     const x = Number(m[3]), y = Number(m[4])
     const z = m[5] !== undefined ? Number(m[5]) : null
+    const cp = this.cpOf(this.active)
     if (m[2]) {
       const from = a.from
       if (!from) return null
-      const d = m[1] ? new THREE.Vector3(x, y, 0) : this.cpX.multiplyScalar(x).add(this.cpY.multiplyScalar(y))
-      return from.clone().add(d).setZ(from.z + (z ?? 0))
+      if (m[1]) return from.clone().add(new THREE.Vector3(x, y, z ?? 0))
+      return from.clone().add(cp.x.clone().multiplyScalar(x)).add(cp.y.clone().multiplyScalar(y)).add(Engine.normal(cp).multiplyScalar(z ?? 0))
     }
-    const el = z ?? a.elev ?? a.from?.z ?? 0
-    return m[1] ? new THREE.Vector3(x, y, el) : this.fromCP(x, y, el)
+    if (m[1]) return new THREE.Vector3(x, y, z ?? a.elev ?? a.from?.z ?? 0)
+    const p = this.fromCP(x, y, z ?? 0)
+    // On a flat plane without a typed z, the point keeps the command's height, as a click would.
+    if (z === null && Engine.flat(cp)) p.z = a.elev ?? (this.planar ? a.from?.z : undefined) ?? cp.o.z
+    return p
   }
 
   // ---------------------------------------------------------------- command flows
@@ -2163,8 +2246,8 @@ export class Engine {
     if (a.t !== 'point') return
     const p0 = a.p
     const ring = (q: THREE.Vector3): Ring => {
-      const u = this.toCP(p0), w = this.toCP(q)
-      const c = (x: number, y: number): [number, number] => { const k = this.fromCP(x, y); return [k.x, k.y] }
+      const u = this.toBase(p0), w = this.toBase(q)
+      const c = (x: number, y: number): [number, number] => { const k = this.fromBase(x, y); return [k.x, k.y] }
       return [c(u.x, u.y), c(w.x, u.y), c(w.x, w.y), c(u.x, w.y), c(u.x, u.y)]
     }
     const b: Answer = yield { prompt: 'Other corner, or @dx,dy', want: 'point', from: p0, hover: (q) => { if (q) this.draftRing(ring(q), p0.z) } }
@@ -2175,10 +2258,8 @@ export class Engine {
   /** The plane a curve is drawn on: the active view's construction plane, as in Rhino. Top and
    * Perspective draw in plan; Front and Right draw upright. */
   private drawPlane(): { u: THREE.Vector3; v: THREE.Vector3; flat: boolean } {
-    const k = this.active?.kind
-    if (k === 'front') return { u: this.cpX.clone(), v: new THREE.Vector3(0, 0, 1), flat: false }
-    if (k === 'right') return { u: this.cpY.clone(), v: new THREE.Vector3(0, 0, 1), flat: false }
-    return { u: this.cpX.clone(), v: this.cpY.clone(), flat: true }
+    const cp = this.cpOf(this.active)
+    return { u: cp.x.clone(), v: cp.y.clone(), flat: Engine.flat(cp) }
   }
 
   private draftLine(pts: THREE.Vector3[], closed = false) {
@@ -2264,6 +2345,85 @@ export class Engine {
     const r = b.t === 'number' ? b.v : b.t === 'point' ? radiusTo(b.p) : 0
     if (r <= 0) return
     this.addCurve(around(r), true, flat ? [c.x, c.y, c.z, r] : undefined)
+  }
+
+  /** A plane from what is under the cursor: a face of a mass, or a flat closed curve. */
+  private planeAt(v: View, x: number, y: number): { o: THREE.Vector3; x: THREE.Vector3; y: THREE.Vector3; name: string } | null {
+    const cid = this.pickCurve(v, x, y)
+    const c = cid ? this.curves.find((k) => k.id === cid) : null
+    if (c && c.closed && c.points.length >= 3) {
+      const pts = c.points.map((q) => new THREE.Vector3(q[0], q[1], q[2]))
+      const o = pts[0]
+      for (let i = 1; i < pts.length; i++) for (let j = i + 1; j < pts.length; j++) {
+        const a = pts[i].clone().sub(o), b = pts[j].clone().sub(o)
+        const n = a.clone().cross(b)
+        if (n.length() < 1e-6) continue
+        if (pts.some((q) => Math.abs(q.clone().sub(o).dot(n.clone().normalize())) > 1e-6)) return null
+        const ax = a.normalize()
+        return { o, x: ax, y: n.normalize().cross(ax).normalize(), name: 'Object' }
+      }
+    }
+    const f = this.pickFace(v, x, y)
+    if (!f) return null
+    if (f.kind === 'top') return { o: f.mid, x: this.cpX, y: this.cpY, name: 'Object' }
+    const ax = f.b.clone().setZ(f.a.z).sub(f.a).normalize()
+    return { o: f.a.clone(), x: ax, y: new THREE.Vector3(0, 0, 1), name: 'Object' }
+  }
+
+  /** CPlane, as in Rhino: the active view's construction plane. A point moves its origin; the
+   * options make a new plane from three points, raise it, take it from a face or a flat curve, put
+   * it back to the world or the lot, or go back to the one before. */
+  private *flowCPlane(): Flow {
+    const v = this.active ?? this.views[1]
+    const acts = ['3Point', 'Elevation', 'Object', 'World', 'Lot', 'Previous']
+    const a: Answer = yield {
+      prompt: `CPlane origin of ${v.title}`, want: 'point',
+      options: acts.map((name) => ({ name, value: '' })), optionKinds: Object.fromEntries(acts.map((k) => [k, ['go']])),
+    }
+    const cur = this.cpOf(v)
+    if (a.t === 'point') { this.setViewCP(v, { ...cur, name: cur.name.includes('origin') ? cur.name : `${cur.name}, origin moved`, o: a.p }); return }
+    if (a.t !== 'option') return
+    if (a.name === 'Previous') {
+      const prev = v.cpPrev.pop()
+      if (!prev) { this.cb.onLog('No previous construction plane'); return }
+      v.cp = prev
+      this.snapCache = null; this.pushState(); this.dirty = true
+      this.cb.onLog(`Construction plane of ${v.title}: ${prev.name}`)
+      return
+    }
+    if (a.name === 'Lot') { this.setViewCP(v, this.stdCP(v.kind, this.lotFrame())); return }
+    if (a.name === 'World') {
+      const w: Answer = yield { prompt: 'World plane', want: 'enter', options: ['Top', 'Front', 'Right'].map((name) => ({ name, value: '' })), optionKinds: { Top: ['go'], Front: ['go'], Right: ['go'] } }
+      if (w.t !== 'option') return
+      const r = this.siteRing.length ? this.ringCentre(this.siteRing) : new THREE.Vector3()
+      const frame = { o: new THREE.Vector3(Math.round(r.x), Math.round(r.y), 0), x: new THREE.Vector3(1, 0, 0), y: new THREE.Vector3(0, 1, 0), name: 'World' }
+      this.setViewCP(v, this.stdCP(w.name.toLowerCase() as ViewKind, frame))
+      return
+    }
+    if (a.name === 'Elevation') {
+      const e: Answer = yield { prompt: 'Elevation, along the plane\'s normal', want: 'enter', accept: 'number' }
+      if (e.t !== 'number') return
+      this.setViewCP(v, { ...cur, name: `${cur.name}, raised ${e.v} m`, o: cur.o.clone().add(Engine.normal(cur).multiplyScalar(e.v)) })
+      return
+    }
+    if (a.name === 'Object') {
+      const f: Answer = yield { prompt: 'Click a face of a mass, or a flat closed curve', want: 'face' }
+      if (f.t === 'face') this.setViewCP(v, { name: 'Object', o: f.o, x: f.x, y: f.y })
+      return
+    }
+    // 3Point: origin, a point on the x axis, a point on the plane's positive y side.
+    const o: Answer = yield { prompt: 'CPlane origin', want: 'point' }
+    if (o.t !== 'point') return
+    const xa: Answer = yield { prompt: 'X axis direction', want: 'point', from: o.p, hover: (q) => { if (q) this.draftLine([o.p, q]) } }
+    if (xa.t !== 'point' || xa.p.distanceTo(o.p) < 1e-6) { this.clearDraft(); return }
+    const ax = xa.p.clone().sub(o.p).normalize()
+    const ya: Answer = yield { prompt: 'Orientation of the plane: a point on its y side', want: 'point', from: o.p, hover: (q) => { if (q) this.draftLine([xa.p, o.p, q]) } }
+    this.clearDraft()
+    if (ya.t !== 'point') return
+    const d = ya.p.clone().sub(o.p)
+    const ay = d.sub(ax.clone().multiplyScalar(d.dot(ax)))
+    if (ay.length() < 1e-6) { this.cb.onLog('The three points are in a line'); return }
+    this.setViewCP(v, { name: '3Point', o: o.p.clone(), x: ax, y: ay.normalize() })
   }
 
   /** ExtrudeCrv, as in Rhino: pick closed curves, then the extrusion distance. Masses rise in whole
