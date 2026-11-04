@@ -24,6 +24,7 @@ from . import zoning as zoning_mod
 from .contracts import (
     Brief,
     Check,
+    Curve,
     Declared,
     DesignOption,
     DesignParams,
@@ -207,6 +208,13 @@ def _base_of(parent: DesignOption | None) -> list[Mass]:
     return parent.base_masses or ([] if parent.edits else parent.masses)
 
 
+def _base_curves_of(parent: DesignOption | None) -> list[Curve]:
+    """The curves a hand-made option's edits start from (v1.0.1), found as _base_of finds masses."""
+    if parent is None or parent.family != "manual":
+        return []
+    return parent.base_curves or ([] if parent.edits else parent.curves)
+
+
 def project_snapshot(pid: str) -> Project:
     """A project to read while edits may be saving. Saved options are replaced, never changed, so
     copying the lists around them is enough. Only the copying holds the lock, so a long read does
@@ -220,7 +228,7 @@ def project_snapshot(pid: str) -> Project:
 
 def _start_of(p: Project, params: DesignParams, parent: DesignOption | None,
               edits: list[Edit] | None, locks: list[str] | None
-              ) -> tuple[list[Mass], list[Edit] | None]:
+              ) -> tuple[list[Mass], list[Curve], list[Edit] | None]:
     """What a new option starts from, and the edits to play on it.
 
     Setting a recipe aside (Draw) keeps the massing on show: what the edits played on, locks
@@ -231,7 +239,7 @@ def _start_of(p: Project, params: DesignParams, parent: DesignOption | None,
     needs an option whose own start can no longer be rebuilt, and is the one case where generating
     again would not keep a drawing."""
     if params.family != "manual" or parent is None or parent.family == "manual":
-        return _base_of(parent), edits
+        return _base_of(parent), _base_curves_of(parent), edits
     site = site_polygon(p.site_bbl)
     above = p.options.get(parent.parent_id) if parent.parent_id else None
     made = edits_mod.recipe_base(p.site_bbl, site, p.brief, p.zoning, parent.params, parent.edits,
@@ -240,8 +248,8 @@ def _start_of(p: Project, params: DesignParams, parent: DesignOption | None,
                               made)
     if (trial.geometry_hash == parent.geometry_hash or (edits or []) != parent.edits
             or not geometry_current(p, parent)):
-        return made, edits
-    return list(parent.masses), []
+        return made, [], edits
+    return list(parent.masses), list(parent.curves), []
 
 
 def _store(p: Project, opt: DesignOption, parent: DesignOption | None, note: str,
@@ -276,9 +284,9 @@ def generate_option(pid: str, params: DesignParams, locks: list[str] | None = No
         parent = p.options.get(parent_id) if parent_id else None
         if parent_id and parent is None:
             raise KeyError(parent_id)
-        base, edits = _start_of(p, params, parent, edits, locks)
+        base, base_curves, edits = _start_of(p, params, parent, edits, locks)
         opt = edits_mod.compose(p.site_bbl, site_polygon(p.site_bbl), p.brief, p.zoning, params,
-                                edits, locks, parent, base)
+                                edits, locks, parent, base, base_curves)
         info = _store(p, opt, parent, f"Built {opt.id} ({params.family}) from "
                       f"{parent_id or 'scratch'} with {len(opt.edits)} edit(s)", defer)
         return opt, info
@@ -291,9 +299,11 @@ def preview_option(pid: str, params: DesignParams, locks: list[str] | None = Non
     p = get(pid)
     parent = p.options.get(parent_id) if parent_id else None
     site = site_polygon(p.site_bbl)
-    base, edits = _start_of(p, params, parent, edits, locks)
-    opt = edits_mod.compose(p.site_bbl, site, p.brief, p.zoning, params, edits, locks, parent, base)
+    base, base_curves, edits = _start_of(p, params, parent, edits, locks)
+    opt = edits_mod.compose(p.site_bbl, site, p.brief, p.zoning, params, edits, locks, parent, base,
+                            base_curves)
     out: dict = {"masses": [m.model_dump() for m in opt.masses],
+                 "curves": [c.model_dump() for c in opt.curves],
                  "generated": opt.generated,
                  "trace": [t.model_dump() for t in opt.trace]}
     if with_metrics:
@@ -318,7 +328,7 @@ def add_edit(pid: str, oid: str | None, edit: Edit, locks: list[str] | None = No
         params = base.params if base else DesignParams(family="manual")
         all_edits = [*(base.edits if base else []), edit]
         opt = edits_mod.compose(p.site_bbl, site_polygon(p.site_bbl), p.brief, p.zoning, params,
-                                all_edits, held, base, _base_of(base))
+                                all_edits, held, base, _base_of(base), _base_curves_of(base))
         last = next((t for t in reversed(opt.trace) if t.params.get("edit") == edit.id), None)
         if last is None or not last.applied:
             raise edits_mod.EditError((last.reason if last else "The edit did not run.")
@@ -403,6 +413,8 @@ def manual_option(pid: str, masses: list[Mass], parent_id: str | None = None,
                        family="manual", params=DesignParams(family="manual"), locks=locks,
                        method_version=MANUAL_VERSION, masses=clean, geometry_hash=gh,
                        generated=bool(clean), base_masses=clean,
+                       curves=list(parent.curves) if parent else [],
+                       base_curves=list(parent.curves) if parent else [],
                        trace=[op or OperationRecord(op="manual_edit", params={"masses": len(clean)},
                                                     applied=bool(clean),
                                                     reason=note or "Edited by hand in the viewport",
@@ -491,7 +503,8 @@ def geometry_current(p: Project, opt: DesignOption) -> bool:
         return all(m.locked or abs(m.height_m - m.floors * ftf) < 1e-3 for m in opt.masses)
     parent = p.options.get(opt.parent_id) if opt.parent_id else None
     return opt.id == edits_mod.option_key(p.site_bbl, opt.params, p.brief, p.zoning, opt.edits,
-                                          opt.locks, parent, opt.base_masses)
+                                          opt.locks, parent, opt.base_masses, None,
+                                          opt.base_curves)
 
 
 def freshness_of(p: Project, oid: str) -> dict[str, str]:

@@ -9,7 +9,7 @@ import type { Study } from '../study'
 import { CheckRow, Chip, Seg, SidePanel, Sides, Tray } from '../ui'
 import { Viewport } from '../viewport/Viewport'
 import { planArea } from '../viewport/edit-local'
-import type { SceneData, Theme, VMass } from '../viewport/engine'
+import type { SceneData, Theme, VCurve, VMass } from '../viewport/engine'
 import { EditList } from './EditList'
 import { Empty } from './RulesPage'
 
@@ -43,6 +43,7 @@ export function DesignPage({ s, theme }: { s: Study; theme: Theme }) {
     void resync
     return (draft?.masses ?? s.view?.option.masses ?? []).map((m) => ({ ...m, locked: s.locks.includes(m.id) }))
   }, [s.view, s.locks, draft, resync])
+  const curves = useMemo(() => { void resync; return (s.view?.option.curves ?? []) as VCurve[] }, [s.view, resync])
   const { setSelectedMass, pid, locks, view, params } = s
   const onSelect = useCallback((ids: string[]) => { setSel(ids); setSelectedMass(ids[0] ?? null) }, [setSelectedMass])
   const previewVerb = useCallback(async (verb: string, targets: string[], values: Record<string, number | string>) => {
@@ -114,7 +115,7 @@ export function DesignPage({ s, theme }: { s: Study; theme: Theme }) {
     <div className="page page-model">
       <div className="canvas">
         {canvas === 'model' && scene ? (
-          <Viewport scene={scene} masses={masses as VMass[]} floorToFloor={ftf} theme={theme} verbs={s.verbs} selected={sel}
+          <Viewport scene={scene} masses={masses as VMass[]} curves={curves} floorToFloor={ftf} theme={theme} verbs={s.verbs} selected={sel}
             hud={hud} onEdit={s.addEdit} onSelect={onSelect} onLock={s.lockMasses} onUndo={s.undo} onRedo={s.redo}
             onLive={setLive} previewVerb={previewVerb} undoState={s.undoState} />
         ) : (

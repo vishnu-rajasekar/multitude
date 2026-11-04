@@ -213,6 +213,77 @@
    "title": "Check",
    "type": "object"
   },
+  "Curve": {
+   "description": "A curve kept in the model, as in Rhino (v1.0.1). Line, Polyline, Rectangle and Circle make\ncurves; ExtrudeCrv makes a mass from a closed one. Points are in metres in the local frame\n(x east, y north, z up). A closed curve does not repeat its first point. Studies ignore curves:\nthey are drawing aids and inputs to commands, not building.",
+   "properties": {
+    "circle": {
+     "anyOf": [
+      {
+       "maxItems": 4,
+       "minItems": 4,
+       "prefixItems": [
+        {
+         "type": "number"
+        },
+        {
+         "type": "number"
+        },
+        {
+         "type": "number"
+        },
+        {
+         "type": "number"
+        }
+       ],
+       "type": "array"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "closed": {
+     "default": false,
+     "type": "boolean"
+    },
+    "created_by": {
+     "default": "curve",
+     "type": "string"
+    },
+    "id": {
+     "type": "string"
+    },
+    "points": {
+     "items": {
+      "maxItems": 3,
+      "minItems": 3,
+      "prefixItems": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "number"
+       },
+       {
+        "type": "number"
+       }
+      ],
+      "type": "array"
+     },
+     "type": "array"
+    }
+   },
+   "required": [
+    "id",
+    "points",
+    "closed",
+    "circle",
+    "created_by"
+   ],
+   "title": "Curve",
+   "type": "object"
+  },
   "Declared": {
    "description": "A number the designer (or a default) declares, with where it came from.",
    "properties": {
@@ -248,10 +319,24 @@
   },
   "DesignOption": {
    "properties": {
+    "base_curves": {
+     "default": [],
+     "items": {
+      "$ref": "#/$defs/Curve"
+     },
+     "type": "array"
+    },
     "base_masses": {
      "default": [],
      "items": {
       "$ref": "#/$defs/Mass"
+     },
+     "type": "array"
+    },
+    "curves": {
+     "default": [],
+     "items": {
+      "$ref": "#/$defs/Curve"
      },
      "type": "array"
     },
@@ -333,7 +418,9 @@
     "geometry_hash",
     "generated",
     "edits",
-    "base_masses"
+    "base_masses",
+    "curves",
+    "base_curves"
    ],
    "title": "DesignOption",
    "type": "object"
@@ -436,7 +523,7 @@
    "type": "object"
   },
   "Edit": {
-   "description": "One change made by the designer, kept as a step rather than as its result.\n\nAn option is its recipe plus its edits, played in order. So changing the recipe or the floor\nheight plays the same edits again on the new base, instead of throwing them away. Heights in\nedits are in storeys, so they follow the floor height.\n\nkind and params:\n  verb        verb, then that verb's own parameters (verbs.py)\n  add         mass_id, footprint, floors, base_storeys\n  move        dx, dy, dstoreys\n  copy        dx, dy, dstoreys, new_ids (one per target)\n  rotate      angle (degrees, anticlockwise), ox, oy (centre; omitted = each mass's centroid)\n  scale       fu, fv, ox, oy, angle (the axes u and v are turned this many degrees from x and y)\n  mirror      ax, ay, bx, by (a line in plan), copy (bool), new_ids\n  storeys     floors (set), or delta (add)\n  wall        mx, my (middle of the wall), nx, ny (its outward normal), distance\n  outline     footprint (replaces the plan)\n  difference  cutters (ids removed from the targets where their heights overlap)\n  delete      nothing",
+   "description": "One change made by the designer, kept as a step rather than as its result.\n\nAn option is its recipe plus its edits, played in order. So changing the recipe or the floor\nheight plays the same edits again on the new base, instead of throwing them away. Heights in\nedits are in storeys, so they follow the floor height.\n\nkind and params:\n  verb        verb, then that verb's own parameters (verbs.py)\n  add         mass_id, footprint, floors, base_storeys\n  move        dx, dy, dstoreys\n  copy        dx, dy, dstoreys, new_ids (one per target)\n  rotate      angle (degrees, anticlockwise), ox, oy (centre; omitted = each mass's centroid)\n  scale       fu, fv, ox, oy, angle (the axes u and v are turned this many degrees from x and y)\n  mirror      ax, ay, bx, by (a line in plan), copy (bool), new_ids\n  storeys     floors (set), or delta (add)\n  wall        mx, my (middle of the wall), nx, ny (its outward normal), distance\n  outline     footprint (replaces the plan)\n  difference  cutters (ids removed from the targets where their heights overlap)\n  delete      nothing\n  curve       curve_id, points [[x, y, z], ...], closed, circle [cx, cy, cz, r] (v1.0.1)\n  extrude     targets are closed flat curves: floors, new_ids, delete_input (ExtrudeCrv)\n\nmove, copy, rotate, scale, mirror and delete act on curves as well as masses.",
    "properties": {
     "enabled": {
      "default": true,
@@ -458,7 +545,9 @@
       "wall",
       "outline",
       "difference",
-      "delete"
+      "delete",
+      "curve",
+      "extrude"
      ],
      "type": "string"
     },

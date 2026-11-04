@@ -24,9 +24,11 @@ from shapely import affinity
 from shapely.geometry import Polygon
 from shapely.geometry.polygon import orient
 
+from . import curves as curves_mod
 from . import verbs as verbs_mod
 from .contracts import (
     Brief,
+    Curve,
     DesignOption,
     DesignParams,
     Edit,
@@ -38,7 +40,12 @@ from .fill import FILL_VERSION, fill
 from .geometry import polygons, to_polygon, to_rings
 from .grammar import METHOD_VERSION, generate, geometry_hash, option_id
 
-EDITS_VERSION = "edits/0.4.0"
+EDITS_VERSION = "edits/0.5.0"  # 0.5: curves as objects, ExtrudeCrv (v1.0.1)
+# Option ids carry this key, not EDITS_VERSION. Edits that were valid before 0.5 replay to exactly
+# the same masses (scripts/saved_projects.py checks every saved option), so their ids must not
+# change: a new id would mark every saved result out of date for no reason. Change this key only
+# when an existing kind of edit gives a different result.
+EDIT_KEY_VERSION = "edits/0.4.0"
 MANUAL_VERSION = "manual/0.1.0"
 MIN_AREA = 1.0
 
@@ -261,10 +268,129 @@ def apply_edit(masses: list[Mass], e: Edit, ftf: float) -> tuple[list[Mass], str
     raise EditError(f"unknown kind of edit {e.kind!r}")
 
 
+CURVE_KINDS = {"delete", "move", "copy", "rotate", "scale", "mirror"}
+
+
+def _unique_curves(taken: set[str], new: list[Curve]) -> list[Curve]:
+    out = []
+    for c in new:
+        cid, n = c.id, 1
+        while cid in taken:
+            n += 1
+            cid = f"{c.id}~{n}"
+        taken.add(cid)
+        out.append(c if cid == c.id else c.model_copy(update={"id": cid}))
+    return out
+
+
+def _edit_curves(curves: list[Curve], ids: list[str], e: Edit, ftf: float,
+                 taken: set[str]) -> list[Curve]:
+    """A transform or delete on the curves named in `ids` (in the edit's target order)."""
+    p = e.params
+    sel = set(ids)
+    if e.kind == "delete":
+        return [c for c in curves if c.id not in sel]
+    if e.kind in ("move", "copy"):
+        dz = int(p.get("dstoreys", 0)) * ftf
+
+        def f(c):
+            return curves_mod.move(c, float(p.get("dx", 0)), float(p.get("dy", 0)), dz)
+    elif e.kind == "rotate":
+        org = (float(p["ox"]), float(p["oy"])) if "ox" in p else None
+
+        def f(c):
+            return curves_mod.rotate(c, float(p.get("angle", 0)), org)
+    elif e.kind == "scale":
+        fu, fv = float(p.get("fu", 1)), float(p.get("fv", 1))
+        if fu <= 0 or fv <= 0:
+            raise EditError("scale factors must be above zero")
+        org = (float(p["ox"]), float(p["oy"])) if "ox" in p else None
+
+        def f(c):
+            return curves_mod.scale(c, fu, fv, float(p.get("angle", 0)), org)
+    else:  # mirror
+        ax, ay, bx, by = (float(p[k]) for k in ("ax", "ay", "bx", "by"))
+        if (bx - ax) ** 2 + (by - ay) ** 2 < 1e-9:
+            raise EditError("the mirror line has no length")
+
+        def f(c):
+            return curves_mod.mirror(c, ax, ay, bx, by)
+    by_id = {c.id: c for c in curves}
+    if e.kind == "copy" or (e.kind == "mirror" and p.get("copy")):
+        names = _new_ids(e, len(e.targets))
+        new = [f(by_id[t]).model_copy(update={"id": names[e.targets.index(t)],
+                                              "created_by": e.kind})
+               for t in ids]
+        return [*curves, *_unique_curves(taken, new)]
+    return [f(c) if c.id in sel else c for c in curves]
+
+
+def apply_model_edit(masses: list[Mass], curves: list[Curve], e: Edit, ftf: float
+                     ) -> tuple[list[Mass], list[Curve], str]:
+    """Play one edit on masses and curves. Edits that name no curve take exactly the path they
+    always took (apply_edit), so saved projects rebuild as before."""
+    taken = {m.id for m in masses} | {c.id for c in curves}
+    try:
+        if e.kind == "curve":
+            c = curves_mod.make(e)
+            new = _unique_curves(taken, [c])[0]
+            shape = "closed curve" if new.closed else "curve"
+            return masses, [*curves, new], f"Drew {new.id}, a {shape} of {len(new.points)} points."
+        cids = {c.id for c in curves}
+        if e.kind == "extrude":
+            ts = [t for t in e.targets if t in cids]
+            if not ts:
+                raise EditError(f"its curve no longer exists ({', '.join(e.targets) or 'none'})")
+            by_id = {c.id: c for c in curves}
+            names = _new_ids(e, len(e.targets))
+            floors = int(e.params.get("floors", 1))
+            made = [curves_mod.extrude(by_id[t], floors, ftf, names[e.targets.index(t)])
+                    for t in ts]
+            made = verbs_mod._unique_ids(masses, made)[len(masses):]
+            keep = [c for c in curves if c.id not in set(ts)] if e.params.get("delete_input") \
+                else curves
+            into = ", ".join(m.id for m in made)
+            return [*masses, *made], keep, (
+                f"Extruded {', '.join(ts)} by {floors} storeys into {into}.")
+    except curves_mod.CurveError as err:
+        raise EditError(str(err)) from None
+    cts = [t for t in e.targets if t in cids]
+    if not cts:
+        out, sentence = apply_edit(masses, e, ftf)
+        return out, curves, sentence
+    if e.kind not in CURVE_KINDS:
+        mts = [t for t in e.targets if t not in cids]
+        if not mts:
+            raise EditError(f"{e.kind} works on masses, not curves")
+        out, sentence = apply_edit(masses, e.model_copy(update={"targets": mts}), ftf)
+        return out, curves, sentence
+    new_curves = _edit_curves(curves, cts, e, ftf, taken)
+    mts = [t for t in e.targets if t not in cids]
+    out, sentence = masses, ""
+    if mts:
+        names = _new_ids(e, len(e.targets))
+        mp = dict(e.params)
+        if "new_ids" in mp or e.kind == "copy" or (e.kind == "mirror" and mp.get("copy")):
+            mp["new_ids"] = [names[e.targets.index(t)] for t in mts]
+        out, sentence = apply_edit(masses, e.model_copy(update={"targets": mts, "params": mp}), ftf)
+    what = f"{len(cts)} curve{'s' if len(cts) > 1 else ''}"
+    verb = {"delete": "Deleted", "move": "Moved", "copy": "Copied", "rotate": "Rotated",
+            "scale": "Scaled", "mirror": "Mirrored"}[e.kind]
+    return out, new_curves, (f"{sentence} " if sentence else "") + f"{verb} {what}."
+
+
 def replay(base: list[Mass], edits: list[Edit], ftf: float
            ) -> tuple[list[Mass], list[OperationRecord]]:
     """Play the edits in order. A step that cannot apply is recorded as skipped, with the reason."""
+    masses, _, log = replay_model(base, [], edits, ftf)
+    return masses, log
+
+
+def replay_model(base: list[Mass], base_curves: list[Curve], edits: list[Edit], ftf: float
+                 ) -> tuple[list[Mass], list[Curve], list[OperationRecord]]:
+    """replay, with the curves in the model as well."""
     masses = [m.model_copy(update={"locked": False}) for m in base]
+    curves = list(base_curves)
     log: list[OperationRecord] = []
     for e in edits:
         op = f"edit:{e.params.get('verb') if e.kind == 'verb' else e.kind}"
@@ -273,14 +399,14 @@ def replay(base: list[Mass], edits: list[Edit], ftf: float
             log.append(OperationRecord(op=op, params=info, applied=False, reason="Switched off."))
             continue
         try:
-            masses, sentence = apply_edit(masses, e, ftf)
+            masses, curves, sentence = apply_model_edit(masses, curves, e, ftf)
         except (EditError, KeyError, ValueError, shapely.errors.GEOSException) as err:
             log.append(OperationRecord(op=op, params=info, applied=False,
                                        reason=f"Skipped: {err}"))
             continue
         log.append(OperationRecord(op=op, params=info, applied=True, reason=sentence,
                                    masses_out=[m.id for m in masses]))
-    return masses, log
+    return masses, curves, log
 
 
 def rescale(m: Mass, ftf: float) -> Mass:
@@ -334,7 +460,8 @@ def _edits_payload(edits: list[Edit]) -> list:
 
 def option_key(site_bbl: str, params: DesignParams, brief: Brief, zoning: ZoningAnalysis | None,
                edits: list[Edit], locks: list[str], parent: DesignOption | None,
-               base_masses: list[Mass], geom: str | None = None) -> str:
+               base_masses: list[Mass], geom: str | None = None,
+               base_curves: list[Curve] | None = None) -> str:
     """The id an option should have. Without edits, recipes keep the id they always had, so an
     option made before edits existed is still found (and "manual" ids stay the shape's own)."""
     family = params.family
@@ -354,8 +481,10 @@ def option_key(site_bbl: str, params: DesignParams, brief: Brief, zoning: Zoning
             return "opt-" + geom[:10]
         payload = [geometry_hash(base_masses), brief.floor_to_floor_m, sorted(locks),
                    parent.geometry_hash if parent and locks else None, params.model_dump()]
+        if base_curves:  # only when there are any, so options made before curves keep their ids
+            payload.append([c.model_dump() for c in base_curves])
     payload.append(_edits_payload(edits))
-    payload.append(EDITS_VERSION)
+    payload.append(EDIT_KEY_VERSION)
     return "opt-" + hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()[:10]
 
 
@@ -396,27 +525,30 @@ def recipe_base(site_bbl: str, site: Polygon, brief: Brief, zoning: ZoningAnalys
 
 def compose(site_bbl: str, site: Polygon, brief: Brief, zoning: ZoningAnalysis | None,
             params: DesignParams, edits: list[Edit] | None = None, locks: list[str] | None = None,
-            parent: DesignOption | None = None, base_masses: list[Mass] | None = None
-            ) -> DesignOption:
+            parent: DesignOption | None = None, base_masses: list[Mass] | None = None,
+            base_curves: list[Curve] | None = None) -> DesignOption:
     """Build an option: recipe, then edits, then locks."""
     edits = list(edits or [])
     locks = list(locks or [])
     family = params.family
     base_masses = list(base_masses or []) if family == "manual" else []
+    base_curves = list(base_curves or []) if family == "manual" else []
     ftf = brief.floor_to_floor_m
     base, trace, method, early = recipe_base(site_bbl, site, brief, zoning, params, edits, locks,
                                              parent, base_masses)
-    masses, log = replay(base, edits, ftf)
+    masses, curves, log = replay_model(base, base_curves, edits, ftf)
     masses = _apply_late_locks(masses, locks, early, parent, log)
     masses = [m.model_copy(update={"locked": m.id in set(locks)}) for m in masses]
     gh = geometry_hash(masses)
-    oid = option_key(site_bbl, params, brief, zoning, edits, locks, parent, base_masses, gh)
+    oid = option_key(site_bbl, params, brief, zoning, edits, locks, parent, base_masses, gh,
+                     base_curves)
     return DesignOption(
         id=oid, site_bbl=site_bbl, parent_id=parent.id if parent else None, family=family,
         params=params, locks=locks,
         method_version=method if not edits else f"{method}+{EDITS_VERSION}",
         masses=masses, trace=[*trace, *log], geometry_hash=gh,
         generated=bool(masses), edits=edits, base_masses=base_masses,
+        curves=curves, base_curves=base_curves,
     )
 
 

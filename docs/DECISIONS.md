@@ -186,3 +186,20 @@ Where it could fit: an export next to .3dm and .glb, for tools that want solids 
 kernel for sloped forms, next to Manifold and OpenCascade.js. Try it when a user or downstream tool actually
 needs USD, on a Linux or Windows worker. Not tested by me; this rests on its docs and package listing.
 
+
+## D23. Modelling follows Rhino exactly: Undo inside commands, curves as objects (4 Nov 2026, user)
+The user set v1.0.1's direction: manual modelling must behave exactly like Rhino, because Rhino's
+UX is what designers already know; verbs sit one level above it (D24 onward). First changes:
+- **Undo inside a command** removes only the last input (a polyline point, the last copy placed),
+  by Ctrl+Z, a typed Undo or the Undo option in the prompt; the model is never stepped back past
+  the start of the command. The command keeps its answers; Undo drops the last one, takes back any
+  change it made, and plays the rest again quietly. Before this, Ctrl+Z during Polyline undid the
+  previous change to the model.
+- **Curves are objects** (`contracts.Curve`). Line, Polyline, Rectangle and Circle make curves on
+  the active view's construction plane; ExtrudeCrv makes masses from closed flat curves and keeps
+  the curves (Rhino's DeleteInput=No). Box still makes a mass directly, as in Rhino. Move, Copy,
+  Rotate, Scale, Mirror and Delete act on curves; studies ignore them.
+- **Option ids do not change.** `edits.py` is now version 0.5, but option ids keep the key
+  `edits/0.4.0`: every edit valid before replays to the same masses. `scripts/saved_projects.py`
+  rebuilds every saved option and compares id and geometry with a record taken on the previous
+  commit (1,889 options, identical); `check.sh` runs it when a record exists.

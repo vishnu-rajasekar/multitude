@@ -15,3 +15,7 @@ rhino/MultitudePanel/obj/
 data/city/sites/
 
 .tools/
+
+# Copyrighted reference books, kept locally only
+research/
+evals/.saved_project_hashes.json

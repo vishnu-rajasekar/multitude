@@ -39,6 +39,115 @@ def assert_map(page, where):
     assert size[0] > 300 and size[1] > 300, f"{where}: map is not visible: {size}"
 
 
+def check_undo_inside_commands(page, url):
+    """v1.0.1, as in Rhino: Undo inside a command takes back the last input only, never the
+    change made before the command (the user's own example: a polyline point)."""
+    pid = page.evaluate(
+        "async (lot) => (await fetch('/api/projects', {method: 'POST', headers: {'Content-Type':"
+        " 'application/json'}, body: JSON.stringify({name: 'undo inside', site_bbl: lot})})"
+        ".then((r) => r.json())).id", LOT)
+    page.goto(f"{url}?pid={pid}#design")
+    page.wait_for_selector(".vp-canvas", timeout=30000)
+    page.wait_for_timeout(1200)
+    cmd = page.locator("input.vp-cmd")
+    masses = ("(p) => fetch(`/api/projects/${p}`).then((r) => r.json()).then((j) =>"
+              " j.project.selected ? j.project.options[j.project.selected].masses.length : 0)")
+
+    def typed(*words):
+        for t in words:
+            cmd.fill(t)
+            cmd.press("Enter")
+            page.wait_for_timeout(120)
+
+    def prompt():
+        return page.locator(".vp-line label").inner_text()
+
+    typed("Box", "2,2", "@8,8", "6")
+    page.wait_for_function(f"() => ({masses})('{pid}').then((n) => n === 1)", timeout=30000)
+    # Polyline: three points, then Ctrl+Z leaves two; the box made before is untouched.
+    typed("Polyline", "30,0", "40,0", "40,10")
+    assert "(3 so far)" in prompt(), prompt()
+    assert page.locator(".vp-line .vp-opt", has_text="Undo").count() == 1, "no Undo option shown"
+    cmd.focus()
+    page.keyboard.press("Control+z")
+    page.wait_for_timeout(150)
+    assert "(2 so far)" in prompt(), f"Ctrl+Z did not remove only the last point: {prompt()}"
+    typed("Undo")
+    assert "(1 so far)" in prompt(), f"typed Undo did not remove the last point: {prompt()}"
+    page.locator(".vp-line .vp-opt", has_text="Undo").click()
+    page.wait_for_timeout(150)
+    assert "Start of polyline" in prompt(), prompt()
+    page.keyboard.press("Control+z")  # nothing left to take back: the model must not change
+    page.wait_for_timeout(400)
+    assert page.evaluate(masses, pid) == 1, "Undo inside a command stepped the model back"
+    page.keyboard.press("Escape")
+    # Copy: two copies placed, Undo inside the command takes back only the second.
+    typed("SelAll", "Copy", "0,0", "@20,0", "@40,0")
+    page.wait_for_function(f"() => ({masses})('{pid}').then((n) => n === 3)", timeout=30000)
+    cmd.focus()
+    page.keyboard.press("Control+z")
+    page.wait_for_function(f"() => ({masses})('{pid}').then((n) => n === 2)", timeout=30000)
+    assert "copy to" in prompt().lower(), f"Copy ended after Undo: {prompt()}"
+    typed("")  # Enter finishes Copy
+    page.wait_for_timeout(600)
+    assert page.evaluate(masses, pid) == 2, "finishing Copy changed the count"
+    print("Undo inside a command takes back only its last input (Polyline, Copy)")
+
+
+def check_curves(page, url):
+    """v1.0.1, as in Rhino: drawing commands make curves that stay in the model; ExtrudeCrv makes
+    a mass from a closed curve and keeps the curve; transforms and Delete act on curves."""
+    pid = page.evaluate(
+        "async (lot) => (await fetch('/api/projects', {method: 'POST', headers: {'Content-Type':"
+        " 'application/json'}, body: JSON.stringify({name: 'curves', site_bbl: lot})})"
+        ".then((r) => r.json())).id", LOT)
+    page.goto(f"{url}?pid={pid}#design")
+    page.wait_for_selector(".vp-canvas", timeout=30000)
+    page.wait_for_timeout(1200)
+    cmd = page.locator("input.vp-cmd")
+    model = ("(p) => fetch(`/api/projects/${p}`).then((r) => r.json()).then((j) => {"
+             " const o = j.project.selected ? j.project.options[j.project.selected] : null;"
+             " return o ? {masses: o.masses.map((m) => [m.id, m.floors, m.base_m]),"
+             " curves: o.curves.map((c) => [c.id, c.closed, c.points.length, !!c.circle])}"
+             " : {masses: [], curves: []} })")
+
+    def typed(*words):
+        for t in words:
+            cmd.fill(t)
+            cmd.press("Enter")
+            page.wait_for_timeout(120)
+
+    def wait_for(test, what):
+        for _ in range(100):
+            m = page.evaluate(model, pid)
+            if test(m):
+                return m
+            page.wait_for_timeout(150)
+        raise AssertionError(f"{what}: {page.evaluate(model, pid)}")
+
+    typed("SelNone", "ExtrudeCrv")
+    assert "Select closed curves" in page.locator(".vp-line label").inner_text()
+    page.keyboard.press("Escape")
+    typed("Polyline", "0,0", "12,0", "12,10", "0,10")
+    page.locator(".vp-line .vp-opt", has_text="Close").click()
+    m = wait_for(lambda m: len(m["curves"]) == 1, "Polyline with Close did not make a curve")
+    assert m["curves"][0][1:3] == [True, 4] and m["masses"] == [], m
+    typed("ExtrudeCrv", "9")  # the new curve is selected, as in Rhino; 9 m is 3 storeys
+    m = wait_for(lambda m: len(m["masses"]) == 1, "ExtrudeCrv did not make a mass")
+    assert m["masses"][0][1:] == [3, 0.0] and len(m["curves"]) == 1, f"curve not kept: {m}"
+    typed("Line", "20,0", "30,0")
+    typed("Polyline", "20,5", "30,5", "30,9", "")  # Enter ends an open polyline
+    typed("Rectangle", "40,0", "@6,4")
+    typed("Circle", "60,5", "3")
+    m = wait_for(lambda m: len(m["curves"]) == 5, "Line, Polyline, Rectangle, Circle")
+    kinds = [c[1:] for c in m["curves"]]
+    assert kinds[1] == [False, 2, False] and kinds[2] == [False, 3, False], kinds
+    assert kinds[3] == [True, 4, False] and kinds[4] == [True, 32, True], kinds
+    typed("SelCrv", "Delete")
+    wait_for(lambda m: m["curves"] == [] and len(m["masses"]) == 1, "Delete did not remove the curves")
+    print("curves are objects: Line, Polyline, Rectangle, Circle, ExtrudeCrv, SelCrv, Delete")
+
+
 with sync_playwright() as p:
     b = p.chromium.launch(channel="chrome", headless=True,
                           args=["--use-angle=swiftshader", "--enable-unsafe-swiftshader"])
@@ -1052,6 +1161,9 @@ with sync_playwright() as p:
     a_opts = set(page.evaluate("(p) => fetch(`/api/projects/${p}`).then((r) => r.json()).then((j) => Object.keys(j.project.options))", made[0]))
     wrong = [u for u in posts[:sent] if "oid=" in u and u.split("oid=")[1] not in a_opts]
     assert not wrong, f"project A's edit used an option from elsewhere: {wrong}, B has {b_opts}"
+    check_undo_inside_commands(page, url)
+    check_curves(page, url)
     print("console errors:", errors or "none")
     assert not errors, errors
     b.close()
+

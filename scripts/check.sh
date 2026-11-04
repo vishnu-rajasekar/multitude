@@ -17,6 +17,9 @@ uv run python scripts/check_versions.py
 step "tests (pytest)"
 uv run pytest -q
 
+step "saved projects rebuild exactly as recorded (local record; skipped if none)"
+uv run python scripts/saved_projects.py --check
+
 step "contract: schema.json matches backend/multitude/contracts.py"
 uv run python scripts/export_schema.py --check
 

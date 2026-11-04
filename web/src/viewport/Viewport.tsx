@@ -3,12 +3,13 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import type { VerbSpec } from '../api'
 import type { Edit } from '../contract/types'
 import { useStored } from '../ui'
-import { Engine, type EngineState, type PromptView, type SceneData, type SnapName, type Theme, type ViewKind, type VMass } from './engine'
+import { Engine, type EngineState, type PromptView, type SceneData, type SnapName, type Theme, type VCurve, type ViewKind, type VMass } from './engine'
 import './viewport.css'
 
 interface Props {
   scene: SceneData
   masses: VMass[]
+  curves: VCurve[]
   floorToFloor: number
   theme: Theme
   verbs: VerbSpec[]
@@ -27,9 +28,12 @@ interface Props {
 
 const I = (d: string) => <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden><path d={d} /></svg>
 const TOOLS: [string, string, string][] = [
+  ['Line', 'Line: a curve between two points', 'M3 17L17 3 M3 17h0 M17 3h0'],
+  ['Polyline', 'Polyline: a curve through points; Enter ends it, Close closes it', 'M3 16l4-11 6 3 4 8'],
+  ['Rectangle', 'Rectangle: a closed curve from two corners', 'M3 5h14v10H3z'],
+  ['Circle', 'Circle: a closed curve from a centre and a radius', 'M10 3a7 7 0 1 0 0 14a7 7 0 1 0 0-14z'],
+  ['ExtrudeCrv', 'ExtrudeCrv: push closed curves up into masses', 'M3 14h10l4-3H7z M3 14V7 M13 14V7 M17 11V4 M3 7h10l4-3H7z'],
   ['Box', 'Box: two corners, then a height', 'M3 7l7-4 7 4v7l-7 4-7-4z M3 7l7 4 7-4 M10 11v7'],
-  ['Polyline', 'Polyline: any outline, then a height', 'M3 16l4-11 6 3 4 8z'],
-  ['Circle', 'Circle: centre, radius, then a height', 'M10 3a7 7 0 1 0 0 14a7 7 0 1 0 0-14z'],
   ['', '', ''],
   ['Move', 'Move: from a point to a point', 'M10 2v16 M2 10h16 M10 2l-2 3h4z M10 18l-2-3h4z M2 10l3-2v4z M18 10l-3-2v4z'],
   ['Copy', 'Copy: from a point to as many points as you like', 'M3 3h10v10H3z M7 7h10v10H7z'],
@@ -48,12 +52,12 @@ const VERB_ICON: Record<string, string> = {
   carve: 'M3 8h6V3h8v14H3z', puncture: 'M3 3h14v14H3z M8 8h4v4H8z', taper: 'M2 18h16v-4h-3v-4h-3V6H9V3H6v15', array: 'M2 6h4v9H2z M8 6h4v9H8z M14 6h4v9h-4z',
 }
 const GRID_SIZES = [0.25, 0.5, 1, 1.5, 3, 5]
-const SNAPS: SnapName[] = ['End', 'Mid', 'Cen', 'Int', 'Perp', 'Near']
+const SNAPS: SnapName[] = ['End', 'Mid', 'Cen', 'Quad', 'Int', 'Perp', 'Near']
 const TABS: [ViewKind | null, string][] = [[null, '4 views'], ['perspective', 'Perspective'], ['top', 'Top'], ['front', 'Front'], ['right', 'Right']]
 
 const SHOWN_ROWS = 8
 
-export function Viewport({ scene, masses, floorToFloor, theme, verbs, selected, hud, onEdit, onSelect, onLock, onUndo, onRedo, onLive, previewVerb, undoState, engineRef }: Props) {
+export function Viewport({ scene, masses, curves, floorToFloor, theme, verbs, selected, hud, onEdit, onSelect, onLock, onUndo, onRedo, onLive, previewVerb, undoState, engineRef }: Props) {
   const host = useRef<HTMLDivElement>(null)
   const eng = useRef<Engine | null>(null)
   const input = useRef<HTMLInputElement>(null)
@@ -99,6 +103,7 @@ export function Viewport({ scene, masses, floorToFloor, theme, verbs, selected, 
   useEffect(() => { eng.current?.setFloorHeight(floorToFloor) }, [floorToFloor])
   useEffect(() => { eng.current?.setVerbs(verbs) }, [verbs])
   useEffect(() => { eng.current?.setMasses(masses) }, [masses])
+  useEffect(() => { eng.current?.setCurves(curves) }, [curves])
   // Selection set from outside (the panel): pass it in only when it differs, so the engine's own
   // selection callback does not bounce back and forth.
   useEffect(() => {
@@ -190,8 +195,9 @@ export function Viewport({ scene, masses, floorToFloor, theme, verbs, selected, 
           <span className="vp-gap" />
           <button type="button" className={verbsOpen ? 'on' : ''} title="Spatial verbs" aria-label="Spatial verbs" onClick={() => setVerbsOpen(!verbsOpen)}>{I('M3 17l4-6 3 3 3-5 4 8z M6 3h8')}</button>
           <span className="spacer" />
-          <button type="button" title="Undo (Ctrl+Z)" aria-label="Undo" disabled={!undoState.past} onClick={onUndo}>{I('M7 5L3 9l4 4 M3 9h9a4 4 0 0 1 0 8H8')}</button>
-          <button type="button" title="Redo (Ctrl+Y)" aria-label="Redo" disabled={!undoState.future} onClick={onRedo}>{I('M13 5l4 4-4 4 M17 9H8a4 4 0 0 0 0 8h4')}</button>
+          <button type="button" title={prompt.active ? 'Undo the last input of this command (Ctrl+Z)' : 'Undo (Ctrl+Z)'} aria-label="Undo"
+            disabled={!undoState.past && !prompt.active} onClick={() => { if (!eng.current?.undoInCommand()) onUndo() }}>{I('M7 5L3 9l4 4 M3 9h9a4 4 0 0 1 0 8H8')}</button>
+          <button type="button" title="Redo (Ctrl+Y)" aria-label="Redo" disabled={!undoState.future || prompt.active} onClick={onRedo}>{I('M13 5l4 4-4 4 M17 9H8a4 4 0 0 0 0 8h4')}</button>
         </div>
       ) : <button type="button" className="vp-unfold" title="Show the tools" aria-label="Show the tools" onClick={() => setRailOpen(true)}>›</button>}
       {railOpen ? (
@@ -230,7 +236,7 @@ export function Viewport({ scene, masses, floorToFloor, theme, verbs, selected, 
               <label className={prompt.active ? 'asking' : ''}>{prompt.text}
                 {prompt.options.map((o) => (
                   <button key={o.name} type="button" className="vp-opt" title={`Change ${o.name}`} onClick={() => { eng.current?.chooseOption(o.name); input.current?.focus() }}>
-                    {o.name}=<b>{o.value}</b>
+                    {o.value === '' ? o.name : <>{o.name}=<b>{o.value}</b></>}
                   </button>
                 ))}
                 <span className="colon">:</span>
