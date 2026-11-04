@@ -46,12 +46,16 @@ export function DesignPage({ s, theme }: { s: Study; theme: Theme }) {
   const curves = useMemo(() => { void resync; return (s.view?.option.curves ?? []) as VCurve[] }, [s.view, resync])
   const { setSelectedMass, pid, locks, view, params } = s
   const onSelect = useCallback((ids: string[]) => { setSel(ids); setSelectedMass(ids[0] ?? null) }, [setSelectedMass])
-  const previewVerb = useCallback(async (verb: string, targets: string[], values: Record<string, number | string>) => {
-    if (!pid || !view) return null
-    const edit: Edit = { id: 'preview', kind: 'verb', targets, params: { verb, ...values }, note: '', enabled: true }
-    const r = await api.preview(pid, params, locks, view.option.id, [...(view.option.edits ?? []), edit], false)
+  // What an edit would do, from the server, for the ghost while a command is being set up.
+  const previewEdit = useCallback(async (edit: Edit) => {
+    if (!pid) return null
+    const r = await api.preview(pid, view ? params : { ...params, family: 'manual' }, locks, view?.option.id ?? null, [...(view?.option.edits ?? []), { ...edit, id: 'preview' }], false)
     return r.masses as VMass[]
   }, [pid, view, locks, params])
+  const previewVerb = useCallback(async (verb: string, targets: string[], values: Record<string, number | string>) => {
+    const edit: Edit = { id: 'preview', kind: 'verb', targets, params: { verb, ...values }, note: '', enabled: true }
+    return previewEdit(edit)
+  }, [previewEdit])
   if (!s.site || !s.pid) return <Empty go={() => s.go('site')} />
 
   const p = s.params
@@ -117,7 +121,7 @@ export function DesignPage({ s, theme }: { s: Study; theme: Theme }) {
         {canvas === 'model' && scene ? (
           <Viewport scene={scene} masses={masses as VMass[]} curves={curves} floorToFloor={ftf} theme={theme} verbs={s.verbs} selected={sel}
             hud={hud} onEdit={s.addEdit} onSelect={onSelect} onLock={s.lockMasses} onUndo={s.undo} onRedo={s.redo}
-            onLive={setLive} previewVerb={previewVerb} undoState={s.undoState} />
+            onLive={setLive} previewVerb={previewVerb} previewEdit={previewEdit} undoState={s.undoState} />
         ) : (
           <>
             <MapView context={s.site.context} siteBbl={s.site.site.bbl} masses={v?.geojson ?? null}

@@ -158,8 +158,18 @@ class DesignParams(BaseModel):
         return [s for s in ("N", "E", "S", "W") if s in v]
 
 
+class SolidMesh(BaseModel):
+    """A closed triangle mesh in metres, local frame (solid.py). Only for masses that are not a plan
+    pushed straight up: sloped, twisted, bent (v1.0.1)."""
+
+    vertices: list[tuple[float, float, float]]
+    triangles: list[tuple[int, int, int]]
+
+
 class Mass(BaseModel):
-    """One extruded building volume with a stable identifier."""
+    """One building volume with a stable identifier. Usually a plan pushed straight up (footprint,
+    base, height). With `solid`, any closed shape: then footprint is its outline seen from above
+    and height runs from its lowest to its highest point (solid.py)."""
 
     id: str
     role: Literal["wing", "bar", "connector", "manual"]
@@ -169,6 +179,7 @@ class Mass(BaseModel):
     height_m: float
     locked: bool = False
     created_by: str  # operation id that made it, or "lock" if carried from a parent
+    solid: SolidMesh | None = None  # v1.0.1: set only when the mass is not a straight extrusion
 
 
 class Curve(BaseModel):
@@ -215,14 +226,18 @@ class Edit(BaseModel):
       difference  cutters (ids removed from the targets where their heights overlap)
       delete      nothing
       curve       curve_id, points [[x, y, z], ...], closed, circle [cx, cy, cz, r] (v1.0.1)
-      extrude     targets are closed flat curves: floors, new_ids, delete_input (ExtrudeCrv)
+      extrude     targets are closed flat curves: floors, new_ids, delete_input (ExtrudeCrv);
+                  an upright curve goes along its plane's normal by distance (metres)
+      twist, taper, shear, bend, union, split, and difference with exact: solid_edits.py
+      array       nx, ny, nz, x and y (plan unit directions), sx, sy, sz (metres): edits._array
 
     move, copy, rotate, scale, mirror and delete act on curves as well as masses.
     """
 
     id: str
     kind: Literal["verb", "add", "move", "copy", "rotate", "scale", "mirror", "storeys", "wall",
-                  "outline", "difference", "delete", "curve", "extrude"]
+                  "outline", "difference", "delete", "curve", "extrude", "twist", "taper",
+                  "shear", "bend", "union", "split", "array"]
     targets: list[str] = []
     params: dict = {}
     note: str = ""

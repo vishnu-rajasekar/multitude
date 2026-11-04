@@ -128,6 +128,8 @@ def _compute(study: str, option: DesignOption, ctx: StudyContext, key: str,
     try:
         if study == "metrics":
             return metrics_mod.run_metrics(option, ctx.site, ctx.brief, key, ctx.parent, ctx.zoning)
+        if any(m.solid is not None for m in option.masses):
+            return _not_for_solids(study, option, key)
         if study == "solar":
             return solar_mod.run_solar(option, ctx.site, ctx.context, ctx.lat, ctx.lon, key,
                                        ctx.solar_days, ctx.baseline_cache)
@@ -143,6 +145,23 @@ def _compute(study: str, option: DesignOption, ctx: StudyContext, key: str,
     except Exception as e:  # execution error is reported, never hidden as a result
         return StudyRun(study=study, adapter_version="?", option_id=option.id, input_hash=key,
                         exec_state="error", runtime_ms=0, error=f"{type(e).__name__}: {e}")
+
+
+def _not_for_solids(study: str, option: DesignOption, key: str) -> StudyRun:
+    """Sun, climate strategies, structure and room performance read masses as plans pushed
+    straight up. On an option with sloped or twisted masses they would measure the wrong shape, so
+    they do not run and say so (v1.0.1; the user parked these studies on 3 Nov 2026)."""
+    from .contracts import Check
+    names = {"solar": "Sun study", "strategies": "Climate strategies", "structure":
+             "Structure screen", "performance": "Daylight and energy"}
+    return StudyRun(
+        study=study, adapter_version=f"{study}: not for sloped masses", option_id=option.id,
+        input_hash=key, exec_state="ok", runtime_ms=0,
+        checks=[Check(key=f"{study}_scope", label=f"{names[study]} not run",
+                      assessment="unassessed", kind="geometric", basis="Sloped masses (v1.0.1)",
+                      explanation="This option has sloped, twisted or bent masses. This study "
+                                  "reads straight masses only, so it was not run.")],
+        assumptions=["Not run: the option has masses that are not straight extrusions."])
 
 
 def refresh(option: DesignOption, ctx: StudyContext, current: dict[str, StudyRun],

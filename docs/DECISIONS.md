@@ -214,3 +214,38 @@ UX is what designers already know; verbs sit one level above it (D24 onward). Fi
   `edits/0.4.0`: every edit valid before replays to the same masses. `scripts/saved_projects.py`
   rebuilds every saved option and compares id and geometry with a record taken on the previous
   commit (1,889 options, identical); `check.sh` runs it when a record exists.
+
+## D24. Solids with the Manifold kernel; Rhino's deformations; Booleans on any shape (4 Nov 2026)
+The user chose smooth slopes and twists now (3 Nov), not storey steps. D15 had said to add a
+kernel "when a sloped verb is worth its cost"; it now is. Manifold (`manifold3d`, Apache-2.0)
+does the geometry (`solid.py`, `solid_edits.py`).
+- **Storage.** A mass that is a plan pushed straight up is stored as before, so saved options and
+  every exact calculation on them are unchanged. Any other shape is a closed mesh in `Mass.solid`;
+  its footprint is its outline seen from above, its height runs from lowest to highest point,
+  storeys are the brief's floor height that fit. After every change, a result that is a straight
+  extrusion again is stored as one (judged by volume: outline area times height). A deformation
+  that only changes the plan (a bend or shear lying flat) is applied to the outline itself, so it
+  stays exact.
+- **Measuring.** Floor plates of a sloped mass are slices at mid-storey (declared). Areas, facades,
+  depths and overlaps are measured on those storeys; the lot check uses the exact outline from
+  above and the envelope check subtracts the envelope solid from each sloped mass. Curved faces
+  are flat pieces about a metre across: a 45 degree twist is about 0.3% off in volume, its plates
+  within 0.03%.
+- **Commands, as in Rhino.** Twist (axis, angle or two reference points), Bend (spine, point to
+  bend through; the spine keeps its length), Taper (axis, start and end distance, Flat), Shear
+  (origin, reference point, angle; across the line in the active construction plane), Array (counts
+  and spacings, one edit), BooleanUnion, BooleanDifference (deletes the cutters) and BooleanSplit
+  (keeps both parts), on any shape. ExtrudeCrv takes upright curves along their plane's normal.
+  Move, Copy, Rotate, Scale and Mirror move a solid's mesh. Ghosts come from the server.
+- **Older commands refuse sloped masses**: Storeys, PushWall, redrawing a plan, and the ten v1
+  verbs, with a plain message. Face push and pull on a solid is not done yet.
+- **Old edits replay unchanged.** A BooleanDifference made before carries no `exact` flag and keeps
+  its storey-line rule; new ones carry it. `scripts/saved_projects.py`: all 1,889 saved options
+  rebuild with the same ids and geometry.
+- **Studies parked by the user** (sun, climate strategies, structure, daylight and energy) do not
+  run on an option with a sloped mass and say so as an unassessed check. The Rhino bake refuses
+  such options and points to .3dm export, which writes them as meshes.
+- **Speed.** Deformations work on all points at once and their results are kept for replays; the
+  envelope solid is kept per envelope. An edit with a twisted 10-storey mass in the model takes
+  about 240 ms on this machine (replay about 90 ms, envelope and setback checks about 140 ms),
+  against about 75 ms with straight masses only. Close to the 250 ms aim of eval E11.

@@ -198,6 +198,68 @@ def check_cplanes(page, url):
     print("construction planes per view: Top, Front, Elevation, Previous, 3Point, Lot")
 
 
+def check_solids(page, url):
+    """v1.0.1 step 2, as in Rhino: Twist, Taper, Shear and Bend make sloped solids; Booleans work
+    on any shape; Array copies in one step; an upright curve extrudes along its normal; Undo takes
+    back a deformation in one step."""
+    pid = page.evaluate(
+        "async (lot) => (await fetch('/api/projects', {method: 'POST', headers: {'Content-Type':"
+        " 'application/json'}, body: JSON.stringify({name: 'solids', site_bbl: lot})})"
+        ".then((r) => r.json())).id", LOT)
+    page.goto(f"{url}?pid={pid}#design")
+    page.wait_for_selector(".vp-canvas", timeout=30000)
+    page.wait_for_timeout(1200)
+    cmd = page.locator("input.vp-cmd")
+    state = ("(p) => fetch(`/api/projects/${p}`).then((r) => r.json()).then((j) => {"
+             " const o = j.project.selected ? j.project.options[j.project.selected] : null;"
+             " return o ? o.masses.map((m) => [m.id, !!m.solid, m.floors, +m.base_m.toFixed(2),"
+             " m.footprint[0].length])"
+             " : [] })")
+
+    def typed(*words):
+        for t in words:
+            cmd.fill(t)
+            cmd.press("Enter")
+            page.wait_for_timeout(150)
+
+    def wait_for(test, what):
+        for _ in range(120):
+            m = page.evaluate(state, pid)
+            if test(m):
+                return m
+            page.wait_for_timeout(150)
+        raise AssertionError(f"{what}: {page.evaluate(state, pid)}")
+
+    typed("Box", "0,0", "@12,10", "18")
+    wait_for(lambda m: len(m) == 1 and not m[0][1], "Box")
+    typed("SelAll", "Twist", "6,5,0", "6,5,18", "45")
+    m = wait_for(lambda m: len(m) == 1 and m[0][1], "Twist did not make a solid")
+    assert m[0][2] == 6, m
+    page.get_by_role("button", name="Undo", exact=True).click()
+    wait_for(lambda m: len(m) == 1 and not m[0][1], "Undo did not take the twist back in one step")
+    typed("SelAll", "Taper", "6,5,0", "6,5,18", "5", "2.5")
+    wait_for(lambda m: m and m[0][1], "Taper")
+    # Shear in an upright view leans the mass (a solid); in plan it only slants the plan.
+    typed("Box", "30,0", "@10,10", "12", "SelLast", "Front", "Shear", "30,0", "40,0", "15", "Top", "4View")
+    wait_for(lambda m: len(m) == 2 and all(x[1] for x in m), "Shear in Front did not lean the mass")
+    # Bend in plan: the plan curves, the walls stay upright, so it stays a straight extrusion.
+    typed("Box", "0,30", "@24,6", "9", "SelLast", "Bend", "0,33,0", "24,33,0", "12,40,0")
+    m = wait_for(lambda m: len(m) == 3, "Bend")
+    assert m[-1][4] > 10 and not m[-1][1], f"the bent plan should have many corners: {m}"
+    typed("Box", "60,0", "@8,8", "6", "SelLast", "Array", "3", "", "", "12")
+    wait_for(lambda m: len(m) == 6, "Array 3 in x")
+    # Booleans are checked on the server (test_solid.py); here only that the command asks.
+    typed("SelNone", "BooleanUnion")
+    assert "Select objects to join" in page.locator(".vp-line label").inner_text()
+    page.keyboard.press("Escape")
+    # An upright rectangle in Front, extruded 4 m along its normal: a box lying on its side, so a
+    # straight extrusion 6 m high on a 6 x 4 m plan, as Rhino would make it.
+    typed("SelNone", "Front", "Rectangle", "100,0", "@6,6", "ExtrudeCrv", "4", "Top", "4View")
+    m = wait_for(lambda m: len(m) == 7, "upright ExtrudeCrv did not make a mass")
+    assert m[-1][1:3] == [False, 2], m[-1]
+    print("solids: Twist (and its Undo), Taper, Shear upright, Bend in plan, Array, upright ExtrudeCrv")
+
+
 with sync_playwright() as p:
     b = p.chromium.launch(channel="chrome", headless=True,
                           args=["--use-angle=swiftshader", "--enable-unsafe-swiftshader"])
@@ -1214,6 +1276,7 @@ with sync_playwright() as p:
     check_undo_inside_commands(page, url)
     check_curves(page, url)
     check_cplanes(page, url)
+    check_solids(page, url)
     print("console errors:", errors or "none")
     assert not errors, errors
     b.close()

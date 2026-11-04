@@ -394,7 +394,10 @@ def rhino(pid: str, oid: str):
     p = _project(pid)
     if oid not in p.options:
         raise HTTPException(404, f"No option {oid}")
-    return service.rhino_payload(pid, oid)
+    try:
+        return service.rhino_payload(pid, oid)
+    except ValueError as err:
+        raise HTTPException(409, str(err)) from None
 
 
 # Serve the built web app from the same origin (browser and Rhino panel use one URL).

@@ -18,7 +18,7 @@ PKG = Path(__file__).resolve().parent
 
 # The modules whose code decides each study's result.
 STUDY_CODE = {
-    "metrics": ("metrics.py", "geometry.py", "zoning.py", "graph.py"),
+    "metrics": ("metrics.py", "geometry.py", "zoning.py", "graph.py", "solid.py"),
     "solar": ("solar.py", "facade_sun.py", "geometry.py", "graph.py"),
     "strategies": ("strategies.py", "climate.py", "solar.py", "graph.py"),
     "structure": ("structure.py", "geometry.py", "graph.py"),

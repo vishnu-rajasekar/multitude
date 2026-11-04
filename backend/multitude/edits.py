@@ -25,6 +25,7 @@ from shapely.geometry import Polygon
 from shapely.geometry.polygon import orient
 
 from . import curves as curves_mod
+from . import solid_edits
 from . import verbs as verbs_mod
 from .contracts import (
     Brief,
@@ -38,9 +39,10 @@ from .contracts import (
 )
 from .fill import FILL_VERSION, fill
 from .geometry import polygons, to_polygon, to_rings
-from .grammar import METHOD_VERSION, generate, geometry_hash, option_id
+from .grammar import METHOD_VERSION, generate, option_id
+from .grammar import geometry_hash as _prism_hash
 
-EDITS_VERSION = "edits/0.5.0"  # 0.5: curves as objects, ExtrudeCrv (v1.0.1)
+EDITS_VERSION = "edits/0.6.0"  # 0.5: curves, ExtrudeCrv; 0.6: solids (v1.0.1)
 # Option ids carry this key, not EDITS_VERSION. Edits that were valid before 0.5 replay to exactly
 # the same masses (scripts/saved_projects.py checks every saved option), so their ids must not
 # change: a new id would mark every saved result out of date for no reason. Change this key only
@@ -52,6 +54,17 @@ MIN_AREA = 1.0
 
 class EditError(ValueError):
     pass
+
+
+def geometry_hash(masses: list[Mass]) -> str:
+    """grammar.geometry_hash, with a solid's mesh counted when there is one. Straight masses hash
+    exactly as before, so saved options keep their hashes."""
+    if not any(m.solid is not None for m in masses):
+        return _prism_hash(masses)
+    payload = [(m.id, m.footprint, m.floors, m.base_m, m.height_m)
+               + ((m.solid.vertices, m.solid.triangles) if m.solid is not None else ())
+               for m in sorted(masses, key=lambda m: m.id)]
+    return hashlib.sha256(json.dumps(payload).encode()).hexdigest()[:16]
 
 
 def _plan(m: Mass, poly: Polygon) -> Mass:
@@ -344,7 +357,10 @@ def apply_model_edit(masses: list[Mass], curves: list[Curve], e: Edit, ftf: floa
             by_id = {c.id: c for c in curves}
             names = _new_ids(e, len(e.targets))
             floors = int(e.params.get("floors", 1))
+            dist = float(e.params.get("distance", floors * ftf))
             made = [curves_mod.extrude(by_id[t], floors, ftf, names[e.targets.index(t)])
+                    if solid_edits.curve_is_level(by_id[t]) or not by_id[t].closed
+                    else solid_edits.extrude_upright(by_id[t], dist, ftf, names[e.targets.index(t)])
                     for t in ts]
             made = verbs_mod._unique_ids(masses, made)[len(masses):]
             keep = [c for c in curves if c.id not in set(ts)] if e.params.get("delete_input") \
@@ -352,12 +368,23 @@ def apply_model_edit(masses: list[Mass], curves: list[Curve], e: Edit, ftf: floa
             into = ", ".join(m.id for m in made)
             return [*masses, *made], keep, (
                 f"Extruded {', '.join(ts)} by {floors} storeys into {into}.")
-    except curves_mod.CurveError as err:
+    except (curves_mod.CurveError, solid_edits.SolidEditError) as err:
         raise EditError(str(err)) from None
+    if e.kind == "array":
+        return _array(masses, curves, e, ftf)
+    try:
+        done = _solid_edit(masses, curves, e, ftf)
+    except solid_edits.SolidEditError as err:
+        raise EditError(str(err)) from None
+    if done[0] == "done":
+        return done[1], done[2], done[3]
+    _, e, masses, prefix = done
+    if prefix and not e.targets:  # every target was a solid, and is done
+        return masses, curves, prefix
     cts = [t for t in e.targets if t in cids]
     if not cts:
         out, sentence = apply_edit(masses, e, ftf)
-        return out, curves, sentence
+        return out, curves, (f"{prefix} " if prefix else "") + sentence
     if e.kind not in CURVE_KINDS:
         mts = [t for t in e.targets if t not in cids]
         if not mts:
@@ -377,6 +404,74 @@ def apply_model_edit(masses: list[Mass], curves: list[Curve], e: Edit, ftf: floa
     verb = {"delete": "Deleted", "move": "Moved", "copy": "Copied", "rotate": "Rotated",
             "scale": "Scaled", "mirror": "Mirrored"}[e.kind]
     return out, new_curves, (f"{sentence} " if sentence else "") + f"{verb} {what}."
+
+
+TRANSFORMS = {"move", "copy", "rotate", "scale", "mirror"}
+
+
+def _array(masses: list[Mass], curves: list[Curve], e: Edit, ftf: float
+           ) -> tuple[list[Mass], list[Curve], str]:
+    """Rhino's Array: copies in rows along x, y (unit plan directions, spacings in metres) and up
+    (spacing in metres, in whole storeys for masses). One edit, so one Undo takes it all back.
+    Copies are named target.r{i}.{j}.{k}."""
+    p = e.params
+    nx, ny, nz = (max(1, int(p.get(k, 1))) for k in ("nx", "ny", "nz"))
+    if nx * ny * nz < 2:
+        raise EditError("Array needs more than one in some direction")
+    (ux, uy), (vx, vy) = p.get("x", [1, 0]), p.get("y", [0, 1])
+    sx, sy, sz = float(p.get("sx", 0)), float(p.get("sy", 0)), float(p.get("sz", 0))
+    dk = round(sz / ftf)
+    if nz > 1 and dk == 0:
+        raise EditError("the vertical spacing is under half a storey")
+    for i in range(nx):
+        for j in range(ny):
+            for k in range(nz):
+                if (i, j, k) == (0, 0, 0):
+                    continue
+                copy = Edit(id=f"{e.id}.{i}.{j}.{k}", kind="copy", targets=e.targets, params={
+                    "dx": i * sx * float(ux) + j * sy * float(vx),
+                    "dy": i * sx * float(uy) + j * sy * float(vy), "dstoreys": k * dk,
+                    "new_ids": [f"{t}.r{i}.{j}.{k}" for t in e.targets]})
+                masses, curves, _ = apply_model_edit(masses, curves, copy, ftf)
+    return masses, curves, f"Arrayed {', '.join(e.targets)} {nx} x {ny} x {nz}."
+
+
+def _solid_edit(masses: list[Mass], curves: list[Curve], e: Edit, ftf: float):
+    """What needs solids (solid_edits.py). Returns ("done", masses, curves, sentence), or
+    ("narrow", edit, masses, sentence): the edit narrowed to what is left for the older paths.
+    An edit made before v1.0.1 names no solid and comes back untouched."""
+    by_mass = {m.id: m for m in masses}
+    if e.kind in solid_edits.DEFORM:
+        return ("done", *solid_edits.deform(masses, curves, e, ftf))
+    involved = [by_mass[t] for t in [*e.targets, *e.params.get("cutters", [])] if t in by_mass]
+    if e.kind in solid_edits.BOOLEAN or (e.kind == "difference" and (
+            e.params.get("exact") or any(m.solid is not None for m in involved))):
+        out, sentence = solid_edits.boolean(masses, e, ftf)
+        return ("done", out, curves, sentence)
+    sts = [t for t in e.targets if t in by_mass and by_mass[t].solid is not None]
+    if not sts or e.kind == "delete":
+        return ("narrow", e, masses, "")
+    if e.kind not in TRANSFORMS:
+        what = "is" if len(sts) == 1 else "are"
+        raise solid_edits.SolidEditError(
+            f"{e.kind} works on straight masses only; {', '.join(sts)} {what} sloped")
+    names = _new_ids(e, len(e.targets))
+    copying = e.kind == "copy" or (e.kind == "mirror" and bool(e.params.get("copy")))
+    moved = {t: solid_edits.transform(by_mass[t], e, ftf) for t in sts}
+    if copying:
+        new = [moved[t].model_copy(update={"id": names[e.targets.index(t)], "created_by": e.kind,
+                                           "locked": False}) for t in sts]
+        masses = verbs_mod._unique_ids(masses, new)
+    else:
+        masses = [moved.get(m.id, m) for m in masses]
+    rest = [t for t in e.targets if t not in moved]
+    params = dict(e.params)
+    if copying or "new_ids" in params:
+        params["new_ids"] = [names[e.targets.index(t)] for t in rest]
+    verb = {"move": "Moved", "copy": "Copied", "rotate": "Rotated", "scale": "Scaled",
+            "mirror": "Mirrored"}[e.kind]
+    return ("narrow", e.model_copy(update={"targets": rest, "params": params}), masses,
+            f"{verb} {', '.join(sts)}.")
 
 
 def replay(base: list[Mass], edits: list[Edit], ftf: float
@@ -415,6 +510,12 @@ def rescale(m: Mass, ftf: float) -> Mass:
     if m.floors < 1 or m.height_m <= 0:
         return m
     old = m.height_m / m.floors
+    if m.solid is not None:  # every height in proportion, as for a straight mass
+        k = ftf / old  # new storey height over old
+        verts = [(x, y, round(z * k, 6)) for x, y, z in m.solid.vertices]
+        return m.model_copy(update={"height_m": round(m.height_m * k, 6),
+                                    "base_m": round(m.base_m * k, 6),
+                                    "solid": m.solid.model_copy(update={"vertices": verts})})
     return m.model_copy(update={"height_m": round(m.floors * ftf, 6),
                                 "base_m": round(m.base_m / old * ftf, 6)})
 

@@ -5,7 +5,7 @@ import * as THREE from 'three'
 import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js'
 import type { LocalSite } from '../api'
 import type { Mass } from '../contract/types'
-import { prism, type Ring } from './engine'
+import { massGeometry, prism, type Ring, type VMass } from './engine'
 
 export interface Handover {
   optionId: string
@@ -46,7 +46,7 @@ export async function exportGlb(h: Handover) {
     groups.Site.add(line)
   }
   for (const m of h.masses) {
-    const mesh = new THREE.Mesh(prism(m.footprint as Ring[], m.base_m, m.height_m), massMat)
+    const mesh = new THREE.Mesh(massGeometry(m as VMass), massMat)
     mesh.name = m.id
     mesh.userData = { floors: m.floors, height_m: m.height_m, base_m: m.base_m, locked: m.locked }
     groups.Masses.add(mesh)
@@ -87,8 +87,8 @@ export async function export3dm(h: Handover) {
     a.name = name
     return a
   }
-  const add = (rings: Ring[], base: number, height: number, a: InstanceType<typeof rhino.ObjectAttributes>) => {
-    if (rings.length === 1) {
+  const add = (rings: Ring[], base: number, height: number, a: InstanceType<typeof rhino.ObjectAttributes>, shape?: THREE.BufferGeometry) => {
+    if (rings.length === 1 && !shape) {
       // A closed extrusion: Rhino sees a proper solid it can edit.
       const pts = ccw(rings[0]).map(([x, y]) => [x, y, base])
       const ext = rhino.Extrusion.create(new rhino.PolylineCurve(pts), height, true)
@@ -97,7 +97,8 @@ export async function export3dm(h: Handover) {
     // Plans with holes (a court): a closed mesh, built vertex by vertex. Identical vertices are
     // joined so the mesh is closed, and coordinates go in as they are (review round 5: the
     // three.js converter turned Z up into Y up and left the mesh open).
-    const g = prism(rings, base, height).toNonIndexed()
+    // A sloped, twisted or bent mass (v1.0.1) comes as its own mesh, the same way.
+    const g = (shape ?? prism(rings, base, height)).toNonIndexed()
     const pos = g.getAttribute('position')
     const mesh = new rhino.Mesh()
     const index = new Map<string, number>()
@@ -122,7 +123,8 @@ export async function export3dm(h: Handover) {
     a.setUserString('height_m', String(m.height_m))
     a.setUserString('base_m', String(m.base_m))
     a.setUserString('option', h.optionId)
-    add(m.footprint as Ring[], m.base_m, m.height_m, a)
+    if (m.solid) a.setUserString('shape', 'mesh: not a straight extrusion')
+    add(m.footprint as Ring[], m.base_m, m.height_m, a, m.solid ? massGeometry(m as VMass) : undefined)
   }
   for (const [i, c] of h.local.context.entries()) {
     const a = attrs(L.ctx, `context.${i}`)

@@ -13,6 +13,8 @@ export interface VMass {
   height_m: number
   locked: boolean
   created_by: string
+  // v1.0.1: a closed mesh when the mass is not a plan pushed straight up (contracts.SolidMesh).
+  solid?: { vertices: [number, number, number][]; triangles: [number, number, number][] } | null
 }
 
 /** A curve kept in the model, as in Rhino (contracts.Curve). */
@@ -31,9 +33,19 @@ const num = (p: Record<string, unknown>, k: string, d = 0) => (p[k] === undefine
 let counter = 0
 export const newEditId = () => `e-${Date.now().toString(36)}${(counter++).toString(36)}`
 
-const mapRings = (m: VMass, f: (x: number, y: number) => [number, number]): VMass => ({
+/** A plan change, applied to the outline and, for a solid, to every point of its mesh. A change
+ * that turns plans over (a mirror) also turns the mesh's faces round, or it would be inside out. */
+const mapRings = (m: VMass, f: (x: number, y: number) => [number, number], flips = false): VMass => ({
   ...m, footprint: m.footprint.map((r) => r.map(([x, y]) => f(x, y))),
+  ...(m.solid ? { solid: {
+    vertices: m.solid.vertices.map(([x, y, z]) => [...f(x, y), z] as [number, number, number]),
+    triangles: flips ? m.solid.triangles.map(([a, b, c]) => [a, c, b] as [number, number, number]) : m.solid.triangles,
+  } } : {}),
 })
+
+const lift = (m: VMass, dz: number): VMass => (m.solid && dz
+  ? { ...m, solid: { ...m.solid, vertices: m.solid.vertices.map(([x, y, z]) => [x, y, z + dz] as [number, number, number]) } }
+  : m)
 
 export function ringArea(r: Ring): number {
   let a = 0
@@ -105,13 +117,13 @@ export function applyLocal(masses: VMass[], e: Edit, ftf: number): VMass[] | nul
     case 'delete': return masses.filter((m) => !ids.has(m.id))
     case 'move': {
       const dx = num(p, 'dx'), dy = num(p, 'dy'), dk = num(p, 'dstoreys')
-      return each((m) => ({ ...mapRings(m, (x, y) => [x + dx, y + dy]), base_m: Math.max(0, m.base_m + dk * ftf) }))
+      return each((m) => ({ ...lift(mapRings(m, (x, y) => [x + dx, y + dy]), dk * ftf), base_m: Math.max(0, m.base_m + dk * ftf) }))
     }
     case 'copy': {
       const dx = num(p, 'dx'), dy = num(p, 'dy'), dk = num(p, 'dstoreys')
       const names = (p.new_ids as string[]) ?? []
       return [...masses, ...sources().map(([m, i]) => ({
-        ...mapRings(m, (x, y) => [x + dx, y + dy]), id: names[i] ?? `${e.id}.${i}`,
+        ...lift(mapRings(m, (x, y) => [x + dx, y + dy]), dk * ftf), id: names[i] ?? `${e.id}.${i}`,
         base_m: Math.max(0, m.base_m + dk * ftf), locked: false, created_by: 'copy',
       }))]
     }
@@ -144,19 +156,18 @@ export function applyLocal(masses: VMass[], e: Edit, ftf: number): VMass[] | nul
       }
       if (p.copy) {
         const names = (p.new_ids as string[]) ?? []
-        return [...masses, ...sources().map(([m, i]) => ({ ...mapRings(m, flip), id: names[i] ?? `${e.id}.${i}`, locked: false, created_by: 'mirror' }))]
+        return [...masses, ...sources().map(([m, i]) => ({ ...mapRings(m, flip, true), id: names[i] ?? `${e.id}.${i}`, locked: false, created_by: 'mirror' }))]
       }
-      return each((m) => mapRings(m, flip))
+      return each((m) => mapRings(m, flip, true))
     }
-    case 'storeys':
+    case 'storeys': case 'wall': case 'outline':
+      if (masses.some((m) => ids.has(m.id) && m.solid)) return null
+      if (e.kind === 'wall') return each((m) => pushWall(m, num(p, 'mx'), num(p, 'my'), num(p, 'nx'), num(p, 'ny'), num(p, 'distance')) ?? m)
+      if (e.kind === 'outline') return each((m) => ({ ...m, footprint: p.footprint as Ring[] }))
       return each((m) => {
         const n = Math.max(1, p.floors !== undefined ? num(p, 'floors') : m.floors + num(p, 'delta'))
         return { ...m, floors: n, height_m: n * ftf }
       })
-    case 'wall':
-      return each((m) => pushWall(m, num(p, 'mx'), num(p, 'my'), num(p, 'nx'), num(p, 'ny'), num(p, 'distance')) ?? m)
-    case 'outline':
-      return each((m) => ({ ...m, footprint: p.footprint as Ring[] }))
     default:
       return null
   }

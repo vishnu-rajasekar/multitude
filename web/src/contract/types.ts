@@ -202,7 +202,9 @@ export interface Curve {
   points: [unknown, unknown, unknown][];
 }
 /**
- * One extruded building volume with a stable identifier.
+ * One building volume with a stable identifier. Usually a plan pushed straight up (footprint,
+ * base, height). With `solid`, any closed shape: then footprint is its outline seen from above
+ * and height runs from its lowest to its highest point (solid.py).
  *
  * This interface was referenced by `Contracts`'s JSON-Schema
  * via the `definition` "Mass".
@@ -216,6 +218,18 @@ export interface Mass {
   id: string;
   locked: boolean;
   role: "wing" | "bar" | "connector" | "manual";
+  solid: SolidMesh | null;
+}
+/**
+ * A closed triangle mesh in metres, local frame (solid.py). Only for masses that are not a plan
+ * pushed straight up: sloped, twisted, bent (v1.0.1).
+ *
+ * This interface was referenced by `Contracts`'s JSON-Schema
+ * via the `definition` "SolidMesh".
+ */
+export interface SolidMesh {
+  triangles: [unknown, unknown, unknown][];
+  vertices: [unknown, unknown, unknown][];
 }
 /**
  * One change made by the designer, kept as a step rather than as its result.
@@ -238,7 +252,10 @@ export interface Mass {
  *   difference  cutters (ids removed from the targets where their heights overlap)
  *   delete      nothing
  *   curve       curve_id, points [[x, y, z], ...], closed, circle [cx, cy, cz, r] (v1.0.1)
- *   extrude     targets are closed flat curves: floors, new_ids, delete_input (ExtrudeCrv)
+ *   extrude     targets are closed flat curves: floors, new_ids, delete_input (ExtrudeCrv);
+ *               an upright curve goes along its plane's normal by distance (metres)
+ *   twist, taper, shear, bend, union, split, and difference with exact: solid_edits.py
+ *   array       nx, ny, nz, x and y (plan unit directions), sx, sy, sz (metres): edits._array
  *
  * move, copy, rotate, scale, mirror and delete act on curves as well as masses.
  *
@@ -262,7 +279,14 @@ export interface Edit {
     | "difference"
     | "delete"
     | "curve"
-    | "extrude";
+    | "extrude"
+    | "twist"
+    | "taper"
+    | "shear"
+    | "bend"
+    | "union"
+    | "split"
+    | "array";
   note: string;
   params: {
     [k: string]: unknown;
