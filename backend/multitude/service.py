@@ -38,8 +38,9 @@ from .contracts import (
     ZoningAnalysis,
 )
 from .data.nyc import ROOT
+from .edits import geometry_hash
 from .geometry import from_geojson, to_polygon, to_rings
-from .grammar import generate, geometry_hash
+from .grammar import generate
 from .metrics import run_metrics, volume_difference
 from .sites import (
     candidates,
@@ -664,6 +665,10 @@ def rhino_payload(pid: str, oid: str) -> dict:
     """Geometry for Rhino in local metres, plus everything needed to place it in the world."""
     p = get(pid)
     opt = p.options[oid]
+    sloped = [m.id for m in opt.masses if m.solid is not None]
+    if sloped:  # the plug-in bakes plans pushed up; it would bake the wrong shape (v1.0.1)
+        raise ValueError(f"The Rhino bake takes straight masses only; {', '.join(sloped[:3])} "
+                         "are sloped. Export a .3dm from Decide instead.")
     sa = study_area()
     site = site_polygon(p.site_bbl)
     ctx, _ = _context(p.site_bbl)

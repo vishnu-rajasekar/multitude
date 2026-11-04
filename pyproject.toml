@@ -9,6 +9,7 @@ dependencies = [
   "pydantic>=2.7",
   "fastapi>=0.110",
   "uvicorn>=0.29",
+  "manifold3d>=3.5.4",
 ]
 
 [dependency-groups]

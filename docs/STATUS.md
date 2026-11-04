@@ -14,10 +14,11 @@ grammar that composes verbs to explore designs inside the lot and zoning envelop
 | Step | State | Evidence |
 |---|---|---|
 | 1. Rhino fidelity: Undo inside commands; curves as objects (Line, Polyline, Rectangle, Circle); ExtrudeCrv; a construction plane per view with CPlane (origin, 3Point, Elevation, Object, World, Lot, Previous); Planar toggle; Quad snap | done; needs the user's hands | `test_curves.py` (13); browser checks for Undo, curves and CPlanes; full browser check passes; every saved option rebuilds with the same id and geometry (`scripts/saved_projects.py`, 1,889 options) |
-| 2. Solids with Manifold, metrics on storey plates, Booleans, deformations, face push and pull | in progress | |
+| 2. Solids (Manifold): sloped, twisted and bent masses; Twist, Bend, Taper, Shear, Array, BooleanUnion, BooleanDifference, BooleanSplit on any shape; upright ExtrudeCrv; Vertex snap; metrics by storey with exact lot and envelope checks; parked studies say "not run"; .3dm and .glb write meshes | done; needs the user's hands | D24; `test_solid.py` (18); browser check `check_solids`; saved options unchanged. Not done: face push and pull on a sloped mass |
 | 3 to 6. Verb definitions, verbs as blocks, grammar, Explore mode | planned | |
 
-Open question for the user: Planar on (as Multitude always behaved) or off (Rhino's default).
+Open questions for the user: Planar on (as Multitude always behaved) or off (Rhino's default); how
+the new commands feel by hand before verbs are built on them (check-in after step 2).
 
 ## What exists and was checked
 

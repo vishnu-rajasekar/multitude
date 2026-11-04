@@ -26,7 +26,29 @@ from shapely.ops import unary_union
 from .contracts import Brief, Check, DesignOption, Metric, StudyRun, ZoningAnalysis
 from .geometry import facing_of, mass_depth, polygons, same_footprint, to_polygon, union_touching
 
-ADAPTER_VERSION = "metrics/0.15.0"  # 0.12: every passage closed, by its gap or its pieces
+ADAPTER_VERSION = "metrics/0.16.0"  # 0.16: sloped masses by storey, exact lot and envelope
+
+
+def storey_option(option: DesignOption) -> DesignOption:
+    """The option with every sloped, twisted or bent mass replaced by its storeys, each a plan
+    pushed straight up: the slice at mid-storey (solid.py's declared convention). Areas, facades,
+    depths and overlaps are then measured as for any other option. Options without solids come
+    back unchanged. The lot and envelope checks use the exact solids instead."""
+    if not any(m.solid is not None for m in option.masses):
+        return option
+    from .geometry import to_rings
+    from .solid import storey_plates
+    out = []
+    for m in option.masses:
+        if m.solid is None:
+            out.append(m)
+            continue
+        for k, (plate, z0, z1) in enumerate(storey_plates(m)):
+            for i, p in enumerate(polygons(plate)):
+                out.append(m.model_copy(update={
+                    "id": f"{m.id}#{k}.{i}", "footprint": to_rings(p), "base_m": z0, "floors": 1,
+                    "height_m": z1 - z0, "solid": None}))
+    return option.model_copy(update={"masses": out})
 
 
 def level_unions(option: DesignOption) -> list[Polygon]:
@@ -132,12 +154,41 @@ def facade_by_facing(option: DesignOption, site: Polygon) -> tuple[dict, float]:
     return areas, on_lot_line
 
 
+_ENVELOPES: dict[str, object] = {}
+
+
+def _envelope_solid(za: ZoningAnalysis):
+    """The envelope as one solid, 5 cm wider as the plan check allows; kept per envelope."""
+    import hashlib
+    import json
+
+    from .solid import region
+    key = hashlib.sha256(json.dumps([t.model_dump() for t in za.envelope]).encode()).hexdigest()
+    if key not in _ENVELOPES:
+        if len(_ENVELOPES) > 32:
+            _ENVELOPES.clear()
+        _ENVELOPES[key] = region([(to_polygon(t.footprint).buffer(0.05, join_style="mitre"),
+                                   t.base_m, t.top_m) for t in za.envelope])
+    return _ENVELOPES[key]
+
+
 def envelope_check(option: DesignOption, za: ZoningAnalysis) -> tuple[bool, list[str]]:
     """Every elevation band of the option must lie inside the envelope plan at that height, and
     upper storeys must step back from the base wall below them (zoning.setback_issues)."""
     from .zoning import envelope_at, setback_issues
 
     bad = []
+    exact = option
+    option = storey_option(option)
+    solids = [m for m in exact.masses if m.solid is not None]
+    if solids:
+        # Sloped masses: exactly, by subtracting the envelope solid from each mass.
+        from .solid import volume_outside
+        env = _envelope_solid(za)
+        for m in solids:
+            out = volume_outside(m, env)
+            if out > 0.5:
+                bad.append(f"{m.id}: {out:.0f} m3 outside the envelope")
     for plan, z0, z1 in height_bands(option):
         for z in (z0 + 1e-3, (z0 + z1) / 2, z1 - 1e-3):
             env = envelope_at(z, za)
@@ -227,7 +278,11 @@ def run_metrics(option: DesignOption, site: Polygon, brief: Brief, input_hash: s
                         runtime_ms=(time.perf_counter() - t0) * 1000, metrics=metrics,
                         checks=checks)
 
-    polys = [to_polygon(m.footprint) for m in option.masses]
+    # Sloped masses are measured storey by storey; their outline seen from above (the footprint
+    # stored with them) is exact, so coverage and the lot check use that.
+    exact = option
+    polys = [to_polygon(m.footprint) for m in exact.masses]
+    option = storey_option(exact)
     footprint = union_touching(polys)
     total_gfa = gfa(option)
     far = total_gfa / site_area
@@ -243,7 +298,7 @@ def run_metrics(option: DesignOption, site: Polygon, brief: Brief, input_hash: s
     M("open_ground", "Open ground", open_ground, "m2", "geometric",
       "Geometric remainder. Not automatically usable or accessible.")
     M("max_height", "Tallest mass", top_h, "m", "geometric")
-    M("storeys", "Storeys (max)", max(m.floors for m in option.masses), "count", "geometric")
+    M("storeys", "Storeys (max)", max(m.floors for m in exact.masses), "count", "geometric")
 
     a_unit, n2g = brief.avg_unit_gia_m2.value, brief.net_to_gross.value
     units = None if (a_unit is None or n2g is None) else total_gfa * n2g / a_unit
@@ -384,10 +439,11 @@ def run_metrics(option: DesignOption, site: Polygon, brief: Brief, input_hash: s
                 basis=brief.min_bar_spacing_ratio.source,
                 explanation=f"Gap {g:.1f} m over tallest mass {top_h:.1f} m."))
 
+    option = exact
     if option.locks:
         ok = parent is not None and all(
             any(pm.id == lid and same_footprint(pm.footprint, m.footprint) and pm.floors == m.floors
-                and pm.height_m == m.height_m and pm.base_m == m.base_m
+                and pm.height_m == m.height_m and pm.base_m == m.base_m and pm.solid == m.solid
                 for pm in parent.masses)
             for lid in option.locks for m in option.masses if m.id == lid
         ) and all(any(m.id == lid for m in option.masses) for lid in option.locks)

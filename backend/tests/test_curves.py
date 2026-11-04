@@ -64,10 +64,11 @@ def test_extrude_starts_at_the_curve_height():
 
 @pytest.mark.parametrize("points,closed,why", [
     (SQUARE[:3], False, "open"),
-    ([[0, 0, 0], [10, 0, 0], [10, 0, 10], [0, 0, 10]], True, "flat"),
     ([[0, 0, 0], [10, 10, 0], [10, 0, 0], [0, 10, 0]], True, "crosses itself"),
 ])
 def test_extrude_refuses_what_it_cannot_make(points, closed, why):
+    # An upright curve is no longer refused: since step 2 it extrudes along its normal
+    # (test_solid.test_extrude_an_upright_curve_along_its_normal).
     ms, _, log = play(curve(points=points, closed=closed), edit("extrude", ["c1"], floors=2))
     assert ms == [] and not log[-1].applied and why in log[-1].reason
 

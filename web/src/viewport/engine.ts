@@ -42,7 +42,7 @@ export interface VerbInfo {
 }
 export interface PromptOption { name: string; value: string }
 export interface PromptView { text: string; options: PromptOption[]; active: boolean }
-export type SnapName = 'End' | 'Mid' | 'Cen' | 'Quad' | 'Int' | 'Perp' | 'Near'
+export type SnapName = 'End' | 'Mid' | 'Cen' | 'Quad' | 'Vertex' | 'Int' | 'Perp' | 'Near'
 export interface EngineState {
   grid: boolean; ortho: boolean; osnap: boolean; snaps: SnapName[]; snapSize: number
   cplane: 'lot' | 'world'; plane: string; planar: boolean; maxed: ViewKind | null; walls: boolean
@@ -62,6 +62,8 @@ export interface Callbacks {
   onLive: (masses: VMass[] | null) => void
   /** What a verb would do, from the server, for the ghost shown while it is being set up. */
   previewVerb: (verb: string, targets: string[], params: Record<string, number | string>) => Promise<VMass[] | null>
+  /** What any edit would do, from the server: the ghost of a deformation or a Boolean. */
+  previewEdit: (e: Edit) => Promise<VMass[] | null>
 }
 
 export type ViewKind = 'top' | 'front' | 'right' | 'perspective'
@@ -145,7 +147,11 @@ export const COMMANDS: [string, string][] = [
   ['Scale1', 'Plan scale along one direction'], ['Mirror', 'About a line in plan'],
   ['PushWall', 'Pick one wall, then push or pull it'], ['Storeys', 'Set the storeys of the selection'],
   ['Lift', 'Raise the selection by storeys'], ['Delete', 'Delete the selection'],
-  ['BooleanUnion', 'Join touching masses of the same height'], ['BooleanDifference', 'Cut some masses out of others'],
+  ['BooleanUnion', 'Join touching masses into one, any shape'], ['BooleanDifference', 'Cut some masses out of others, any shape'],
+  ['BooleanSplit', 'Split masses where others cross them, keeping both parts'],
+  ['Twist', 'Turn objects about an axis, more toward its end'], ['Bend', 'Curve objects along a spine through a point'],
+  ['Taper', 'Narrow or widen objects along an axis'], ['Shear', 'Slant objects along a line'],
+  ['Array', 'Copies in rows along x, y and up'],
   ['Lock', 'Keep the selection exactly as it is'], ['Unlock', 'Unlock everything'],
   ['Hide', 'Hide the selection'], ['Show', 'Show everything'],
   ['SelAll', 'Select everything'], ['SelCrv', 'Select all curves'], ['SelNone', 'Select nothing'], ['SelLast', 'Select what was just made'], ['Invert', 'Swap selected and not'],
@@ -209,10 +215,50 @@ function canonRing(r: Ring): string {
 
 function massKey(m: VMass): string {
   return [m.floors, m.base_m.toFixed(2), m.height_m.toFixed(2), m.locked ? 'L' : '',
-    canonRing(m.footprint[0]), ...m.footprint.slice(1).map(canonRing).sort()].join('|')
+    canonRing(m.footprint[0]), ...m.footprint.slice(1).map(canonRing).sort(), solidKey(m)].join('|')
 }
 
-interface MassView { key: string; group: THREE.Group; mesh: THREE.Mesh; fill: THREE.MeshLambertMaterial; wire: THREE.LineBasicMaterial; edge: THREE.LineBasicMaterial; floors: THREE.LineBasicMaterial }
+/** A short fingerprint of a solid's mesh, so a changed shape is redrawn. */
+function solidKey(m: VMass): string {
+  if (!m.solid) return ''
+  let h = 0
+  m.solid.vertices.forEach(([x, y, z], i) => { h = (h + (x * 73.1 + y * 37.7 + z * 19.3) * ((i % 97) + 1)) % 1e9 })
+  return `${m.solid.vertices.length}:${m.solid.triangles.length}:${h.toFixed(3)}`
+}
+
+/** The shape of a mass: a plan pushed up, or its closed mesh (v1.0.1). */
+export function massGeometry(m: VMass): THREE.BufferGeometry {
+  if (!m.solid) return prism(m.footprint, m.base_m, m.height_m)
+  const g = new THREE.BufferGeometry()
+  g.setAttribute('position', new THREE.Float32BufferAttribute(m.solid.vertices.flat(), 3))
+  g.setIndex(m.solid.triangles.flat())
+  const flat = g.toNonIndexed() // flat faces, as a massing model reads
+  flat.computeVertexNormals()
+  return flat
+}
+
+/** Where horizontal planes cut a solid: segments for the storey lines of a sloped mass. */
+function sliceLines(m: VMass, zs: number[]): number[] {
+  const out: number[] = []
+  if (!m.solid) return out
+  const v = m.solid.vertices
+  for (const z of zs) {
+    for (const [a, b, c] of m.solid.triangles) {
+      const pts: number[][] = []
+      for (const [i, j] of [[a, b], [b, c], [c, a]]) {
+        const p = v[i], q = v[j]
+        if ((p[2] - z) * (q[2] - z) < 0) {
+          const t = (z - p[2]) / (q[2] - p[2])
+          pts.push([p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t, z])
+        }
+      }
+      if (pts.length === 2) out.push(...pts[0], ...pts[1])
+    }
+  }
+  return out
+}
+
+interface MassView { key: string; group: THREE.Group; mesh: THREE.Mesh; fill: THREE.MeshLambertMaterial; wire: THREE.LineBasicMaterial; edge: THREE.LineBasicMaterial; floors: THREE.LineBasicMaterial; edges: THREE.BufferGeometry }
 interface SubPick { id: string; kind: 'wall' | 'top'; mid: THREE.Vector3; normal: THREE.Vector3; a: THREE.Vector3; b: THREE.Vector3 }
 interface SnapPoint { p: THREE.Vector3; kind: SnapName }
 interface Seg { a: THREE.Vector3; b: THREE.Vector3 }
@@ -541,7 +587,7 @@ export class Engine {
 
   private makeMassView(m: VMass, key: string): MassView {
     const c = this.col
-    const g = prism(m.footprint, m.base_m, m.height_m)
+    const g = massGeometry(m)
     const fill = new THREE.MeshLambertMaterial({ color: c.fill })
     const mesh = new THREE.Mesh(g, fill)
     mesh.userData.id = m.id
@@ -557,14 +603,18 @@ export class Engine {
     const group = new THREE.Group()
     group.add(mesh, wireLines, shadedLines)
     // Storey lines at every floor, so storeys read like a massing model.
-    for (let k = 1; k < m.floors; k++) {
-      const z = m.base_m + (m.height_m / m.floors) * k
+    const levels = Array.from({ length: Math.max(0, m.floors - 1) }, (_, k) => m.base_m + (m.height_m / m.floors) * (k + 1))
+    if (m.solid) {
+      const l = new THREE.LineSegments(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(sliceLines(m, levels), 3)), floors)
+      onLayers(l, LAYER_SHADED)
+      group.add(l)
+    } else for (const z of levels) {
       const l = new THREE.LineSegments(ringLines(m.footprint, z), floors)
       onLayers(l, LAYER_SHADED)
       group.add(l)
     }
     this.massGroup.add(group)
-    return { key, group, mesh, fill, wire, edge, floors }
+    return { key, group, mesh, fill, wire, edge, floors, edges: edgeGeo }
   }
 
   private paintMass(m: VMass, v: MassView) {
@@ -1038,6 +1088,17 @@ export class Engine {
     let best: string | null = null, bd = 8
     for (const m of this.masses) {
       if (m.locked || this.hidden.has(m.id)) continue
+      if (m.solid) {
+        const pos = this.viewsById.get(m.id)?.edges.getAttribute('position')
+        if (!pos) continue
+        for (let i = 0; i < pos.count; i += 2) {
+          const a = this.screenOf(v, new THREE.Vector3(pos.getX(i), pos.getY(i), pos.getZ(i)))
+          const b = this.screenOf(v, new THREE.Vector3(pos.getX(i + 1), pos.getY(i + 1), pos.getZ(i + 1)))
+          const d = distToSeg(x, y, a, b)
+          if (d < bd) { bd = d; best = m.id }
+        }
+        continue
+      }
       for (const r of m.footprint) {
         for (const z of v.kind === 'top' ? [m.base_m + m.height_m] : [m.base_m, m.base_m + m.height_m]) {
           for (let i = 0; i < r.length - 1; i++) {
@@ -1165,6 +1226,16 @@ export class Engine {
     for (const r of this.sceneData?.site ?? []) { addRing(r, 0); points.push({ p: this.ringCentre(r), kind: 'Cen' }) }
     for (const m of this.masses) {
       if (this.hidden.has(m.id) || (this.drag?.mode === 'move-free' && this.selected.has(m.id))) continue
+      if (m.solid) {
+        const pos = this.viewsById.get(m.id)?.edges.getAttribute('position')
+        if (pos) for (let i = 0; i < pos.count; i += 2) {
+          const a = new THREE.Vector3(pos.getX(i), pos.getY(i), pos.getZ(i)), b = new THREE.Vector3(pos.getX(i + 1), pos.getY(i + 1), pos.getZ(i + 1))
+          segs.push({ a, b })
+          points.push({ p: a, kind: 'End' }, { p: b, kind: 'End' }, { p: a.clone().add(b).multiplyScalar(0.5), kind: 'Mid' })
+        }
+        if (m.solid.vertices.length <= 4000) for (const [x, y, z] of m.solid.vertices) points.push({ p: new THREE.Vector3(x, y, z), kind: 'Vertex' })
+        continue
+      }
       for (const z of [m.base_m, m.base_m + m.height_m]) {
         for (const r of m.footprint) addRing(r, z)
         const c = this.ringCentre(m.footprint[0])
@@ -1595,7 +1666,8 @@ export class Engine {
     const s = new Set(add || remove ? this.selected : [])
     for (const m of this.masses) {
       if (m.locked || this.hidden.has(m.id)) continue
-      const pts = m.footprint[0].flatMap(([px, py]) => [new THREE.Vector3(px, py, m.base_m), new THREE.Vector3(px, py, m.base_m + m.height_m)])
+      const pts = m.solid ? m.solid.vertices.map(([px, py, pz]) => new THREE.Vector3(px, py, pz))
+        : m.footprint[0].flatMap(([px, py]) => [new THREE.Vector3(px, py, m.base_m), new THREE.Vector3(px, py, m.base_m + m.height_m)])
       const scr = pts.map((p) => this.screenOf(v, p))
       const inside = scr.map(([sx, sy]) => sx >= ax && sx <= bx && sy >= ay && sy <= by)
       const minx = Math.min(...scr.map((p) => p[0])), maxx = Math.max(...scr.map((p) => p[0]))
@@ -2012,8 +2084,14 @@ export class Engine {
         if (need('lift')) { remember(); this.emit(this.makeEdit('move', this.ids(), { dx: 0, dy: 0, dstoreys: n })) }
         return true
       }
-      case 'booleanunion': case 'union': return this.command('merge', [], 'BooleanUnion')
-      case 'booleandifference': case 'difference': case 'bd': this.startFlow(() => this.flowDifference(), 'BooleanDifference'); return true
+      case 'booleanunion': case 'union': this.startFlow(() => this.flowUnion(), 'BooleanUnion'); return true
+      case 'booleandifference': case 'difference': case 'bd': this.startFlow(() => this.flowDifference('difference'), 'BooleanDifference'); return true
+      case 'booleansplit': case 'split': this.startFlow(() => this.flowDifference('split'), 'BooleanSplit'); return true
+      case 'twist': this.startFlow(() => this.flowTwist(), 'Twist'); return true
+      case 'bend': this.startFlow(() => this.flowBend(), 'Bend'); return true
+      case 'taper': this.startFlow(() => this.flowTaper(), 'Taper'); return true
+      case 'shear': this.startFlow(() => this.flowShear(), 'Shear'); return true
+      case 'array': this.startFlow(() => this.flowArray(), 'Array'); return true
       case 'lock':
         if (!need('lock')) return true
         this.cb.onLock(this.ids(), true)
@@ -2188,7 +2266,7 @@ export class Engine {
     const mat = new THREE.LineBasicMaterial({ color: this.col.draft, depthTest: false })
     for (const m of ms) {
       if (was.get(m.id) === massKey(m)) continue
-      const e = new THREE.LineSegments(new THREE.EdgesGeometry(prism(m.footprint, m.base_m, m.height_m), 30), mat)
+      const e = new THREE.LineSegments(new THREE.EdgesGeometry(massGeometry(m), 30), mat)
       e.renderOrder = 16
       onLayers(e, LAYER_ALL)
       this.ghostGroup.add(e)
@@ -2441,6 +2519,19 @@ export class Engine {
     const open = cs.filter((c) => !c.closed).map((c) => c.id)
     if (open.length) { this.cb.onLog(`${open.join(', ')}: open curves would make surfaces; Multitude models solids, so select closed curves`); return }
     let deleteInput = 'No'
+    const level = (c: VCurve) => c.points.every((q) => Math.abs(q[2] - c.points[0][2]) < 1e-6)
+    if (!cs.every(level)) {
+      // Upright or tilted: along the curve plane's normal, by a distance in metres (Rhino).
+      while (true) {
+        const a: Answer = yield { prompt: 'Extrusion distance in metres', want: 'enter', accept: 'number', options: [{ name: 'DeleteInput', value: deleteInput }], optionKinds: { DeleteInput: ['No', 'Yes'] } }
+        if (a.t === 'option' && a.name === 'DeleteInput') { deleteInput = a.value; continue }
+        if (a.t !== 'number' || a.v === 0) return
+        const newIds = ids.map(() => this.freshId())
+        this.emit(this.makeEdit('extrude', ids, { distance: a.v, floors: Math.max(1, Math.round(Math.abs(a.v) / this.ftf)), new_ids: newIds, delete_input: deleteInput === 'Yes' }))
+        this.select(newIds)
+        return
+      }
+    }
     const base = cs[0].points[0]
     const at = new THREE.Vector3(base[0], base[1], base[2])
     while (true) {
@@ -2594,16 +2685,155 @@ export class Engine {
     }
   }
 
-  private *flowDifference(): Flow {
-    const keep = yield* this.getObjects('cut')
+  /** BooleanDifference and BooleanSplit, as in Rhino: what to cut, Enter, what cuts it, Enter.
+   * Any shape, any heights (v1.0.1); Difference deletes the cutters, Split keeps them. */
+  private *flowDifference(kind: 'difference' | 'split'): Flow {
+    const keep = yield* this.getObjects(kind === 'split' ? 'split' : 'cut')
     if (!keep.length) return
     this.select([])
-    const a: Answer = yield { prompt: 'Now select the masses to cut away, then Enter', want: 'pick', allowEnter: true }
+    const a: Answer = yield { prompt: `Now select the masses to ${kind === 'split' ? 'split with' : 'cut away'}, then Enter`, want: 'pick', allowEnter: true }
     if (a.t !== 'enter') return
     const cutters = this.ids().filter((x) => !keep.includes(x))
-    if (!cutters.length) { this.cb.onLog('Nothing to cut with'); this.select(keep); return }
-    this.emit(this.makeEdit('difference', keep, { cutters }))
+    if (!cutters.length) { this.cb.onLog(`Nothing to ${kind === 'split' ? 'split' : 'cut'} with`); this.select(keep); return }
+    this.emit(this.makeEdit(kind, keep, { cutters, exact: true }))
     this.select([])
+  }
+
+  private *flowUnion(): Flow {
+    const ids = yield* this.getObjects('join', 2)
+    if (ids.length < 2) return
+    this.emit(this.makeEdit('union', ids, {}))
+  }
+
+  /** Ghost of any edit, worked out by the server (deformations, Booleans), after a short pause. */
+  private serverGhost(edit: Edit) {
+    window.clearTimeout(this.ghostTimer)
+    const ticket = ++this.ghostTicket
+    this.ghostTimer = window.setTimeout(() => {
+      this.cb.previewEdit(edit).then((ms) => { if (ms && ticket === this.ghostTicket && this.flow) this.drawGhost(ms) }, () => undefined)
+    }, 80)
+  }
+
+  private *axisPoints(start: string, end: string): Generator<Ask, [THREE.Vector3, THREE.Vector3] | null, Answer> {
+    const a: Answer = yield { prompt: start, want: 'point' }
+    if (a.t !== 'point') return null
+    const b: Answer = yield { prompt: end, want: 'point', from: a.p, hover: (q) => { if (q) this.draftLine([a.p, q]) } }
+    if (b.t !== 'point' || b.p.distanceTo(a.p) < 1e-6) { this.clearDraft(); return null }
+    return [a.p, b.p]
+  }
+
+  /** Twist, as in Rhino: objects, the axis, then an angle typed or between two reference points. */
+  private *flowTwist(): Flow {
+    const ids = yield* this.getObjects('twist')
+    if (!ids.length) return
+    const ax = yield* this.axisPoints('Start of twist axis', 'End of twist axis')
+    if (!ax) return
+    const [A, B] = ax
+    const make = (deg: number) => this.makeEdit('twist', ids, { a: xyz(A), b: xyz(B), angle: deg })
+    const c: Answer = yield { prompt: 'Angle or first reference point', want: 'point', from: B, accept: 'number' }
+    let deg = NaN
+    if (c.t === 'number') deg = c.v
+    else if (c.t === 'point') {
+      const d: Answer = yield { prompt: 'Second reference point', want: 'point', from: B, accept: 'number', hover: (q) => { if (q) this.serverGhost(make(angleAbout(A, B, c.p, q))) } }
+      deg = d.t === 'number' ? d.v : d.t === 'point' ? angleAbout(A, B, c.p, d.p) : NaN
+    }
+    this.clearGhost(); this.clearDraft()
+    if (Number.isFinite(deg) && Math.abs(deg) > 1e-6) this.emit(make(deg))
+  }
+
+  /** Bend, as in Rhino: objects, the spine, then a point the spine bends toward. The spine keeps
+   * its length and becomes an arc leaving its start in the same direction. */
+  private *flowBend(): Flow {
+    const ids = yield* this.getObjects('bend')
+    if (!ids.length) return
+    const ax = yield* this.axisPoints('Start of spine', 'End of spine')
+    if (!ax) return
+    const [A, B] = ax
+    const make = (P: THREE.Vector3) => {
+      const L = B.distanceTo(A), u = B.clone().sub(A).normalize(), w = P.clone().sub(A)
+      const s = w.dot(u), perp = w.clone().sub(u.clone().multiplyScalar(s)), t = perp.length()
+      if (t < 1e-6) return null
+      const R = (s * s + t * t) / (2 * t)
+      return this.makeEdit('bend', ids, { a: xyz(A), b: xyz(B), toward: xyz(perp.normalize()), angle: (L / R) * 180 / Math.PI })
+    }
+    const c: Answer = yield { prompt: 'Point to bend through', want: 'point', from: A, hover: (q) => { const e = q && make(q); if (e) this.serverGhost(e) } }
+    this.clearGhost(); this.clearDraft()
+    const e = c.t === 'point' ? make(c.p) : null
+    if (e) this.emit(e)
+  }
+
+  /** Taper, as in Rhino: objects, the axis, a starting distance and an end distance; Flat=Yes
+   * narrows in one direction only, the direction of the starting point. */
+  private *flowTaper(): Flow {
+    const ids = yield* this.getObjects('taper')
+    if (!ids.length) return
+    const ax = yield* this.axisPoints('Start of taper axis', 'End of taper axis')
+    if (!ax) return
+    const [A, B] = ax
+    const u = B.clone().sub(A).normalize()
+    const off = (q: THREE.Vector3, at: THREE.Vector3) => { const w = q.clone().sub(at); return w.sub(u.clone().multiplyScalar(w.dot(u))) }
+    let flat = 'No'
+    let r0 = NaN
+    let dir = this.cpOf(this.active).x.clone()
+    while (true) {
+      const c: Answer = yield { prompt: 'Starting distance', want: 'point', from: A, accept: 'number', options: [{ name: 'Flat', value: flat }], optionKinds: { Flat: ['No', 'Yes'] } }
+      if (c.t === 'option') { flat = c.value; continue }
+      if (c.t === 'number') r0 = c.v
+      else if (c.t === 'point') { const o = off(c.p, A); r0 = o.length(); if (r0 > 1e-6) dir = o.normalize() }
+      break
+    }
+    if (!(r0 > 0)) { this.clearDraft(); return }
+    const make = (r1: number) => this.makeEdit('taper', ids, { a: xyz(A), b: xyz(B), f0: 1, f1: r1 / r0, ...(flat === 'Yes' ? { flat: xyz(dir) } : {}) })
+    const d: Answer = yield { prompt: 'End distance', want: 'point', from: B, accept: 'number', hover: (q) => { if (q) { const r1 = off(q, B).length(); if (r1 > 1e-6) this.serverGhost(make(r1)) } } }
+    const r1 = d.t === 'number' ? d.v : d.t === 'point' ? off(d.p, B).length() : NaN
+    this.clearGhost(); this.clearDraft()
+    if (r1 > 0) this.emit(make(r1))
+  }
+
+  /** Shear, as in Rhino: objects, an origin and a reference point on the base line, then the
+   * angle (typed, or to a second reference point). Points slide along the base line in proportion
+   * to their distance from it, across it in the active construction plane. */
+  private *flowShear(): Flow {
+    const ids = yield* this.getObjects('shear')
+    if (!ids.length) return
+    const ax = yield* this.axisPoints('Origin point', 'Reference point')
+    if (!ax) return
+    const [O, R] = ax
+    const along = R.clone().sub(O).normalize()
+    const n = Engine.normal(this.cpOf(this.active))
+    const by = n.clone().cross(along).normalize()
+    if (by.length() < 1e-6) { this.clearDraft(); this.cb.onLog('The base line runs along the plane normal'); return }
+    const make = (deg: number) => this.makeEdit('shear', ids, { origin: xyz(O), along: xyz(along), by: xyz(by), angle: deg })
+    const toDeg = (q: THREE.Vector3) => { const w = q.clone().sub(O); return Math.atan2(w.dot(along), w.dot(by)) * 180 / Math.PI }
+    const c: Answer = yield { prompt: 'Shear angle, or a point', want: 'point', from: O, accept: 'number', hover: (q) => { if (q) { const a = toDeg(q); if (Math.abs(a) < 89) this.serverGhost(make(a)) } } }
+    const deg = c.t === 'number' ? c.v : c.t === 'point' ? toDeg(c.p) : NaN
+    this.clearGhost(); this.clearDraft()
+    if (Number.isFinite(deg) && Math.abs(deg) > 1e-6 && Math.abs(deg) < 89) this.emit(make(deg))
+  }
+
+  /** Array, as in Rhino: how many along x, y and up, then the spacings, in the active plane's
+   * plan directions (the lot frame when the plane stands upright). */
+  private *flowArray(): Flow {
+    const ids = yield* this.getObjects('array')
+    if (!ids.length) return
+    const ask = (prompt: string) => ({ prompt, want: 'enter' as const, accept: 'number' as const, allowEnter: true })
+    const counts: number[] = []
+    for (const k of ['X', 'Y', 'Z']) {
+      const a: Answer = yield ask(`Number in ${k} direction <1>`)
+      if (a.t === 'enter') counts.push(1)
+      else if (a.t === 'number' && a.v >= 1) counts.push(Math.round(a.v))
+      else return
+    }
+    const spacing = [0, 0, 0]
+    for (const [i, k] of ['X', 'Y', 'Z'].entries()) {
+      if (counts[i] < 2) continue
+      const a: Answer = yield ask(`${k} spacing in metres`)
+      if (a.t !== 'number') return
+      spacing[i] = a.v
+    }
+    const cp = this.cpOf(this.active)
+    const [x, y] = Engine.flat(cp) ? [cp.x, cp.y] : [this.cpX, this.cpY]
+    this.emit(this.makeEdit('array', ids, { nx: counts[0], ny: counts[1], nz: counts[2], x: [x.x, x.y], y: [y.x, y.y], sx: spacing[0], sy: spacing[1], sz: spacing[2] }))
   }
 
   /** The value for a gumball handle that was clicked rather than dragged. */
@@ -2733,6 +2963,17 @@ function closeCcw(ring: Ring): Ring {
   for (let i = 0; i < pts.length; i++) { const [x1, y1] = pts[i], [x2, y2] = pts[(i + 1) % pts.length]; a += x1 * y2 - x2 * y1 }
   if (a < 0) pts.reverse()
   return [...pts, pts[0]]
+}
+
+const xyz = (p: THREE.Vector3): [number, number, number] => [p.x, p.y, p.z]
+
+/** Signed angle in degrees from p to q, turning about the axis a-b (right-hand rule). */
+function angleAbout(a: THREE.Vector3, b: THREE.Vector3, p: THREE.Vector3, q: THREE.Vector3): number {
+  const u = b.clone().sub(a).normalize()
+  const flat = (r: THREE.Vector3) => { const w = r.clone().sub(a); return w.sub(u.clone().multiplyScalar(w.dot(u))) }
+  const v1 = flat(p), v2 = flat(q)
+  if (v1.length() < 1e-9 || v2.length() < 1e-9) return 0
+  return Math.atan2(v1.clone().cross(v2).dot(u), v1.dot(v2)) * 180 / Math.PI
 }
 
 /** Does the screen segment a-b cross the box? (Ends inside are checked by the caller.) */

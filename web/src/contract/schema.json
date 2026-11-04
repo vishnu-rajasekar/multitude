@@ -523,7 +523,7 @@
    "type": "object"
   },
   "Edit": {
-   "description": "One change made by the designer, kept as a step rather than as its result.\n\nAn option is its recipe plus its edits, played in order. So changing the recipe or the floor\nheight plays the same edits again on the new base, instead of throwing them away. Heights in\nedits are in storeys, so they follow the floor height.\n\nkind and params:\n  verb        verb, then that verb's own parameters (verbs.py)\n  add         mass_id, footprint, floors, base_storeys\n  move        dx, dy, dstoreys\n  copy        dx, dy, dstoreys, new_ids (one per target)\n  rotate      angle (degrees, anticlockwise), ox, oy (centre; omitted = each mass's centroid)\n  scale       fu, fv, ox, oy, angle (the axes u and v are turned this many degrees from x and y)\n  mirror      ax, ay, bx, by (a line in plan), copy (bool), new_ids\n  storeys     floors (set), or delta (add)\n  wall        mx, my (middle of the wall), nx, ny (its outward normal), distance\n  outline     footprint (replaces the plan)\n  difference  cutters (ids removed from the targets where their heights overlap)\n  delete      nothing\n  curve       curve_id, points [[x, y, z], ...], closed, circle [cx, cy, cz, r] (v1.0.1)\n  extrude     targets are closed flat curves: floors, new_ids, delete_input (ExtrudeCrv)\n\nmove, copy, rotate, scale, mirror and delete act on curves as well as masses.",
+   "description": "One change made by the designer, kept as a step rather than as its result.\n\nAn option is its recipe plus its edits, played in order. So changing the recipe or the floor\nheight plays the same edits again on the new base, instead of throwing them away. Heights in\nedits are in storeys, so they follow the floor height.\n\nkind and params:\n  verb        verb, then that verb's own parameters (verbs.py)\n  add         mass_id, footprint, floors, base_storeys\n  move        dx, dy, dstoreys\n  copy        dx, dy, dstoreys, new_ids (one per target)\n  rotate      angle (degrees, anticlockwise), ox, oy (centre; omitted = each mass's centroid)\n  scale       fu, fv, ox, oy, angle (the axes u and v are turned this many degrees from x and y)\n  mirror      ax, ay, bx, by (a line in plan), copy (bool), new_ids\n  storeys     floors (set), or delta (add)\n  wall        mx, my (middle of the wall), nx, ny (its outward normal), distance\n  outline     footprint (replaces the plan)\n  difference  cutters (ids removed from the targets where their heights overlap)\n  delete      nothing\n  curve       curve_id, points [[x, y, z], ...], closed, circle [cx, cy, cz, r] (v1.0.1)\n  extrude     targets are closed flat curves: floors, new_ids, delete_input (ExtrudeCrv);\n              an upright curve goes along its plane's normal by distance (metres)\n  twist, taper, shear, bend, union, split, and difference with exact: solid_edits.py\n  array       nx, ny, nz, x and y (plan unit directions), sx, sy, sz (metres): edits._array\n\nmove, copy, rotate, scale, mirror and delete act on curves as well as masses.",
    "properties": {
     "enabled": {
      "default": true,
@@ -547,7 +547,14 @@
       "difference",
       "delete",
       "curve",
-      "extrude"
+      "extrude",
+      "twist",
+      "taper",
+      "shear",
+      "bend",
+      "union",
+      "split",
+      "array"
      ],
      "type": "string"
     },
@@ -690,7 +697,7 @@
    "type": "object"
   },
   "Mass": {
-   "description": "One extruded building volume with a stable identifier.",
+   "description": "One building volume with a stable identifier. Usually a plan pushed straight up (footprint,\nbase, height). With `solid`, any closed shape: then footprint is its outline seen from above\nand height runs from its lowest to its highest point (solid.py).",
    "properties": {
     "base_m": {
      "default": 0.0,
@@ -739,6 +746,17 @@
       "manual"
      ],
      "type": "string"
+    },
+    "solid": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/SolidMesh"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
     }
    },
    "required": [
@@ -749,7 +767,8 @@
     "floors",
     "height_m",
     "locked",
-    "created_by"
+    "created_by",
+    "solid"
    ],
    "title": "Mass",
    "type": "object"
@@ -1202,6 +1221,55 @@
     "shape_note"
    ],
    "title": "SiteSummary",
+   "type": "object"
+  },
+  "SolidMesh": {
+   "description": "A closed triangle mesh in metres, local frame (solid.py). Only for masses that are not a plan\npushed straight up: sloped, twisted, bent (v1.0.1).",
+   "properties": {
+    "triangles": {
+     "items": {
+      "maxItems": 3,
+      "minItems": 3,
+      "prefixItems": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "integer"
+       },
+       {
+        "type": "integer"
+       }
+      ],
+      "type": "array"
+     },
+     "type": "array"
+    },
+    "vertices": {
+     "items": {
+      "maxItems": 3,
+      "minItems": 3,
+      "prefixItems": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "number"
+       },
+       {
+        "type": "number"
+       }
+      ],
+      "type": "array"
+     },
+     "type": "array"
+    }
+   },
+   "required": [
+    "vertices",
+    "triangles"
+   ],
+   "title": "SolidMesh",
    "type": "object"
   },
   "StreetEdge": {

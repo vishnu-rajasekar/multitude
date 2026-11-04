@@ -22,6 +22,7 @@ interface Props {
   onRedo: () => void
   onLive: (m: VMass[] | null) => void
   previewVerb: (verb: string, targets: string[], params: Record<string, number | string>) => Promise<VMass[] | null>
+  previewEdit: (e: Edit) => Promise<VMass[] | null>
   undoState: { past: number; future: number }
   engineRef?: (e: Engine | null) => void
 }
@@ -52,17 +53,17 @@ const VERB_ICON: Record<string, string> = {
   carve: 'M3 8h6V3h8v14H3z', puncture: 'M3 3h14v14H3z M8 8h4v4H8z', taper: 'M2 18h16v-4h-3v-4h-3V6H9V3H6v15', array: 'M2 6h4v9H2z M8 6h4v9H8z M14 6h4v9h-4z',
 }
 const GRID_SIZES = [0.25, 0.5, 1, 1.5, 3, 5]
-const SNAPS: SnapName[] = ['End', 'Mid', 'Cen', 'Quad', 'Int', 'Perp', 'Near']
+const SNAPS: SnapName[] = ['End', 'Mid', 'Cen', 'Quad', 'Vertex', 'Int', 'Perp', 'Near']
 const TABS: [ViewKind | null, string][] = [[null, '4 views'], ['perspective', 'Perspective'], ['top', 'Top'], ['front', 'Front'], ['right', 'Right']]
 
 const SHOWN_ROWS = 8
 
-export function Viewport({ scene, masses, curves, floorToFloor, theme, verbs, selected, hud, onEdit, onSelect, onLock, onUndo, onRedo, onLive, previewVerb, undoState, engineRef }: Props) {
+export function Viewport({ scene, masses, curves, floorToFloor, theme, verbs, selected, hud, onEdit, onSelect, onLock, onUndo, onRedo, onLive, previewVerb, previewEdit, undoState, engineRef }: Props) {
   const host = useRef<HTMLDivElement>(null)
   const eng = useRef<Engine | null>(null)
   const input = useRef<HTMLInputElement>(null)
-  const handlers = useRef({ onEdit, onSelect, onLock, onUndo, onRedo, onLive, previewVerb })
-  useEffect(() => { handlers.current = { onEdit, onSelect, onLock, onUndo, onRedo, onLive, previewVerb } })
+  const handlers = useRef({ onEdit, onSelect, onLock, onUndo, onRedo, onLive, previewVerb, previewEdit })
+  useEffect(() => { handlers.current = { onEdit, onSelect, onLock, onUndo, onRedo, onLive, previewVerb, previewEdit } })
   const [prompt, setPrompt] = useState<PromptView>({ text: 'Command', options: [], active: false })
   const [log, setLog] = useState<string[]>(['Type a command, or start typing anywhere. Enter or right-click repeats the last one.'])
   const [cursor, setCursor] = useState<[number, number, number] | null>(null)
@@ -86,6 +87,7 @@ export function Viewport({ scene, masses, curves, floorToFloor, theme, verbs, se
       onRedo: () => handlers.current.onRedo(),
       onLive: (m) => handlers.current.onLive(m),
       previewVerb: (v, t, p) => handlers.current.previewVerb(v, t, p),
+      previewEdit: (e) => handlers.current.previewEdit(e),
       onPrompt: setPrompt,
       onLog: (t) => setLog((l) => [...l.slice(-80), t]),
       onCursor: setCursor,
