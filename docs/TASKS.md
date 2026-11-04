@@ -51,8 +51,8 @@ reviewer for now (no live channel; reviews are run with the Codex CLI and record
 | MT-43 | Research: faster simulation; response on USD BRep | Claude | done | `docs/SIMULATION_RESEARCH.md`, D21, D22 |
 | MT-44 | Case study update and demo recording for a PDF and a website | Claude | done | `docs/CASE_STUDY.md`, `scripts/record_demo.py`, `docs/demo/` |
 | MT-46 | Logo for the website and the Rhino plug-in | Claude | done; panel icon needs a Rhino restart to see | `docs/brand/`, `scripts/build_logo.py`, `LogoMark` in `ui.tsx`, `Resources/multitude.ico` |
-| MT-47 | v1.0.1 step 1: Rhino fidelity on existing tools (Undo inside commands, curves as objects, ExtrudeCrv, CPlane options, Vertex and Quad snaps) | Claude | in progress | plan in `docs/STATUS.md`; saved-project regression test first |
-| MT-48 | v1.0.1 step 2: solids with Manifold (sloped and twisted), metrics on storey plates, Booleans, Twist, Bend, Taper, Shear, Array, face push and pull | Claude | next | user check-in after this step |
+| MT-47 | v1.0.1 step 1: Rhino fidelity on existing tools (Undo inside commands, curves as objects, ExtrudeCrv, CPlane per view, Planar, Quad snap) | Claude | done, needs the user's hands | D23; `curves.py`, `test_curves.py`; browser checks `check_undo_inside_commands`, `check_curves`, `check_cplanes`; `scripts/saved_projects.py` (1,889 saved options unchanged). Vertex snap moved to step 2 (it needs solids) |
+| MT-48 | v1.0.1 step 2: solids with Manifold (sloped and twisted), metrics on storey plates, Booleans, Twist, Bend, Taper, Shear, Array, face push and pull, Vertex snap | Claude | in progress | user check-in after this step |
 | MT-49 | v1.0.1 step 3: verb definitions made of primitives; the 30 book verbs and 5 aggregations; eval E14 | Claude | planned | `docs/GRAMMAR.md` |
 | MT-50 | v1.0.1 step 4: verbs as blocks (place with prompts, panel, VerbEdit with its own Undo, update all or save as new, shared library, RecordVerb) | Claude | planned | user check-in after this step |
 | MT-51 | v1.0.1 step 5: grammar (derivations, lot and envelope limits, explore, refine, combine, archive); evals E15 to E18 | Claude | planned | |
