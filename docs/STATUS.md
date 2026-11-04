@@ -17,8 +17,12 @@ grammar that composes verbs to explore designs inside the lot and zoning envelop
 | 2. Solids (Manifold): sloped, twisted and bent masses; Twist, Bend, Taper, Shear, Array, BooleanUnion, BooleanDifference, BooleanSplit on any shape; upright ExtrudeCrv; Vertex snap; metrics by storey with exact lot and envelope checks; parked studies say "not run"; .3dm and .glb write meshes | done; needs the user's hands | D24; `test_solid.py` (18); browser check `check_solids`; saved options unchanged. Not done: face push and pull on a sloped mass |
 | 3 to 6. Verb definitions, verbs as blocks, grammar, Explore mode | planned | |
 
-Open questions for the user: Planar on (as Multitude always behaved) or off (Rhino's default); how
-the new commands feel by hand before verbs are built on them (check-in after step 2).
+Check-in after step 2 (4 Nov), the user's notes and what was done: Planar now starts off, as in
+Rhino; prompt options have an underlined letter that chooses them (letter, then Enter); curves on
+the grid now draw in front of it; Puncture takes Align (world, mass, CPlane) and Angle; Twist,
+Bend, Taper, Shear, Array, BooleanUnion and BooleanSplit are on the tool rail, and Bend and Twist
+are in the Verbs list (they run the Rhino commands until step 3 makes them book verbs). Browser
+check `check_option_letters`. Still open: more of the user's hands on the modelling.
 
 ## What exists and was checked
 

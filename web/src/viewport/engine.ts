@@ -40,7 +40,9 @@ export interface VerbInfo {
   summary: string
   params: Record<string, { default: number | string; help: string }>
 }
-export interface PromptOption { name: string; value: string }
+/** `key` is the index of the underlined letter in `name`: typing that letter, then Enter or
+ * Space, chooses the option, as in Rhino. */
+export interface PromptOption { name: string; value: string; key?: number }
 export interface PromptView { text: string; options: PromptOption[]; active: boolean }
 export type SnapName = 'End' | 'Mid' | 'Cen' | 'Quad' | 'Vertex' | 'Int' | 'Perp' | 'Near'
 export interface EngineState {
@@ -308,6 +310,7 @@ export class Engine {
   private emitCount = 0
   private ask: Ask | null = null
   private optPending: string | null = null
+  private promptOptions: PromptOption[] = []
   private lock: { dist?: number; angle?: number } = {}
   private lastCommand = ''
   private lastMade: string[] = []
@@ -323,7 +326,7 @@ export class Engine {
   // Points picked without a snap after the first stay on a plane through the last point, parallel
   // to the construction plane (Rhino's Planar mode). On, as Multitude always behaved; Rhino starts
   // with it off. Kept on until the designer says which they want.
-  private planar = true
+  private planar = false // Rhino starts with Planar off
   private theme: Theme = 'dark'
   private ghostTicket = 0
   private ghostTimer = 0
@@ -677,7 +680,10 @@ export class Engine {
       ;(i % 5 === 0 ? major : pts).push(-GRID_N, v, 0, GRID_N, v, 0, v, -GRID_N, 0, v, GRID_N, 0)
     }
     const mk = (a: number[], col: number) => {
-      const l = new THREE.LineSegments(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(a, 3)), new THREE.LineBasicMaterial({ color: col }))
+      // The grid is drawn first and writes no depth, so curves and edges lying on it always show
+      // in front of it, as in Rhino. Masses drawn later still hide it.
+      const l = new THREE.LineSegments(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(a, 3)), new THREE.LineBasicMaterial({ color: col, depthWrite: false }))
+      l.renderOrder = -10
       onLayers(l, LAYER_ALL)
       return l
     }
@@ -1959,7 +1965,9 @@ export class Engine {
     const lockNote = [this.lock.dist !== undefined ? `distance ${this.lock.dist}` : '', this.lock.angle !== undefined ? `angle ${this.lock.angle}` : ''].filter(Boolean).join(', ')
     // Rhino offers Undo in the prompt once there is an input to take back.
     const undo = this.flowAnswers.length && !a.options?.some((o) => o.name === 'Undo') ? [{ name: 'Undo', value: '' }] : []
-    this.cb.onPrompt({ text: `${a.prompt}${sel}${lockNote ? ` [${lockNote}]` : ''}`, options: [...(a.options ?? []), ...undo], active: true })
+    const options = withKeys([...(a.options ?? []), ...undo], a.optionKinds)
+    this.promptOptions = options
+    this.cb.onPrompt({ text: `${a.prompt}${sel}${lockNote ? ` [${lockNote}]` : ''}`, options, active: true })
   }
 
   /** The option named here: a number asks for its value; a choice moves on to the next one. */
@@ -2175,6 +2183,11 @@ export class Engine {
       if (Number.isNaN(v)) { this.cb.onLog(`${name} needs a number`); return }
       this.answer({ t: 'option', name, value: String(v) })
       return
+    }
+    // The underlined letter of an option, as in Rhino.
+    if (/^[a-z]$/i.test(text)) {
+      const o = this.promptOptions.find((k) => k.key !== undefined && k.name[k.key].toLowerCase() === text.toLowerCase())
+      if (o) { this.chooseOption(o.name); return }
     }
     // Option=value, Option value, or an option's name alone.
     const opts = a.options ?? []
@@ -2862,8 +2875,13 @@ export class Engine {
   private *flowVerb(spec: VerbInfo): Flow {
     const ids = yield* this.getObjects(spec.name, spec.multi ? 2 : 1)
     if (!ids.length) return
-    const keys = Object.keys(spec.params)
-    const params: Record<string, number | string> = Object.fromEntries(keys.map((k) => [k, spec.params[k].default]))
+    // cplane_deg is not asked for: it records the active view's CPlane, which Align=cplane follows.
+    const keys = Object.keys(spec.params).filter((k) => k !== 'cplane_deg')
+    const params: Record<string, number | string> = Object.fromEntries(Object.keys(spec.params).map((k) => [k, spec.params[k].default]))
+    if ('cplane_deg' in spec.params) {
+      const x = this.cpOf(this.active).x
+      params.cplane_deg = Math.round(((Math.atan2(x.y, x.x) * 180) / Math.PI) * 1e6) / 1e6
+    }
     const dirKey = keys.find((k) => k === 'corner' || k === 'side' || k === 'direction')
     const kinds: Record<string, 'number' | string[]> = Object.fromEntries(keys.map((k) => {
       const d = spec.params[k].default
@@ -2871,6 +2889,7 @@ export class Engine {
       if (k === 'corner') return [k, ['NE', 'NW', 'SW', 'SE']]
       if (k === 'side' || k === 'direction') return [k, ['N', 'E', 'S', 'W']]
       if (k === 'axis') return [k, ['long', 'short']]
+      if (k === 'align') return [k, ['world', 'mass', 'cplane']]
       return [k, [String(d)]]
     }))
     const centre = () => {
@@ -2948,6 +2967,20 @@ export class Engine {
     a.options = keys.map((k) => ({ name: k, value: String(params[k]) }))
     this.publishPrompt()
   }
+}
+
+/** Give each option an underlined letter: its first letter if free, else its next capital, else
+ * any letter of its name. Letters that are themselves one of the prompt's values (N, E, S, W for a
+ * side) are never used, so typing them still gives the value. */
+export function withKeys(options: PromptOption[], kinds?: Record<string, 'number' | string[]>): PromptOption[] {
+  const taken = new Set<string>()
+  for (const k of Object.values(kinds ?? {})) if (Array.isArray(k)) for (const v of k) if (v.length === 1) taken.add(v.toLowerCase())
+  return options.map((o) => {
+    const order = [0, ...[...o.name].flatMap((ch, i) => (i > 0 && ch >= 'A' && ch <= 'Z' ? [i] : [])), ...[...o.name].map((_, i) => i)]
+    const key = order.find((i) => /[a-z]/i.test(o.name[i]) && !taken.has(o.name[i].toLowerCase()))
+    if (key !== undefined) taken.add(o.name[key].toLowerCase())
+    return { ...o, key }
+  })
 }
 
 function planSign(r: Ring) {

@@ -198,6 +198,57 @@ def check_cplanes(page, url):
     print("construction planes per view: Top, Front, Elevation, Previous, 3Point, Lot")
 
 
+def check_option_letters(page, url):
+    """v1.0.1, as in Rhino: each prompt option has an underlined letter; typing it and pressing
+    Enter chooses the option. Planar starts off. Puncture takes an alignment and an angle."""
+    pid = page.evaluate(
+        "async (lot) => (await fetch('/api/projects', {method: 'POST', headers: {'Content-Type':"
+        " 'application/json'}, body: JSON.stringify({name: 'letters', site_bbl: lot})})"
+        ".then((r) => r.json())).id", LOT)
+    page.goto(f"{url}?pid={pid}#design")
+    page.wait_for_selector(".vp-canvas", timeout=30000)
+    page.wait_for_timeout(1200)
+    cmd = page.locator("input.vp-cmd")
+    last = ("(p) => fetch(`/api/projects/${p}`).then((r) => r.json()).then((j) => {"
+            " const o = j.project.selected ? j.project.options[j.project.selected] : null;"
+            " return o ? {edit: o.edits.at(-1), curves: o.curves.map((c) => c.closed)} : null })")
+
+    def typed(*words):
+        for t in words:
+            cmd.fill(t)
+            cmd.press("Enter")
+            page.wait_for_timeout(120)
+
+    def wait_for(test, what):
+        for _ in range(100):
+            m = page.evaluate(last, pid)
+            if m and test(m):
+                return m
+            page.wait_for_timeout(150)
+        raise AssertionError(f"{what}: {page.evaluate(last, pid)}")
+
+    planar = page.locator(".vp-status button", has_text="Planar")
+    assert "on" not in (planar.get_attribute("class") or ""), "Planar should start off, as in Rhino"
+    typed("Polyline", "0,0", "12,0", "12,10")
+    close = page.locator(".vp-line .vp-opt", has_text="Close")
+    assert close.locator("u").inner_text() == "C", close.inner_html()
+    assert page.locator(".vp-line .vp-opt", has_text="Undo").locator("u").inner_text() == "U"
+    typed("c")
+    wait_for(lambda m: m["curves"] == [True], "typing C did not close the polyline")
+    typed("Box", "0,20", "@20,12", "9", "Puncture")
+    align = page.locator(".vp-line .vp-opt", has_text="align")
+    key = align.locator("u").inner_text()
+    assert key.lower() == "l", f"align should be chosen with L (A is angle's): {align.inner_html()}"
+    typed("l")  # world -> mass
+    shown = page.locator(".vp-line label").inner_text()
+    assert "align=mass" in shown.lower(), shown
+    typed("a", "10", "")  # 8 m turned 10 degrees still fits 12 m with 1 m spare
+    m = wait_for(lambda m: m["edit"]["kind"] == "verb", "Puncture was not placed")
+    got = m["edit"]["params"]
+    assert got["verb"] == "puncture" and got["align"] == "mass" and got["angle"] == 10, got
+    print("underlined option letters: C closes a polyline, U undoes; Puncture align and angle; Planar off")
+
+
 def check_solids(page, url):
     """v1.0.1 step 2, as in Rhino: Twist, Taper, Shear and Bend make sloped solids; Booleans work
     on any shape; Array copies in one step; an upright curve extrudes along its normal; Undo takes
@@ -1277,6 +1328,7 @@ with sync_playwright() as p:
     check_curves(page, url)
     check_cplanes(page, url)
     check_solids(page, url)
+    check_option_letters(page, url)
     print("console errors:", errors or "none")
     assert not errors, errors
     b.close()
