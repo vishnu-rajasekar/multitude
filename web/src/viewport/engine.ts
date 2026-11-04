@@ -23,9 +23,9 @@
 // Units are metres, Z is up. World x is east and y is north, the same frame as the backend.
 import * as THREE from 'three'
 import type { Edit } from '../contract/types'
-import { applyLocal, clone, newEditId, planArea, type Ring, type VMass } from './edit-local'
+import { applyLocal, applyLocalModel, clone, newEditId, planArea, ringArea, type P3, type Ring, type VCurve, type VMass } from './edit-local'
 
-export type { Ring, VMass } from './edit-local'
+export type { Ring, VCurve, VMass } from './edit-local'
 
 export interface SceneData {
   site: Ring[]
@@ -42,7 +42,7 @@ export interface VerbInfo {
 }
 export interface PromptOption { name: string; value: string }
 export interface PromptView { text: string; options: PromptOption[]; active: boolean }
-export type SnapName = 'End' | 'Mid' | 'Cen' | 'Int' | 'Perp' | 'Near'
+export type SnapName = 'End' | 'Mid' | 'Cen' | 'Quad' | 'Int' | 'Perp' | 'Near'
 export interface EngineState {
   grid: boolean; ortho: boolean; osnap: boolean; snaps: SnapName[]; snapSize: number
   cplane: 'lot' | 'world'; maxed: ViewKind | null; walls: boolean
@@ -128,8 +128,10 @@ const DIRS8: [string, number][] = [['E', 0], ['NE', 45], ['N', 90], ['NW', 135],
 
 // Typed names, with what the list under the command line says about each.
 export const COMMANDS: [string, string][] = [
-  ['Box', 'Two corners, then a height'], ['Rectangle', 'Same as Box'],
-  ['Polyline', 'Any outline, then a height'], ['Circle', 'Centre, radius, then a height'],
+  ['Box', 'Two corners, then a height'], ['Line', 'A curve between two points'],
+  ['Polyline', 'A curve through points; Enter ends it, Close or the first point closes it'],
+  ['Rectangle', 'A closed curve from two corners'], ['Circle', 'A closed curve from a centre and a radius'],
+  ['ExtrudeCrv', 'Closed curves pushed up into masses'],
   ['Move', 'From a point to a point'], ['Copy', 'From a point to as many points as you like'],
   ['Rotate', 'Centre, then an angle or two points'], ['Scale', 'Plan scale about a point'],
   ['Scale1', 'Plan scale along one direction'], ['Mirror', 'About a line in plan'],
@@ -138,7 +140,7 @@ export const COMMANDS: [string, string][] = [
   ['BooleanUnion', 'Join touching masses of the same height'], ['BooleanDifference', 'Cut some masses out of others'],
   ['Lock', 'Keep the selection exactly as it is'], ['Unlock', 'Unlock everything'],
   ['Hide', 'Hide the selection'], ['Show', 'Show everything'],
-  ['SelAll', 'Select everything'], ['SelNone', 'Select nothing'], ['SelLast', 'Select what was just made'], ['Invert', 'Swap selected and not'],
+  ['SelAll', 'Select everything'], ['SelCrv', 'Select all curves'], ['SelNone', 'Select nothing'], ['SelLast', 'Select what was just made'], ['Invert', 'Swap selected and not'],
   ['ZE', 'Zoom to everything'], ['ZS', 'Zoom to the selection'],
   ['Top', 'Maximise the Top view'], ['Front', 'Maximise the Front view'], ['Right', 'Maximise the Right view'], ['Perspective', 'Maximise Perspective'],
   ['4View', 'Back to four views'], ['Undo', 'Step back'], ['Redo', 'Step forward'],
@@ -225,6 +227,10 @@ export class Engine {
   private fog = new THREE.Fog(0x000000, 100, 1000)
   private sun: THREE.DirectionalLight
   private masses: VMass[] = []
+  // Curves kept in the model, as in Rhino (v1.0.1). Drawn in every view, picked by their lines.
+  private curves: VCurve[] = []
+  private curveGroup = new THREE.Group()
+  private curveViews = new Map<string, { key: string; line: THREE.Line; mat: THREE.LineBasicMaterial }>()
   private viewsById = new Map<string, MassView>()
   private selected = new Set<string>()
   private hidden = new Set<string>()
@@ -238,6 +244,13 @@ export class Engine {
   private raf = 0
   private drag: null | { mode: string; [k: string]: unknown } = null
   private flow: Flow | null = null
+  // In-command Undo (Rhino): the answers given so far, and how many model changes each one made.
+  // Undo drops the last answer, takes back what it changed, and plays the rest again quietly.
+  private flowMake: (() => Flow) | null = null
+  private flowAnswers: Answer[] = []
+  private flowEmits: number[] = []
+  private replaying = false
+  private emitCount = 0
   private ask: Ask | null = null
   private optPending: string | null = null
   private lock: { dist?: number; angle?: number } = {}
@@ -282,7 +295,7 @@ export class Engine {
     this.hemi = new THREE.HemisphereLight(c.hemi[0], c.hemi[1], c.hemi[2])
     this.sun = new THREE.DirectionalLight(0xffffff, c.sun)
     this.sun.position.set(-60, -100, 160)
-    this.scene.add(this.hemi, this.sun, this.gridGroup, this.ctxGroup, this.massGroup, this.draftGroup, this.ghostGroup, this.subGroup, this.gumball)
+    this.scene.add(this.hemi, this.sun, this.gridGroup, this.ctxGroup, this.massGroup, this.curveGroup, this.draftGroup, this.ghostGroup, this.subGroup, this.gumball)
     this.snapMarker = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial({ color: c.draft, depthTest: false }))
     this.snapMarker.renderOrder = 30
     this.snapMarker.visible = false
@@ -393,7 +406,7 @@ export class Engine {
   setMasses(ms: VMass[]) {
     // A reply landing in the middle of a gumball drag would snatch the masses from under the hand.
     if (this.drag && String(this.drag.mode).match(/^(move|scale|rotate)/)) { this.heldMasses = ms; return }
-    const known = new Set(ms.map((m) => m.id))
+    const known = new Set([...ms.map((m) => m.id), ...this.curves.map((c) => c.id)])
     const was = [...this.selected]
     let changed = false
     for (const id of was) {
@@ -413,10 +426,70 @@ export class Engine {
   }
 
   select(ids: string[]) {
-    this.selected = new Set(ids.filter((id) => this.masses.some((m) => m.id === id && !m.locked)))
+    this.selected = new Set(ids.filter((id) => this.masses.some((m) => m.id === id && !m.locked) || this.curves.some((c) => c.id === id)))
     this.clearSub()
     this.syncMasses()
+    this.syncCurves()
     this.cb.onSelect([...this.selected])
+  }
+
+  /** Replace the curves (a server reply). The selection keeps only what still exists. */
+  setCurves(cs: VCurve[]) {
+    if (this.drag && String(this.drag.mode).match(/^(move|scale|rotate)/)) return
+    this.curves = clone(cs)
+    for (const c of cs) {
+      const n = Number(c.id.replace(/\D/g, ''))
+      if (c.id.startsWith('h') && n >= this.nextId) this.nextId = n + 1
+    }
+    const known = new Set([...this.masses.map((m) => m.id), ...cs.map((c) => c.id)])
+    const before = this.selected.size
+    for (const id of [...this.selected]) if (!known.has(id)) this.selected.delete(id)
+    this.syncCurves()
+    if (this.selected.size !== before) this.cb.onSelect([...this.selected])
+  }
+
+  private syncCurves() {
+    const seen = new Set<string>()
+    for (const c of this.curves) {
+      seen.add(c.id)
+      const key = JSON.stringify([c.points, c.closed])
+      let v = this.curveViews.get(c.id)
+      if (!v || v.key !== key) {
+        if (v) { disposeTree(v.line); this.curveGroup.remove(v.line) }
+        const g = new THREE.BufferGeometry().setFromPoints(c.points.map((q) => new THREE.Vector3(q[0], q[1], q[2])))
+        const mat = new THREE.LineBasicMaterial({ color: this.col.wire })
+        const line = c.closed ? new THREE.LineLoop(g, mat) : new THREE.Line(g, mat)
+        line.userData.id = c.id
+        line.renderOrder = 5
+        onLayers(line, LAYER_ALL)
+        this.curveGroup.add(line)
+        v = { key, line, mat }
+        this.curveViews.set(c.id, v)
+        this.snapCache = null
+      }
+      const sel = this.selected.has(c.id)
+      v.mat.color.setHex(sel ? this.col.sel : this.hoverId === c.id ? this.col.draft : this.col.wire)
+      v.line.visible = !this.hidden.has(c.id)
+    }
+    for (const [id, v] of this.curveViews) {
+      if (!seen.has(id)) { disposeTree(v.line); this.curveGroup.remove(v.line); this.curveViews.delete(id); this.snapCache = null }
+    }
+    this.dirty = true
+  }
+
+  /** The curve whose line passes nearest the cursor on screen, within 8 pixels. */
+  private pickCurve(v: View, x: number, y: number): string | null {
+    let best: string | null = null, bd = 8
+    for (const c of this.curves) {
+      if (this.hidden.has(c.id)) continue
+      const pts = c.points.map((q) => this.screenOf(v, new THREE.Vector3(q[0], q[1], q[2])))
+      const n = c.closed ? pts.length : pts.length - 1
+      for (let i = 0; i < n; i++) {
+        const d = distToSeg(x, y, pts[i], pts[(i + 1) % pts.length])
+        if (d < bd) { bd = d; best = c.id }
+      }
+    }
+    return best
   }
 
   getSelected() { return [...this.selected] }
@@ -521,6 +594,7 @@ export class Engine {
       const m = this.masses.find((k) => k.id === x), v = x ? this.viewsById.get(x) : null
       if (m && v) this.paintMass(m, v)
     }
+    if ([old, id].some((x) => x && this.curveViews.has(x))) this.syncCurves()
     this.dirty = true
   }
 
@@ -883,6 +957,8 @@ export class Engine {
   private massMeshes() { return [...this.viewsById.values()].filter((k) => k.group.visible).map((k) => k.mesh) }
 
   private pickMass(v: View, x: number, y: number): string | null {
+    const curve = this.pickCurve(v, x, y)
+    if (curve) return curve
     if (v.kind !== 'perspective') return this.pickWire(v, x, y)
     const hit = this.ray(v, x, y).intersectObjects(this.massMeshes(), false)[0]
     const id = hit?.object.userData.id as string | undefined
@@ -1027,6 +1103,25 @@ export class Engine {
         const c = this.ringCentre(m.footprint[0])
         c.z = z
         points.push({ p: c, kind: 'Cen' })
+      }
+    }
+    // Curves: ends and vertices, middles of segments, and a circle's centre and quadrants.
+    for (const c of this.curves) {
+      if (this.hidden.has(c.id) || (this.drag?.mode === 'move-free' && this.selected.has(c.id))) continue
+      const pts = c.points.map((q) => new THREE.Vector3(q[0], q[1], q[2]))
+      const n = c.closed ? pts.length : pts.length - 1
+      for (let i = 0; i < n; i++) {
+        const a = pts[i], b = pts[(i + 1) % pts.length]
+        segs.push({ a, b })
+        if (!c.circle) points.push({ p: a.clone().add(b).multiplyScalar(0.5), kind: 'Mid' })
+      }
+      if (c.circle) {
+        const [cx, cy, cz, r] = c.circle
+        const o = new THREE.Vector3(cx, cy, cz)
+        points.push({ p: o, kind: 'Cen' })
+        for (const d of [this.cpX, this.cpY]) for (const k of [1, -1]) points.push({ p: o.clone().add(d.clone().multiplyScalar(k * r)), kind: 'Quad' })
+      } else {
+        for (const q of c.closed ? pts : [pts[0], pts.at(-1)!, ...pts.slice(1, -1)]) points.push({ p: q, kind: 'End' })
       }
     }
     // Corners of the buildings around, at the ground, so a mass can line up with a neighbour.
@@ -1292,9 +1387,10 @@ export class Engine {
         this.emitDone(d.edit as Edit)
       } else if (d.mode === 'move-free') {
         if (!held) this.setMasses(d.start as VMass[])
+        if (d.startCurves) { this.curves = d.startCurves as VCurve[]; this.syncCurves() }
         this.cb.onPrompt({ text: 'Command', options: [], active: false })
       } else if (!d.moved) {
-        this.startFlow(this.flowHandleValue(String(d.mode)), '')
+        this.startFlow(() => this.flowHandleValue(String(d.mode)), '')
       }
     }
   }
@@ -1432,6 +1528,15 @@ export class Engine {
       const hit = crossing ? touches : inside.every(Boolean)
       if (hit) { if (remove) s.delete(m.id); else s.add(m.id) }
     }
+    for (const c of this.curves) {
+      if (this.hidden.has(c.id)) continue
+      const scr = c.points.map((q) => this.screenOf(v, new THREE.Vector3(q[0], q[1], q[2])))
+      const inBox = ([sx, sy]: [number, number]) => sx >= ax && sx <= bx && sy >= ay && sy <= by
+      const n = c.closed ? scr.length : scr.length - 1
+      const crosses = () => scr.some(inBox) || Array.from({ length: n }, (_, i) => segHitsBox(scr[i], scr[(i + 1) % scr.length], ax, ay, bx, by)).some(Boolean)
+      const hit = crossing ? crosses() : scr.every(inBox)
+      if (hit) { if (remove) s.delete(c.id); else s.add(c.id) }
+    }
     this.select([...s])
     if (this.ask?.want === 'pick') this.publishPrompt()
   }
@@ -1531,12 +1636,13 @@ export class Engine {
     const id = d.over as string
     if (!this.selected.has(id)) this.select([id])
     const m = this.masses.find((k) => k.id === id)
-    if (!m) { this.drag = null; return }
-    const grab = this.ray(v, d.x0 as number, d.y0 as number).intersectObjects(this.massMeshes(), false).find((h) => h.object.userData.id === id)?.point
-    const elev = grab?.z ?? m.base_m + m.height_m
+    const c = this.curves.find((k) => k.id === id)
+    if (!m && !c) { this.drag = null; return }
+    const grab = m ? this.ray(v, d.x0 as number, d.y0 as number).intersectObjects(this.massMeshes(), false).find((h) => h.object.userData.id === id)?.point : null
+    const elev = c ? c.points[0][2] : grab?.z ?? m!.base_m + m!.height_m
     const ask: Ask = { prompt: '', want: 'point', elev }
     // The object leaves its own snap points behind, or a corner would chase the cursor.
-    Object.assign(d, { mode: 'move-free', start: clone(this.masses) })
+    Object.assign(d, { mode: 'move-free', start: clone(this.masses), startCurves: clone(this.curves) })
     this.snapCache = null
     const from = this.pointAt(v, d.x0 as number, d.y0 as number, ask)?.p
     if (!from) { this.drag = null; return }
@@ -1547,25 +1653,28 @@ export class Engine {
 
   private objectDrag(v: View, x: number, y: number) {
     const d = this.drag!
-    const start = d.start as VMass[], from = d.origin as THREE.Vector3
+    const start = d.start as VMass[], startCurves = d.startCurves as VCurve[], from = d.origin as THREE.Vector3
     const hit = this.pointAt(v, x, y, d.ask as Ask)
     if (!hit) return
     this.showSnap(v, hit)
     const ids = this.ids()
     const dx = hit.p.x - from.x, dy = hit.p.y - from.y
     const dk = v.kind === 'top' || v.kind === 'perspective' ? 0 : Math.round((hit.p.z - from.z) / this.ftf)
-    if (!dx && !dy && !dk) { d.moved = false; this.masses = start; this.syncMasses(); return }
+    if (!dx && !dy && !dk) { d.moved = false; this.masses = start; this.curves = startCurves; this.syncMasses(); this.syncCurves(); return }
     const params = { dx, dy, dstoreys: dk }
     const edit = d.alt
       ? this.makeEdit('copy', ids, { ...params, new_ids: (d.newIds as string[]) ?? (d.newIds = ids.map(() => this.freshId())) })
       : this.makeEdit('move', ids, params)
-    const next = applyLocal(start, edit, this.ftf)
-    if (!next) return
+    const both = applyLocalModel(start, startCurves, edit, this.ftf)
+    if (!both) return
+    const next = both.masses
     d.moved = true
     d.edit = edit
     d.note = `${d.alt ? 'Copy' : 'Move'} ${Math.hypot(dx, dy).toFixed(1)} m${dk ? `, ${dk} storeys` : ''}`
     this.masses = next
+    this.curves = both.curves
     this.syncMasses()
+    this.syncCurves()
     this.gumball.visible = false
     this.cb.onLive(next)
     this.cb.onPrompt({ text: String(d.note), options: [], active: true })
@@ -1579,15 +1688,17 @@ export class Engine {
 
   /** Show an edit here if it can be worked out here, and hand it on to keep. */
   private emit(edit: Edit) {
-    const next = applyLocal(this.masses, edit, this.ftf)
-    if (next) { this.masses = next; this.syncMasses() }
+    this.emitCount++
+    if (this.replaying) return // made before the in-command Undo; not made again
+    const next = applyLocalModel(this.masses, this.curves, edit, this.ftf)
+    if (next) { this.masses = next.masses; this.curves = next.curves; this.syncMasses(); this.syncCurves() }
     this.cb.onLive(null)
     this.emitDone(edit)
   }
 
   private emitDone(edit: Edit) {
-    const made = (edit.params as { new_ids?: string[]; mass_id?: string })
-    this.lastMade = made.new_ids ?? (made.mass_id ? [made.mass_id] : [])
+    const made = (edit.params as { new_ids?: string[]; mass_id?: string; curve_id?: string })
+    this.lastMade = made.new_ids ?? (made.mass_id ? [made.mass_id] : made.curve_id ? [made.curve_id] : [])
     // A picked face moves with its wall only once the server has accepted the push: a refused
     // push leaves it where it was (review round 10). Its arrow waits for the answer.
     const face = this.sub
@@ -1605,10 +1716,13 @@ export class Engine {
 
   // ---------------------------------------------------------------- commands
 
-  private startFlow(f: Flow, name: string) {
+  private startFlow(make: () => Flow, name: string) {
     this.cancel(true)
     if (name) this.lastCommand = name
-    this.flow = f
+    this.flowMake = make
+    this.flowAnswers = []
+    this.flowEmits = []
+    this.flow = make()
     this.lock = {}
     this.gumball.visible = false
     this.setHover(null)
@@ -1619,17 +1733,52 @@ export class Engine {
     if (!this.flow) return
     this.lock = {}
     this.optPending = null
+    const before = this.emitCount
     const r = a === undefined ? this.flow.next() : this.flow.next(a)
+    if (a !== undefined) { this.flowAnswers.push(a); this.flowEmits.push(this.emitCount - before) }
     if (r.done) { this.endFlow(); return }
     this.ask = r.value as Ask
+    if (this.replaying) return
     this.publishPrompt()
     if (this.ask.hover && this.ask.want === 'enter') this.ask.hover(null)
+  }
+
+  /** Is a command running? Undo then belongs to the command, not to the model. */
+  get inCommand() { return !!this.flow }
+
+  /** Undo inside a command, as in Rhino: remove the last input only (the last polyline point, the
+   * last copy placed). The model is never stepped back past the start of the command. */
+  undoInCommand(): boolean {
+    if (!this.flow || !this.flowMake) return false
+    if (!this.flowAnswers.length) { this.cb.onLog('Nothing to undo in this command'); return true }
+    const answers = this.flowAnswers.slice(0, -1)
+    const madeChanges = this.flowEmits.at(-1) ?? 0
+    for (let i = 0; i < madeChanges; i++) this.cb.onUndo()
+    this.flow.return()
+    this.clearDraft()
+    this.clearGhost()
+    this.flow = this.flowMake()
+    this.flowAnswers = []
+    this.flowEmits = []
+    this.replaying = true
+    try {
+      this.advance(undefined)
+      for (const a of answers) { if (!this.flow) break; this.advance(a) }
+    } finally { this.replaying = false }
+    if (!this.flow) return true
+    this.publishPrompt()
+    this.ask?.hover?.(null)
+    this.cb.onLog(madeChanges ? 'Undid the last step of this command' : 'Removed the last input')
+    return true
   }
 
   private answer(a: Answer) { this.advance(a) }
 
   private endFlow() {
     this.flow = null
+    this.flowMake = null
+    this.flowAnswers = []
+    this.flowEmits = []
     this.ask = null
     this.optPending = null
     this.clearDraft()
@@ -1660,13 +1809,16 @@ export class Engine {
     }
     const sel = a.want === 'pick' ? ` (${this.selected.size} selected)` : ''
     const lockNote = [this.lock.dist !== undefined ? `distance ${this.lock.dist}` : '', this.lock.angle !== undefined ? `angle ${this.lock.angle}` : ''].filter(Boolean).join(', ')
-    this.cb.onPrompt({ text: `${a.prompt}${sel}${lockNote ? ` [${lockNote}]` : ''}`, options: a.options ?? [], active: true })
+    // Rhino offers Undo in the prompt once there is an input to take back.
+    const undo = this.flowAnswers.length && !a.options?.some((o) => o.name === 'Undo') ? [{ name: 'Undo', value: '' }] : []
+    this.cb.onPrompt({ text: `${a.prompt}${sel}${lockNote ? ` [${lockNote}]` : ''}`, options: [...(a.options ?? []), ...undo], active: true })
   }
 
   /** The option named here: a number asks for its value; a choice moves on to the next one. */
   chooseOption(name: string) {
     const a = this.ask
     if (!a) return
+    if (name === 'Undo' && !a.options?.some((o) => o.name === 'Undo')) { this.undoInCommand(); return }
     const kind = a.optionKinds?.[name]
     if (kind === 'number') { this.optPending = name; this.publishPrompt(); return }
     if (Array.isArray(kind)) {
@@ -1694,8 +1846,12 @@ export class Engine {
     if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT') && !t.classList.contains('vp-cmd')) return
     const inCmd = t?.classList.contains('vp-cmd')
     const mod = e.ctrlKey || e.metaKey
-    if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); if (e.shiftKey) this.cb.onRedo(); else this.cb.onUndo() }
-    else if (mod && e.key.toLowerCase() === 'y') { e.preventDefault(); this.cb.onRedo() }
+    if (mod && e.key.toLowerCase() === 'z') {
+      e.preventDefault()
+      if (e.shiftKey) { if (!this.flow) this.cb.onRedo() }
+      else if (!this.undoInCommand()) this.cb.onUndo()
+    }
+    else if (mod && e.key.toLowerCase() === 'y') { e.preventDefault(); if (!this.flow) this.cb.onRedo() }
     else if (mod && e.key.toLowerCase() === 'a' && !inCmd) { e.preventDefault(); this.run('SelAll') }
     else if (this.navKey(e, !!inCmd)) e.preventDefault()
     else if (e.key === 'F8') { e.preventDefault(); this.run('Ortho') }
@@ -1741,21 +1897,25 @@ export class Engine {
   private command(name: string, args: string[], text: string): boolean | null {
     const sel = () => this.masses.filter((m) => this.selected.has(m.id))
     const remember = () => { this.lastCommand = text }
-    const need = (what: string) => { if (sel().length) return true; this.cb.onLog(`Select objects to ${what} first`); return false }
+    const need = (what: string) => { if (this.selected.size) return true; this.cb.onLog(`Select objects to ${what} first`); return false }
+    const all = () => [...this.masses.filter((m) => !m.locked).map((m) => m.id), ...this.curves.map((c) => c.id)].filter((id) => !this.hidden.has(id))
     switch (name) {
-      case 'box': case 'rectangle': case 'rect': this.startFlow(this.flowBox(), 'Box'); return true
-      case 'polyline': case 'mass': case 'extrudecrv': case 'pline': this.startFlow(this.flowPolyline(), 'Polyline'); return true
-      case 'circle': this.startFlow(this.flowCircle(), 'Circle'); return true
-      case 'move': case 'm': this.startFlow(this.flowMove(false), 'Move'); return true
-      case 'copy': case 'c': this.startFlow(this.flowMove(true), 'Copy'); return true
-      case 'rotate': case 'ro': this.startFlow(this.flowRotate(), 'Rotate'); return true
-      case 'scale': case 'scale2': this.startFlow(this.flowScale(false), 'Scale'); return true
-      case 'scale1': this.startFlow(this.flowScale(true), 'Scale1'); return true
-      case 'mirror': this.startFlow(this.flowMirror(), 'Mirror'); return true
-      case 'pushwall': case 'pushpull': case 'extrudesrf': this.startFlow(this.flowPushWall(), 'PushWall'); return true
+      case 'box': this.startFlow(() => this.flowBox(), 'Box'); return true
+      case 'line': this.startFlow(() => this.flowLine(), 'Line'); return true
+      case 'polyline': case 'pline': this.startFlow(() => this.flowPolyline(), 'Polyline'); return true
+      case 'rectangle': case 'rect': this.startFlow(() => this.flowRectangle(), 'Rectangle'); return true
+      case 'circle': this.startFlow(() => this.flowCircle(), 'Circle'); return true
+      case 'extrudecrv': case 'extrude': this.startFlow(() => this.flowExtrudeCrv(), 'ExtrudeCrv'); return true
+      case 'move': case 'm': this.startFlow(() => this.flowMove(false), 'Move'); return true
+      case 'copy': case 'c': this.startFlow(() => this.flowMove(true), 'Copy'); return true
+      case 'rotate': case 'ro': this.startFlow(() => this.flowRotate(), 'Rotate'); return true
+      case 'scale': case 'scale2': this.startFlow(() => this.flowScale(false), 'Scale'); return true
+      case 'scale1': this.startFlow(() => this.flowScale(true), 'Scale1'); return true
+      case 'mirror': this.startFlow(() => this.flowMirror(), 'Mirror'); return true
+      case 'pushwall': case 'pushpull': case 'extrudesrf': this.startFlow(() => this.flowPushWall(), 'PushWall'); return true
       case 'undoview': this.stepView(true); return true
       case 'redoview': this.stepView(false); return true
-      case 'distance': case 'dist': this.startFlow(this.flowDistance(), 'Distance'); return true
+      case 'distance': case 'dist': this.startFlow(() => this.flowDistance(), 'Distance'); return true
       case 'delete': case 'del':
         if (!need('delete')) return true
         remember()
@@ -1768,7 +1928,7 @@ export class Engine {
           if (need('change')) { remember(); this.emit(this.makeEdit('storeys', this.ids(), { floors: n })) }
           return true
         }
-        this.startFlow(this.flowStoreys(), 'Storeys')
+        this.startFlow(() => this.flowStoreys(), 'Storeys')
         return true
       }
       case 'lift': {
@@ -1777,7 +1937,7 @@ export class Engine {
         return true
       }
       case 'booleanunion': case 'union': return this.command('merge', [], 'BooleanUnion')
-      case 'booleandifference': case 'difference': case 'bd': this.startFlow(this.flowDifference(), 'BooleanDifference'); return true
+      case 'booleandifference': case 'difference': case 'bd': this.startFlow(() => this.flowDifference(), 'BooleanDifference'); return true
       case 'lock':
         if (!need('lock')) return true
         this.cb.onLock(this.ids(), true)
@@ -1785,15 +1945,16 @@ export class Engine {
         return true
       case 'unlock': case 'unlockall': this.cb.onLock('all', false); return true
       case 'hide':
-        for (const m of sel()) this.hidden.add(m.id)
+        for (const id of this.selected) this.hidden.add(id)
         this.snapCache = null
         this.select([])
         return true
-      case 'show': this.hidden.clear(); this.snapCache = null; this.syncMasses(); return true
-      case 'selall': this.select(this.masses.filter((m) => !m.locked && !this.hidden.has(m.id)).map((m) => m.id)); return true
+      case 'show': this.hidden.clear(); this.snapCache = null; this.syncMasses(); this.syncCurves(); return true
+      case 'selall': this.select(all()); return true
       case 'selnone': this.select([]); return true
       case 'sellast': this.select(this.lastMade); return true
-      case 'invert': this.select(this.masses.filter((m) => !m.locked && !this.hidden.has(m.id) && !this.selected.has(m.id)).map((m) => m.id)); return true
+      case 'selcrv': this.select(this.curves.filter((c) => !this.hidden.has(c.id)).map((c) => c.id)); return true
+      case 'invert': this.select(all().filter((id) => !this.selected.has(id))); return true
       case 'undo': this.cb.onUndo(); return true
       case 'redo': this.cb.onRedo(); return true
       case 'ze': case 'zoom': case 'zoomextents': this.zoomExtents(); return true
@@ -1841,7 +2002,7 @@ export class Engine {
           this.emit(this.makeEdit('verb', this.ids(), { verb: v.name, ...p }))
           return true
         }
-        this.startFlow(this.flowVerb(v), v.name)
+        this.startFlow(() => this.flowVerb(v), v.name)
         return true
       }
     }
@@ -1850,6 +2011,7 @@ export class Engine {
   /** What was typed at a prompt: an option, a coordinate, a value. */
   private answerText(text: string) {
     const a = this.ask!
+    if (!this.optPending && text.toLowerCase() === 'undo') { this.undoInCommand(); return }
     if (this.optPending) {
       const name = this.optPending
       const v = Number(text)
@@ -1952,8 +2114,19 @@ export class Engine {
   }
 
   private ghostEdit(edit: Edit) {
-    const next = applyLocal(this.masses, edit, this.ftf)
-    if (next) this.drawGhost(next)
+    const next = applyLocalModel(this.masses, this.curves, edit, this.ftf)
+    if (!next) return
+    this.drawGhost(next.masses)
+    const was = new Map(this.curves.map((c) => [c.id, JSON.stringify(c.points)]))
+    const mat = new THREE.LineBasicMaterial({ color: this.col.draft, depthTest: false })
+    for (const c of next.curves) {
+      if (was.get(c.id) === JSON.stringify(c.points)) continue
+      const g = new THREE.BufferGeometry().setFromPoints(c.points.map((q) => new THREE.Vector3(q[0], q[1], q[2])))
+      const l = c.closed ? new THREE.LineLoop(g, mat) : new THREE.Line(g, mat)
+      l.renderOrder = 16
+      onLayers(l, LAYER_ALL)
+      this.ghostGroup.add(l)
+    }
   }
 
   private *getObjects(what: string, min = 1): Generator<Ask, string[], Answer> {
@@ -1999,39 +2172,145 @@ export class Engine {
     yield* this.flowHeight(ring(b.p).slice(0, 4), p0.z)
   }
 
+  /** The plane a curve is drawn on: the active view's construction plane, as in Rhino. Top and
+   * Perspective draw in plan; Front and Right draw upright. */
+  private drawPlane(): { u: THREE.Vector3; v: THREE.Vector3; flat: boolean } {
+    const k = this.active?.kind
+    if (k === 'front') return { u: this.cpX.clone(), v: new THREE.Vector3(0, 0, 1), flat: false }
+    if (k === 'right') return { u: this.cpY.clone(), v: new THREE.Vector3(0, 0, 1), flat: false }
+    return { u: this.cpX.clone(), v: this.cpY.clone(), flat: true }
+  }
+
+  private draftLine(pts: THREE.Vector3[], closed = false) {
+    this.clearDraft()
+    if (pts.length < 2) return
+    const mat = new THREE.LineBasicMaterial({ color: this.col.draft, depthTest: false })
+    const g = new THREE.BufferGeometry().setFromPoints(pts)
+    const l = closed ? new THREE.LineLoop(g, mat) : new THREE.Line(g, mat)
+    l.renderOrder = 15
+    onLayers(l, LAYER_ALL)
+    this.draftGroup.add(l)
+    this.dirty = true
+  }
+
+  /** A curve made by a drawing command, kept in the model and selected, as Rhino does. */
+  private addCurve(pts: THREE.Vector3[], closed: boolean, circle?: [number, number, number, number]) {
+    const id = this.freshId()
+    this.clearDraft()
+    const points: P3[] = pts.map((q) => [q.x, q.y, q.z])
+    this.emit(this.makeEdit('curve', [], { curve_id: id, points, closed, ...(circle ? { circle } : {}) }))
+    this.select([id])
+    this.cb.onLog(`Added ${id}: ${closed ? 'a closed curve' : 'a curve'}`)
+  }
+
+  private *flowLine(): Flow {
+    const a: Answer = yield { prompt: 'Start of line', want: 'point' }
+    if (a.t !== 'point') return
+    const b: Answer = yield { prompt: 'End of line', want: 'point', from: a.p, hover: (q) => { if (q) this.draftLine([a.p, q]) } }
+    if (b.t !== 'point' || b.p.distanceTo(a.p) < 1e-6) return
+    this.addCurve([a.p, b.p], false)
+  }
+
   private *flowPolyline(): Flow {
     const pts: THREE.Vector3[] = []
     while (true) {
       const last = pts.at(-1)
       const a: Answer = yield {
-        prompt: pts.length ? `Next point; Enter closes the outline (${pts.length} so far)` : 'Start of the outline',
-        want: 'point', from: last, allowEnter: pts.length >= 3,
+        prompt: pts.length ? `Next point of polyline. Press Enter when done (${pts.length} so far)` : 'Start of polyline',
+        want: 'point', from: last, allowEnter: pts.length >= 2,
         elev: pts[0]?.z,
-        hover: (q) => {
-          if (!pts.length || !q) return
-          this.draftRing([...pts, q].map((k) => [k.x, k.y] as [number, number]), pts[0].z)
-        },
+        options: pts.length >= 3 ? [{ name: 'Close', value: '' }] : [],
+        optionKinds: pts.length >= 3 ? { Close: ['Yes'] } : {},
+        hover: (q) => { if (pts.length && q) this.draftLine([...pts, q]) },
       }
-      if (a.t === 'enter') break
+      if (a.t === 'enter') { if (pts.length >= 2) this.addCurve(pts, false); return }
+      if (a.t === 'option' && a.name === 'Close') { this.addCurve(pts, true); return }
       if (a.t !== 'point') return
-      if (pts.length >= 3 && a.p.distanceTo(pts[0]) < 0.01) break
+      // Clicking the start point again closes the polyline.
+      if (pts.length >= 3 && a.p.distanceTo(pts[0]) < 0.01) { this.addCurve(pts, true); return }
+      if (last && a.p.distanceTo(last) < 1e-6) continue
       pts.push(a.p)
     }
-    yield* this.flowHeight(pts.map((k) => [k.x, k.y] as [number, number]), pts[0].z)
+  }
+
+  private *flowRectangle(): Flow {
+    const a: Answer = yield { prompt: 'First corner of rectangle', want: 'point' }
+    if (a.t !== 'point') return
+    const p0 = a.p
+    const { u, v } = this.drawPlane()
+    const corners = (q: THREE.Vector3) => {
+      const d = q.clone().sub(p0)
+      const du = u.clone().multiplyScalar(d.dot(u)), dv = v.clone().multiplyScalar(d.dot(v))
+      return [p0.clone(), p0.clone().add(du), p0.clone().add(du).add(dv), p0.clone().add(dv)]
+    }
+    const b: Answer = yield { prompt: 'Other corner, or @dx,dy', want: 'point', from: p0, hover: (q) => { if (q) this.draftLine(corners(q), true) } }
+    if (b.t !== 'point') return
+    const cs = corners(b.p)
+    if (cs[1].distanceTo(cs[0]) < 1e-6 || cs[3].distanceTo(cs[0]) < 1e-6) { this.cb.onLog('The rectangle has no area'); return }
+    this.addCurve(cs, true)
   }
 
   private *flowCircle(): Flow {
-    const a: Answer = yield { prompt: 'Centre of the circle', want: 'point' }
+    const a: Answer = yield { prompt: 'Center of circle', want: 'point' }
     if (a.t !== 'point') return
     const c = a.p
-    const ring = (r: number): Ring => Array.from({ length: 32 }, (_, i) => {
+    const { u, v, flat } = this.drawPlane()
+    const around = (r: number) => Array.from({ length: 32 }, (_, i) => {
       const t = (i / 32) * Math.PI * 2
-      return [c.x + r * Math.cos(t), c.y + r * Math.sin(t)] as [number, number]
+      return c.clone().add(u.clone().multiplyScalar(r * Math.cos(t))).add(v.clone().multiplyScalar(r * Math.sin(t)))
     })
-    const b: Answer = yield { prompt: 'Radius', want: 'point', from: c, accept: 'number', hover: (q) => { if (q) this.draftRing(closeCcw(ring(q.distanceTo(c))), c.z) } }
-    const r = b.t === 'number' ? b.v : b.t === 'point' ? b.p.distanceTo(c) : 0
+    const radiusTo = (q: THREE.Vector3) => { const d = q.clone().sub(c); return Math.hypot(d.dot(u), d.dot(v)) }
+    const b: Answer = yield { prompt: 'Radius', want: 'point', from: c, accept: 'number', hover: (q) => { if (q) this.draftLine(around(radiusTo(q)), true) } }
+    const r = b.t === 'number' ? b.v : b.t === 'point' ? radiusTo(b.p) : 0
     if (r <= 0) return
-    yield* this.flowHeight(ring(r), c.z)
+    this.addCurve(around(r), true, flat ? [c.x, c.y, c.z, r] : undefined)
+  }
+
+  /** ExtrudeCrv, as in Rhino: pick closed curves, then the extrusion distance. Masses rise in whole
+   * storeys. DeleteInput=No keeps the curves, which is Rhino's default. */
+  private *flowExtrudeCrv(): Flow {
+    const isCurve = (id: string) => this.curves.some((c) => c.id === id)
+    this.select(this.ids().filter(isCurve))
+    while (!this.selected.size) {
+      const a: Answer = yield { prompt: 'Select closed curves to extrude, then Enter', want: 'pick', allowEnter: true }
+      if (a.t === 'enter' && !this.selected.size) { this.cb.onLog('Nothing selected'); return }
+      this.select(this.ids().filter(isCurve))
+    }
+    const ids = this.ids()
+    const cs = this.curves.filter((c) => ids.includes(c.id))
+    const open = cs.filter((c) => !c.closed).map((c) => c.id)
+    if (open.length) { this.cb.onLog(`${open.join(', ')}: open curves would make surfaces; Multitude models solids, so select closed curves`); return }
+    let deleteInput = 'No'
+    const base = cs[0].points[0]
+    const at = new THREE.Vector3(base[0], base[1], base[2])
+    while (true) {
+      const a: Answer = yield {
+        prompt: `Extrusion distance, in steps of ${this.ftf} m storeys`, want: 'height', base: at, accept: 'number',
+        options: [{ name: 'DeleteInput', value: deleteInput }], optionKinds: { DeleteInput: ['No', 'Yes'] },
+        hover: (_p, h) => {
+          if (!h) return
+          this.clearDraft()
+          const mat = new THREE.LineBasicMaterial({ color: this.col.draft, depthTest: false })
+          for (const c of cs) {
+            const ring: Ring = [...c.points.map((q) => [q[0], q[1]] as [number, number]), [c.points[0][0], c.points[0][1]]]
+            const e = new THREE.LineSegments(new THREE.EdgesGeometry(prism([ringArea(ring) < 0 ? ring.reverse() : ring], c.points[0][2], h), 30), mat)
+            e.renderOrder = 15
+            onLayers(e, LAYER_ALL)
+            this.draftGroup.add(e)
+          }
+          this.dirty = true
+          this.cb.onPrompt({ text: `Distance ${h.toFixed(1)} m = ${Math.max(1, Math.round(h / this.ftf))} storeys`, options: [], active: true })
+        },
+      }
+      if (a.t === 'option' && a.name === 'DeleteInput') { deleteInput = a.value; continue }
+      if (a.t !== 'number' || a.v <= 0) { this.clearDraft(); return }
+      const floors = Math.max(1, Math.round(a.v / this.ftf))
+      const newIds = ids.map(() => this.freshId())
+      this.clearDraft()
+      this.emit(this.makeEdit('extrude', ids, { floors, new_ids: newIds, delete_input: deleteInput === 'Yes' }))
+      this.select(newIds)
+      return
+    }
   }
 
   private *flowMove(copying: boolean): Flow {
@@ -2294,6 +2573,19 @@ function closeCcw(ring: Ring): Ring {
   for (let i = 0; i < pts.length; i++) { const [x1, y1] = pts[i], [x2, y2] = pts[(i + 1) % pts.length]; a += x1 * y2 - x2 * y1 }
   if (a < 0) pts.reverse()
   return [...pts, pts[0]]
+}
+
+/** Does the screen segment a-b cross the box? (Ends inside are checked by the caller.) */
+function segHitsBox(a: number[], b: number[], x0: number, y0: number, x1: number, y1: number): boolean {
+  const edges: [number[], number[]][] = [[[x0, y0], [x1, y0]], [[x1, y0], [x1, y1]], [[x1, y1], [x0, y1]], [[x0, y1], [x0, y0]]]
+  const cross = (p: number[], q: number[], r: number[], t: number[]) => {
+    const d = (q[0] - p[0]) * (t[1] - r[1]) - (q[1] - p[1]) * (t[0] - r[0])
+    if (Math.abs(d) < 1e-12) return false
+    const u = ((r[0] - p[0]) * (t[1] - r[1]) - (r[1] - p[1]) * (t[0] - r[0])) / d
+    const w = ((r[0] - p[0]) * (q[1] - p[1]) - (r[1] - p[1]) * (q[0] - p[0])) / d
+    return u >= 0 && u <= 1 && w >= 0 && w <= 1
+  }
+  return edges.some(([r, t]) => cross(a, b, r, t))
 }
 
 function distToSeg(px: number, py: number, a: number[], b: number[]) {

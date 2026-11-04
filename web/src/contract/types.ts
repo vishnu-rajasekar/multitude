@@ -169,7 +169,9 @@ export interface Declared9 {
  * via the `definition` "DesignOption".
  */
 export interface DesignOption {
+  base_curves: Curve[];
   base_masses: Mass[];
+  curves: Curve[];
   edits: Edit[];
   family: "court" | "bars" | "fill" | "manual";
   generated: boolean;
@@ -182,6 +184,22 @@ export interface DesignOption {
   parent_id: string | null;
   site_bbl: string;
   trace: OperationRecord[];
+}
+/**
+ * A curve kept in the model, as in Rhino (v1.0.1). Line, Polyline, Rectangle and Circle make
+ * curves; ExtrudeCrv makes a mass from a closed one. Points are in metres in the local frame
+ * (x east, y north, z up). A closed curve does not repeat its first point. Studies ignore curves:
+ * they are drawing aids and inputs to commands, not building.
+ *
+ * This interface was referenced by `Contracts`'s JSON-Schema
+ * via the `definition` "Curve".
+ */
+export interface Curve {
+  circle: [unknown, unknown, unknown, unknown] | null;
+  closed: boolean;
+  created_by: string;
+  id: string;
+  points: [unknown, unknown, unknown][];
 }
 /**
  * One extruded building volume with a stable identifier.
@@ -219,6 +237,10 @@ export interface Mass {
  *   outline     footprint (replaces the plan)
  *   difference  cutters (ids removed from the targets where their heights overlap)
  *   delete      nothing
+ *   curve       curve_id, points [[x, y, z], ...], closed, circle [cx, cy, cz, r] (v1.0.1)
+ *   extrude     targets are closed flat curves: floors, new_ids, delete_input (ExtrudeCrv)
+ *
+ * move, copy, rotate, scale, mirror and delete act on curves as well as masses.
  *
  * This interface was referenced by `Contracts`'s JSON-Schema
  * via the `definition` "Edit".
@@ -238,7 +260,9 @@ export interface Edit {
     | "wall"
     | "outline"
     | "difference"
-    | "delete";
+    | "delete"
+    | "curve"
+    | "extrude";
   note: string;
   params: {
     [k: string]: unknown;

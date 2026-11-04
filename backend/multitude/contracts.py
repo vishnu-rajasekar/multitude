@@ -171,6 +171,21 @@ class Mass(BaseModel):
     created_by: str  # operation id that made it, or "lock" if carried from a parent
 
 
+class Curve(BaseModel):
+    """A curve kept in the model, as in Rhino (v1.0.1). Line, Polyline, Rectangle and Circle make
+    curves; ExtrudeCrv makes a mass from a closed one. Points are in metres in the local frame
+    (x east, y north, z up). A closed curve does not repeat its first point. Studies ignore curves:
+    they are drawing aids and inputs to commands, not building."""
+
+    id: str
+    points: list[tuple[float, float, float]]
+    closed: bool = False
+    # Centre x, y, z and radius while the curve is still a circle drawn flat (Cen and Quad snaps).
+    # Any change that would make it an ellipse turns it into a plain closed polyline.
+    circle: tuple[float, float, float, float] | None = None
+    created_by: str = "curve"
+
+
 class OperationRecord(BaseModel):
     op: str
     params: dict
@@ -199,11 +214,15 @@ class Edit(BaseModel):
       outline     footprint (replaces the plan)
       difference  cutters (ids removed from the targets where their heights overlap)
       delete      nothing
+      curve       curve_id, points [[x, y, z], ...], closed, circle [cx, cy, cz, r] (v1.0.1)
+      extrude     targets are closed flat curves: floors, new_ids, delete_input (ExtrudeCrv)
+
+    move, copy, rotate, scale, mirror and delete act on curves as well as masses.
     """
 
     id: str
     kind: Literal["verb", "add", "move", "copy", "rotate", "scale", "mirror", "storeys", "wall",
-                  "outline", "difference", "delete"]
+                  "outline", "difference", "delete", "curve", "extrude"]
     targets: list[str] = []
     params: dict = {}
     note: str = ""
@@ -224,6 +243,8 @@ class DesignOption(BaseModel):
     generated: bool  # False when the grammar could not produce a valid option
     edits: list[Edit] = []  # played in order on the recipe's masses to give `masses`
     base_masses: list[Mass] = []  # family "manual" only: what the edits start from
+    curves: list[Curve] = []  # curves in the model (v1.0.1)
+    base_curves: list[Curve] = []  # family "manual" only: curves the edits start from
 
 
 class Metric(BaseModel):

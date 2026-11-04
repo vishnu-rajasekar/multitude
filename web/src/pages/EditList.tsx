@@ -4,11 +4,15 @@ import { useState } from 'react'
 import type { OptionView, VerbSpec } from '../api'
 import type { Edit } from '../contract/types'
 
-const SKIP = new Set(['verb', 'new_ids', 'footprint', 'mass_id', 'cutters', 'ox', 'oy', 'mx', 'my', 'nx', 'ny', 'ax', 'ay', 'bx', 'by', 'angle_axis'])
-const NAME: Record<string, string> = { add: 'draw', storeys: 'storeys', wall: 'push wall', outline: 'redraw plan', difference: 'cut' }
+const SKIP = new Set(['verb', 'new_ids', 'footprint', 'mass_id', 'points', 'curve_id', 'circle', 'closed', 'cutters', 'ox', 'oy', 'mx', 'my', 'nx', 'ny', 'ax', 'ay', 'bx', 'by', 'angle_axis'])
+const NAME: Record<string, string> = { add: 'draw', storeys: 'storeys', wall: 'push wall', outline: 'redraw plan', difference: 'cut', extrude: 'ExtrudeCrv' }
 
 function label(e: Edit) {
   if (e.kind === 'verb') return String((e.params as { verb?: string }).verb)
+  if (e.kind === 'curve') {
+    const p = e.params as { closed?: boolean; circle?: unknown }
+    return p.circle ? 'circle' : p.closed ? 'closed curve' : 'curve'
+  }
   return NAME[e.kind] ?? e.kind
 }
 const title = (x: string) => x[0].toUpperCase() + x.slice(1)

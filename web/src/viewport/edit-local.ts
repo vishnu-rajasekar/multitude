@@ -15,6 +15,16 @@ export interface VMass {
   created_by: string
 }
 
+/** A curve kept in the model, as in Rhino (contracts.Curve). */
+export type P3 = [number, number, number]
+export interface VCurve {
+  id: string
+  points: P3[]
+  closed: boolean
+  circle?: [number, number, number, number] | null
+  created_by?: string
+}
+
 export const clone = <T,>(x: T): T => JSON.parse(JSON.stringify(x))
 
 const num = (p: Record<string, unknown>, k: string, d = 0) => (p[k] === undefined ? d : Number(p[k]))
@@ -82,7 +92,8 @@ export function applyLocal(masses: VMass[], e: Edit, ftf: number): VMass[] | nul
   const ids = new Set(e.targets ?? [])
   const each = (f: (m: VMass) => VMass) => masses.map((m) => (ids.has(m.id) ? f(m) : m))
   // New ids go with targets in the order given, as on the server, not in the order of the masses.
-  const sources = () => (e.targets ?? []).flatMap((t) => masses.filter((m) => m.id === t))
+  // A target may be a curve, so each copy takes the name at its own target's place.
+  const sources = () => (e.targets ?? []).flatMap((t, i) => masses.filter((m) => m.id === t).map((m) => [m, i] as const))
   switch (e.kind) {
     case 'add': {
       const floors = num(p, 'floors', 1)
@@ -99,7 +110,7 @@ export function applyLocal(masses: VMass[], e: Edit, ftf: number): VMass[] | nul
     case 'copy': {
       const dx = num(p, 'dx'), dy = num(p, 'dy'), dk = num(p, 'dstoreys')
       const names = (p.new_ids as string[]) ?? []
-      return [...masses, ...sources().map((m, i) => ({
+      return [...masses, ...sources().map(([m, i]) => ({
         ...mapRings(m, (x, y) => [x + dx, y + dy]), id: names[i] ?? `${e.id}.${i}`,
         base_m: Math.max(0, m.base_m + dk * ftf), locked: false, created_by: 'copy',
       }))]
@@ -133,7 +144,7 @@ export function applyLocal(masses: VMass[], e: Edit, ftf: number): VMass[] | nul
       }
       if (p.copy) {
         const names = (p.new_ids as string[]) ?? []
-        return [...masses, ...sources().map((m, i) => ({ ...mapRings(m, flip), id: names[i] ?? `${e.id}.${i}`, locked: false, created_by: 'mirror' }))]
+        return [...masses, ...sources().map(([m, i]) => ({ ...mapRings(m, flip), id: names[i] ?? `${e.id}.${i}`, locked: false, created_by: 'mirror' }))]
       }
       return each((m) => mapRings(m, flip))
     }
@@ -149,4 +160,108 @@ export function applyLocal(masses: VMass[], e: Edit, ftf: number): VMass[] | nul
     default:
       return null
   }
+}
+
+const curveCentre = (c: VCurve): [number, number] => {
+  if (c.circle) return [c.circle[0], c.circle[1]]
+  const xs = c.points.map((q) => q[0]), ys = c.points.map((q) => q[1])
+  return [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2]
+}
+
+const mapCurve = (c: VCurve, f: (x: number, y: number, z: number) => P3, keepCircle: boolean): VCurve => {
+  let circle: VCurve['circle'] = null
+  if (c.circle && keepCircle) { const q = f(c.circle[0], c.circle[1], c.circle[2]); circle = [q[0], q[1], q[2], c.circle[3]] }
+  return { ...c, points: c.points.map(([x, y, z]) => f(x, y, z)), circle }
+}
+
+/** The curves after an edit, as backend/multitude/curves.py works them out. */
+export function applyLocalCurves(curves: VCurve[], e: Edit, ftf: number): VCurve[] | null {
+  const p = e.params as Record<string, unknown>
+  const targets = e.targets ?? []
+  const ids = new Set(targets)
+  const each = (f: (c: VCurve) => VCurve) => curves.map((c) => (ids.has(c.id) ? f(c) : c))
+  const copies = (f: (c: VCurve) => VCurve, made: string) => {
+    const names = (p.new_ids as string[]) ?? []
+    return [...curves, ...targets.flatMap((t, i) => curves.filter((c) => c.id === t)
+      .map((c) => ({ ...f(c), id: names[i] ?? `${e.id}.${i}`, created_by: made })))]
+  }
+  switch (e.kind) {
+    case 'curve': {
+      let pts = (p.points as P3[]).map((q) => [Number(q[0]), Number(q[1]), Number(q[2])] as P3)
+      const closed = !!p.closed
+      if (closed && pts.length > 1 && pts[0].every((v, k) => v === pts.at(-1)![k])) pts = pts.slice(0, -1)
+      const circle = p.circle ? (p.circle as number[]).map(Number) as [number, number, number, number] : null
+      return [...curves, { id: String(p.curve_id ?? e.id), points: pts, closed, circle, created_by: 'curve' }]
+    }
+    case 'extrude': return p.delete_input ? curves.filter((c) => !ids.has(c.id)) : curves
+    case 'delete': return curves.filter((c) => !ids.has(c.id))
+    case 'move': case 'copy': {
+      const dx = num(p, 'dx'), dy = num(p, 'dy'), dz = num(p, 'dstoreys') * ftf
+      const f = (c: VCurve) => mapCurve(c, (x, y, z) => [x + dx, y + dy, z + dz], true)
+      return e.kind === 'copy' ? copies(f, 'copy') : each(f)
+    }
+    case 'rotate': {
+      const a = (num(p, 'angle') * Math.PI) / 180, co = Math.cos(a), si = Math.sin(a)
+      return each((c) => {
+        const [ox, oy] = p.ox === undefined ? curveCentre(c) : [num(p, 'ox'), num(p, 'oy')]
+        return mapCurve(c, (x, y, z) => [ox + (x - ox) * co - (y - oy) * si, oy + (x - ox) * si + (y - oy) * co, z], true)
+      })
+    }
+    case 'scale': {
+      const a = (num(p, 'angle') * Math.PI) / 180, co = Math.cos(a), si = Math.sin(a)
+      const fu = num(p, 'fu', 1), fv = num(p, 'fv', 1)
+      return each((c) => {
+        const [ox, oy] = p.ox === undefined ? curveCentre(c) : [num(p, 'ox'), num(p, 'oy')]
+        const out = mapCurve(c, (x, y, z) => {
+          const dx = x - ox, dy = y - oy
+          const u = (dx * co + dy * si) * fu, v = (-dx * si + dy * co) * fv
+          return [ox + u * co - v * si, oy + u * si + v * co, z]
+        }, Math.abs(fu - fv) < 1e-12)
+        if (out.circle && c.circle) out.circle = [out.circle[0], out.circle[1], out.circle[2], c.circle[3] * fu]
+        return out
+      })
+    }
+    case 'mirror': {
+      const ax = num(p, 'ax'), ay = num(p, 'ay'), bx = num(p, 'bx'), by = num(p, 'by')
+      const L = Math.hypot(bx - ax, by - ay) || 1
+      const ux = (bx - ax) / L, uy = (by - ay) / L
+      const f = (c: VCurve) => {
+        const out = mapCurve(c, (x, y, z) => { const dx = x - ax, dy = y - ay, t = dx * ux + dy * uy; return [ax + 2 * t * ux - dx, ay + 2 * t * uy - dy, z] }, true)
+        return c.closed ? { ...out, points: [...out.points].reverse() } : out
+      }
+      return p.copy ? copies(f, 'mirror') : each(f)
+    }
+    default: return curves
+  }
+}
+
+/** Masses from curves for ExtrudeCrv, as the server makes them; null if any would be refused. */
+function extrudeLocal(curves: VCurve[], e: Edit, ftf: number): VMass[] | null {
+  const p = e.params as Record<string, unknown>
+  const names = (p.new_ids as string[]) ?? []
+  const floors = num(p, 'floors', 1)
+  const out: VMass[] = []
+  for (const [i, t] of (e.targets ?? []).entries()) {
+    const c = curves.find((k) => k.id === t)
+    if (!c) continue
+    const z = c.points[0][2]
+    if (!c.closed || floors < 1 || c.points.some((q) => Math.abs(q[2] - z) > 1e-6)) return null
+    const ring: Ring = [...c.points.map((q) => [q[0], q[1]] as [number, number]), [c.points[0][0], c.points[0][1]]]
+    out.push({ id: names[i] ?? `${e.id}.${i}`, role: 'manual', footprint: [ringArea(ring) < 0 ? ring.reverse() : ring],
+      base_m: Math.max(0, z), floors, height_m: floors * ftf, locked: false, created_by: 'extrude' })
+  }
+  return out
+}
+
+/** Masses and curves after an edit, or null if only the server can work it out. */
+export function applyLocalModel(masses: VMass[], curves: VCurve[], e: Edit, ftf: number): { masses: VMass[]; curves: VCurve[] } | null {
+  const cs = applyLocalCurves(curves, e, ftf)
+  if (!cs) return null
+  if (e.kind === 'curve') return { masses, curves: cs }
+  if (e.kind === 'extrude') {
+    const made = extrudeLocal(curves, e, ftf)
+    return made ? { masses: [...masses, ...made], curves: cs } : null
+  }
+  const ms = applyLocal(masses, e, ftf)
+  return ms ? { masses: ms, curves: cs } : null
 }
