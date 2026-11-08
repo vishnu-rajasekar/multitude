@@ -20,6 +20,7 @@ from shapely.geometry.polygon import orient
 
 from . import codeprint
 from .climate import EPW
+from .climate import summary as climate_summary
 from .contracts import DesignOption, Envelope, Glazing, Metric, StudyRun
 from .daylight import ADAPTER_VERSION as DAYLIGHT_VERSION
 from .daylight import (
@@ -44,14 +45,34 @@ from .daylight import (
     tables_path,
     window_sun,
 )
+from .en17037 import (
+    ENVIEW_VERSION,
+    SUN_LEVELS,
+    eye_table,
+    eye_tables_path,
+    glare,
+    sun_directions,
+    sun_hours,
+    view_out,
+)
+from .en17037 import level_of as _level_of
 from .energy import ADAPTER_VERSION as ENERGY_VERSION
 from .energy import ENVELOPE, room_areas, simulate
 from .envelope import ENVELOPE_VERSION, FRAMES, GLASSES, SYSTEMS, facade
 from .geometry import facing_of, polygons, to_polygon
-from .windows import LABELS, LAYOUTS, MAX_WWR, MIN_WWR, STOREY_M, centre_height, glass_m2
+from .windows import (
+    LABELS,
+    LAYOUTS,
+    MAX_WWR,
+    MIN_WWR,
+    STOREY_M,
+    centre_height,
+    glass_m2,
+    windows,
+)
 
-# 0.8: light off the street and neighbours (daylight 0.7)
-ADAPTER_VERSION = f"performance/0.8.0+{DAYLIGHT_VERSION}+{ENERGY_VERSION}+{ENVELOPE_VERSION}"
+# 0.9: EN 17037 view out, sunlight and glare per room
+ADAPTER_VERSION = f"performance/0.9.0+{DAYLIGHT_VERSION}+{ENERGY_VERSION}+{ENVELOPE_VERSION}+{ENVIEW_VERSION}"  # noqa: E501
 # 0.4: rooms side by side along every wall (up to this many), each with its floor's values, so the
 # floor view shows the whole perimeter; above it, rooms are spaced out and stand for their share.
 TARGET_ROOMS = 1200
@@ -73,6 +94,7 @@ def room_and_sky() -> dict:
         "sky": file_sha(SKY_PATH),
         "solar_sky": file_sha(SOLAR_SKY_PATH),
         "room_tables": {k: file_sha(tables_path(k)) for k in LAYOUTS},
+        "eye_tables": {k: file_sha(eye_tables_path(k)) for k in LAYOUTS},
     }
 
 
@@ -81,6 +103,7 @@ def reference_fingerprint(kind: str) -> str:
     compares this with the stored run, so a change to any of them means a new comparison."""
     parts = {k: v for k, v in room_and_sky().items() if k != "target_rooms"}
     files = ["daylight.py"] if kind == "daylight" else ["daylight.py", "energy.py", "climate.py"]
+    parts.pop("eye_tables")  # glare only: the stored comparisons do not read them
     if kind == "daylight":
         parts.pop("envelope")
     code = [codeprint.of_file(f) for f in files]
@@ -275,8 +298,24 @@ def analyse(
     # pass light in proportion to their glass's transmittance and the share of the opening that is
     # glass, not frame.
     shares, en = [], []
+    # EN 17037's other parts: view out, sunlight on 21 March, glare at the eyes (en17037.py).
+    clim = climate_summary()
+    suns = sun_directions(clim["lat"], clim["lon"], round(clim["lon"] / 15))
+    has_eye = eye_tables_path(g.layout).exists()
     for i, (r, f) in enumerate(zip(rooms, per, strict=True)):
         n, scale = (r["nx"], r["ny"]), np.float32(f["vt"] * f["frame_factor"] / TABLE_VT)
+        wins = windows(g.layout, r["wwr"])
+        foot = (r["x"], r["y"], r["z"])
+        v_out = view_out(scene, foot, n, (r["dx"], r["dy"]), wins)
+        r["view"], r["view_deg"], r["view_m"] = v_out["level"], v_out["angle"], v_out["distance"]
+        r["layers"] = len(v_out["layers"])
+        r["sun_h"] = sun_hours(scene, foot, n, (r["dx"], r["dy"]), wins, suns)
+        r["sun"] = _level_of(r["sun_h"], SUN_LEVELS)
+        if has_eye:
+            ev = annual_lux(eye_table(n, g.layout, r["wwr"]) * scale, masks[i], sky_u, n,
+                            eye_table(n, g.layout, r["wwr"], "/ground") * scale, views[i],
+                            outside)[0, occ_pos]
+            r["glare"], r["glare_share"] = glare(ev)
         lux = annual_lux(
             table_for(n, g.layout, r["wwr"]) * scale, masks[i], sky_u, n,
             ground_for(n, g.layout, r["wwr"]) * scale, views[i], outside)
@@ -397,6 +436,17 @@ def run_performance(
             best = (en_level == k + 1).astype(float)
             add(f"en17037_{name}", f"EN 17037 {name}", _weighted(best, w), "share",
                 f"Share of rooms whose best level is {name}.")
+        parts = [("view", "view out", "Horizontal sight angle, distance to what blocks the view "
+                  "and layers seen (sky, landscape, ground), from the middle of the room."),
+                 ("sun", "sunlight", "Sun reaching the window for 1.5 h on 21 March, above "
+                  "19 degrees (declared: New York is not in the standard's table)."),
+                 ("glare", "glare", "Daylight glare probability above 0.45 for no more than 5% "
+                  "of 8:00 to 18:00, at the eyes facing the window, no blinds.")]
+        for key, label, note in parts:
+            if all(key in r for r in rooms):
+                lv = np.array([r[key] for r in rooms])
+                add(f"en17037_{key}", f"Rooms meeting EN 17037 {label}",
+                    _weighted((lv >= 1).astype(float), w), "share", note)
         add("heating", "Heating", _weighted(heat, w), "kWh/m2", "Heat to add, per m² of room.")
         add("cooling", "Cooling", _weighted(cool, w), "kWh/m2", "Heat to remove, per m² of room.")
         add(

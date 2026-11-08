@@ -91,6 +91,13 @@ export interface RoomResult {
   en300?: number
   /** Hours over the EN 16798-1 Category II adaptive limit. */
   over_en?: number
+  /** EN 17037 view out: level (0 to 3), horizontal sight angle, distance to what blocks it (null
+   * if nothing within 200 m) and layers seen (sky, landscape, ground). */
+  view?: number; view_deg?: number; view_m?: number | null; layers?: number
+  /** EN 17037 sunlight: hours of sun at the window on 21 March, and the level reached. */
+  sun_h?: number; sun?: number
+  /** EN 17037 glare: level reached, and share of 8:00 to 18:00 with the probability over 0.45. */
+  glare?: number; glare_share?: number
   /** Daylight autonomy at each point of the floor grid: rows from the window inward, along (dx, dy). */
   pts?: number[][]
 }

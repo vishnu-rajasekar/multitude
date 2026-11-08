@@ -1137,6 +1137,19 @@ with sync_playwright() as p:
     page.locator("[data-glazing]").get_by_role("button", name="Punched").click()
     page.wait_for_function("(b) => document.querySelector('.hero-row')?.innerText === b", arg=before,
                            timeout=120000)
+    # EN 17037's other parts: under the European standard, view out, sunlight and glare each
+    # colour the rooms and give a share of rooms meeting them.
+    page.get_by_role("button", name="Europe (EN 17037, EN 16798-1)").click()
+    page.wait_for_selector("[data-en-parts]", timeout=30000)
+    parts = page.locator("[data-en-parts]").inner_text()
+    assert "%" in parts and "–" not in parts, f"EN 17037 parts missing: {parts}"
+    before = page.locator(".rooms-view canvas").screenshot()
+    page.get_by_role("button", name="Sunlight", exact=True).click()
+    page.wait_for_timeout(500)
+    assert page.locator(".rooms-view canvas").screenshot() != before, "sunlight view changed nothing"
+    page.screenshot(path=out / "05j-evaluate-en17037.png")
+    page.get_by_role("button", name="Daylight", exact=True).click()
+    page.get_by_role("button", name="US (LM-83, ASHRAE 55)").click()
     page.locator(".tabs button", has_text="energy").click()
     page.wait_for_timeout(500)
     assert "kWh/m²" in page.locator(".panel").inner_text(), "energy study missing"

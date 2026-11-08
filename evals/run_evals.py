@@ -398,6 +398,37 @@ def e12():
     )
 
 
+def e12c():
+    """The cases E12 leaves out: ribbon, floor-to-ceiling and paired windows, and sites with no
+    neighbours at all (open ground in front). Each must stay under E12's limit of 7 points.
+    Threshold set before the first run (8 Nov 2026)."""
+    d = json.loads((HERE / "daylight_bench.json").read_text())
+    cases = d.get("extra") or []
+    current = d.get("extra_fingerprint") == performance.reference_fingerprint("daylight")
+    if not cases:
+        record("E12c", "Fast daylight, other windows and open sites", "missing", None,
+               "< 7 on every case", False, "Run scripts/daylight_bench.py --extra-only.")
+        return
+
+    def name(x):
+        c = x["case"]
+        return (f"{c.get('layout', 'punched')} {c.get('wwr', 0.4):.0%}"
+                + (", no neighbours" if c.get("open_site") else "") + f" ({c['bbl']})")
+
+    worst = max(x["fast_vs_strong_mae"] for x in cases)
+    record(
+        "E12c",
+        "Fast daylight, other windows and open sites, vs strict Radiance",
+        "worst case, mean error per room (points of daylit floor)",
+        round(worst * 100, 1),
+        "< 7 on every case, on the current method",
+        worst < 0.07 and current,
+        "; ".join(f"{name(x)}: {x['fast_vs_strong_mae'] * 100:.1f} pts, bias "
+                  f"{x['fast_vs_strong_bias'] * 100:+.1f}, "
+                  f"same verdict {x['pass_agree_strong']:.0%}" for x in cases),
+    )
+
+
 def e12b():
     """Window layouts and WWR: tables are calculated at steps and blended between them. The blend
     must cost no more than 1 point of daylight autonomy over Radiance's own run-to-run noise.
@@ -547,7 +578,7 @@ def e11(n=15):
 def main():
     service.PROJECTS_DIR = HERE / ".eval_projects"  # keep eval projects out of data/
     t0 = time.perf_counter()
-    for fn in (e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11, e12, e12b, e13):
+    for fn in (e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11, e12, e12b, e12c, e13):
         try:
             fn()
         except Exception as e:  # an eval that crashes is a failure, not a skip

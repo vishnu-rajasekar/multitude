@@ -390,3 +390,27 @@ touching the app. Two causes, both physical, no fitted constants:
   ray-tracing GPU; on this Intel Mac it would run on the CPU only. Not installed: the install was
   not approved in the session.
 
+**The four daylight gaps (8 Nov, the user: "do all those four, super quickly").**
+- **Open sites and other windows (eval E12c, threshold set first: under 7 on every case).** Strict
+  Radiance on the worst E12 lot with ribbon 60%, floor to ceiling 60% and paired 45%, and on two
+  lots with every neighbour removed: 3.4, 3.3, 4.2, 3.4 and 1.8 points; the method still reads a
+  little high (bias up to 4.0). The E12 rerun on the final code: worst 3.8, 2.6 on average
+  (Radiance's run-to-run noise; it was 3.6 and 2.5 the run before).
+- **Foton**, installed in a scratch environment outside the project (version 0.3.6): on this
+  Intel Mac it runs on the CPU only. The worst lot's 2,400 points at `preview` quality: 353 s,
+  3.5 points from strict Radiance. Strict Radiance takes 52 s and the quick method 0.6 s for
+  about the same error, so it does not help on this machine. Worth trying again on Apple silicon.
+- **EN 17037's other parts** (`en17037.py`), per room, shown under the European standard:
+  view out (sight angle 14/28/54 degrees, distance 6/20/50 m, layers), from the middle of the room
+  at seated eye height (declared position); sunlight on 21 March, 1.5/3/4 h, with the sun counted
+  above 19 degrees, Madrid's value in the standard, since New York is not listed (declared); glare
+  by the simplified daylight glare probability from the light at the eyes (Wienold 2009), limits
+  0.45/0.40/0.35 for no more than 5% of 8:00 to 18:00, from new Radiance tables at the eye point
+  (552 one-point runs over grey and black ground, 2.5 minutes, 0.65 MB), bare window, no blinds.
+  Levels as reproduced in arXiv 2109.11037 and KIT 1000184216; the standard's own text was not
+  read. On the 8-storey Ashford court: north windows 0.1 h of sun, south 5.1 h; glare on south
+  and west only, because from the middle of the room the eyes see sky below about 22 degrees,
+  and only the west gets low sun inside 8:00 to 18:00. Room study 14.1 s for 800 rooms (12.7).
+- `windows.py`, `envelope.py`, `en17037.py` and `solar.py` now count in the room study's code
+  key: changing them marks old results out of date, as it always should have.
+

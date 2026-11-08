@@ -404,6 +404,15 @@ def script(page, rec: Recorder) -> None:
     page.wait_for_timeout(1500)
     rec.shot("Change the windows: the light follows", look=rec.rect(".rooms-view", ".hero-row"))
     rec.wait(2200)
+    # EN 17037's other parts: view out, sunlight, glare, room by room.
+    rec.shot("EN 17037: view out, sunlight and glare, room by room",
+             look=rec.rect(".rooms-view", "[data-storey-table]"))
+    glide(page.get_by_role("button", name="Europe (EN 17037, EN 16798-1)"), click=True)
+    page.wait_for_selector("[data-en-parts]", timeout=60000)
+    for name in ("View out", "Sunlight", "Glare"):
+        glide(page.get_by_role("button", name=name, exact=True), click=True)
+        rec.wait(1600)
+    rec.end()
     glide(page.locator(".tabs button", has_text="facade"), click=True)
     rec.end()
     page.wait_for_selector(".facade-section", timeout=60000)

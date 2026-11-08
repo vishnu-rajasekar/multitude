@@ -80,7 +80,7 @@ Only what each window can see changes between options, and that is plain geometr
 
 | Per room, on a 2019 Intel laptop | Time | Mean error against strict Radiance |
 |---|---|---|
-| Stored room table, sky mask, year sky | 0.016 s | 2.5 points of daylit floor |
+| Stored room table, sky mask, year sky | 0.016 s | 2.6 points of daylit floor |
 | Same, ignoring the neighbours | 0.014 s | 14.1 points |
 | Radiance, ordinary settings | 0.18 s | 2.3 points |
 | Radiance, strict settings | 0.77 s | reference |

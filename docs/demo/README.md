@@ -1,6 +1,6 @@
 # The demo video
 
-`multitude-demo.mp4`: about 85 seconds, 1920 x 1080, 30 fps, captions in the picture, no sound.
+`multitude-demo.mp4`: about 104 seconds, 1920 x 1080, 30 fps, captions in the picture, no sound.
 `poster.png` is one frame of it. `embed.html` is the snippet for a website.
 
 It is the real app on 1578 Lexington Avenue, Manhattan (R7-2 with a C1-5 overlay), driven by
@@ -12,7 +12,8 @@ Shots, in order: the city map of vacant lots; the zoning limits with their secti
 affordable housing bonus; the brief; a recipe filling the envelope; recipes changing live; a rule
 broken and repaired; an operative verb typed as a command (Notch, cutting the building's corner);
 edits replaying on a new recipe; annual daylight drawn on every floor, cut storey by storey;
-windows changed from punched to ribbon and the light following; the facade section with its
+windows changed from punched to ribbon and the light following; EN 17037's other parts (view out,
+sunlight on 21 March, glare) room by room; the facade section with its
 U-values and cold-surface checks, then a masonry cavity wall and its heating; the comparison;
 modelling as in Rhino (a closed polyline, ExtrudeCrv, Twist, Box, Bend).
 
