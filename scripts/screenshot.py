@@ -1118,6 +1118,16 @@ with sync_playwright() as p:
     assert int(page.locator(".rooms-view").get_attribute("data-rooms")) > 20, "too few rooms"
     page.wait_for_timeout(500)
     page.screenshot(path=out / "05d-evaluate-daylight.png")
+    # Heatmaps: a stepped legend, and a slider that cuts the building at a storey.
+    assert page.locator(".rooms-view + [data-legend], [data-legend]").count() >= 1, "no heatmap legend"
+    cut = page.get_by_label("Cut at storey")
+    if cut.count():
+        before = page.locator(".rooms-view canvas").screenshot()
+        cut.fill(cut.get_attribute("min"))
+        page.wait_for_timeout(400)
+        assert page.locator(".rooms-view canvas").screenshot() != before, "the storey cut changed nothing"
+        page.screenshot(path=out / "05h-evaluate-cut.png")
+        cut.fill(cut.get_attribute("max"))
     page.locator(".tabs button", has_text="energy").click()
     page.wait_for_timeout(500)
     assert "kWh/m²" in page.locator(".panel").inner_text(), "energy study missing"

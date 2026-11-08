@@ -82,6 +82,10 @@ export interface RoomResult {
   x: number; y: number; z: number; nx: number; ny: number; dx: number; dy: number
   storey: number; facing: string; wall_m2: number; h: number; top: boolean; bottom: boolean; soffit: boolean
   sda: number; sky: number; heat: number; cool: number; over: number
+  /** Width of wall the room stands for (rooms tile the wall side by side). */
+  w?: number
+  /** Daylight autonomy at each point of the floor grid: rows from the window inward, along (dx, dy). */
+  pts?: number[][]
 }
 
 export interface VerbSpec {

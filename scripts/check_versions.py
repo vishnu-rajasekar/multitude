@@ -52,7 +52,7 @@ def version_of(src: str, const) -> str:
     """One version constant, or several joined (strategies: adapter and rules, as at runtime)."""
     if isinstance(const, tuple):
         return "+".join(version_of(src, c) for c in const)
-    m = re.search(rf'^{const}\s*=\s*"([^"]+)"', src, re.M)
+    m = re.search(rf'^{const}\s*=\s*f?"([^"]+)"', src, re.M)  # f-strings too
     return m.group(1) if m else "?"
 
 

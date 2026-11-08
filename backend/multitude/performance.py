@@ -35,7 +35,9 @@ from .daylight import (
     load_sky,
     load_solar_sky,
     patch_vectors,
-    sda,
+    point_shares,
+    sda_of,
+    sky_with_walls,
     table_for,
     window_sun,
 )
@@ -43,10 +45,13 @@ from .energy import ADAPTER_VERSION as ENERGY_VERSION
 from .energy import ENVELOPE, room_areas, simulate
 from .geometry import facing_of, polygons, to_polygon
 
-ADAPTER_VERSION = f"performance/0.3.0+{DAYLIGHT_VERSION}+{ENERGY_VERSION}"
-TARGET_ROOMS = 180
+ADAPTER_VERSION = f"performance/0.4.0+{DAYLIGHT_VERSION}+{ENERGY_VERSION}"
+# 0.4: rooms side by side along every wall (up to this many), each with its floor's values, so the
+# floor view shows the whole perimeter; above it, rooms are spaced out and stand for their share.
+TARGET_ROOMS = 1200
 ROOM_OK = 0.55  # IES LM-83: at least 55% of a space reaching the target is "nominally acceptable"
 UNKNOWN_HEIGHT_M = 12.0
+ROW_DEPTHS = np.arange(ROOM["grid_m"] / 2, ROOM["depth_m"], ROOM["grid_m"])  # as room_sensors
 FACINGS = ("N", "E", "S", "W")
 
 
@@ -193,6 +198,7 @@ def place_rooms(option: DesignOption, target: int | None = None) -> list[dict]:
                         "storey": levels[round(z, 1)],
                         "facing": facing_of(b[0] - a[0], b[1] - a[1]),
                         "wall_m2": (L / n) * st["band"],
+                        "w": L / n,
                         "top": not _has_solid(masses, cx, cy, z + h + 0.05),
                         "bottom": ground,
                         "soffit": not ground and not _has_solid(masses, cx, cy, z - 0.05),
@@ -240,9 +246,12 @@ def analyse(option: DesignOption, context: list) -> dict:
     if not rooms:
         return {"rooms": [], "assessed_share": assessed}
     masks = np.array(masks)
-    sdas = np.array(
-        [sda(annual_lux(table_for((r["nx"], r["ny"])), masks[i], sky)) for i, r in enumerate(rooms)]
-    )
+    sky_walls = sky_with_walls(sky)
+    shares = [
+        point_shares(annual_lux(table_for((r["nx"], r["ny"])), masks[i], sky, sky_walls))
+        for i, r in enumerate(rooms)
+    ]
+    sdas = np.array([sda_of(s) for s in shares])
     tops = np.array([r["top"] for r in rooms])
     bottoms = np.array([r["bottom"] for r in rooms])
     soffits = np.array([r["soffit"] for r in rooms])
@@ -263,11 +272,16 @@ def analyse(option: DesignOption, context: list) -> dict:
     res = simulate(**areas, window_sun_w=win, opaque_sun_w=opaque)
     floor = areas["floor_m2"]
     for i, r in enumerate(rooms):
-        for k in ("x", "y", "z", "wall_m2"):
+        for k in ("x", "y", "z", "wall_m2", "w"):
             r[k] = round(r[k], 2)
         for k in ("nx", "ny", "dx", "dy"):
             r[k] = round(r[k], 3)
         r["sda"] = round(float(sdas[i]), 3)
+        # Daylight autonomy at each point of the room's floor grid, as rows from the window inward,
+        # each row along the wall in the direction (dx, dy). The stored room tables run along the
+        # wall the other way (daylight.build: d = (ny, -nx) = -(dx, dy)), hence the reversal.
+        grid = shares[i].reshape(len(ROW_DEPTHS), -1)[:, ::-1]
+        r["pts"] = [[round(float(v), 2) for v in row] for row in grid]
         r["sky"] = round(float(masks[i][1:].mean()), 3)
         r["heat"] = round(float(res["heating_kwh"][i] / floor[i]), 1)
         r["cool"] = round(float(res["cooling_kwh"][i] / floor[i]), 1)

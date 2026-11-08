@@ -37,7 +37,7 @@ DATA = ROOT / "data" / "climate"
 SKY_PATH = DATA / "sky_jfk_mf1.npz"
 SOLAR_SKY_PATH = DATA / "sky_solar_jfk_mf1.npz"
 ROOM_TABLE_PATH = DATA / "room_table_v1.npz"
-ADAPTER_VERSION = "daylight/0.2.1"
+ADAPTER_VERSION = "daylight/0.3.0"  # 0.3: values per point on the floor
 
 # The assumed room. A residential room with typical finishes and low-e double glazing.
 ROOM = {
@@ -280,25 +280,42 @@ OCCUPIED = _occupied()
 OCCUPIED_IDX = np.flatnonzero(OCCUPIED)
 
 
-def annual_lux(table: np.ndarray, mask: np.ndarray, sky: np.ndarray) -> np.ndarray:
+def sky_with_walls(sky: np.ndarray) -> np.ndarray:
+    """The year's sky with one more row: the brightness of a neighbour's wall each hour (half the
+    sky's brightness on a surface, times the wall's reflectance, using the mean sky patch as the
+    average sky). Made once for many rooms."""
+    wall = OUTSIDE_REFLECT * 0.5 * sky[1:].mean(axis=0)
+    return np.vstack([sky, wall[None, :]])
+
+
+def annual_lux(
+    table: np.ndarray, mask: np.ndarray, sky: np.ndarray, sky_walls: np.ndarray | None = None
+) -> np.ndarray:
     """Illuminance in lux, sensors x the hours given in `sky`. A masked patch still sends light:
     what blocks it reflects sky light at roughly the brightness of a grey wall seen from outside.
     A mask of all zeros is no outlook at all: no window, so no light."""
     if mask.max() == 0.0:
         return np.zeros((table.shape[0], sky.shape[1]))
+    if sky_walls is None:
+        sky_walls = sky_with_walls(sky)
     seen = table * mask
-    blocked = (table * (1.0 - mask)).sum(axis=1)
-    # Brightness of a neighbour's wall each hour: half the sky's brightness on a surface, times
-    # the wall's reflectance, over pi, using the mean sky patch as the average sky.
-    mean_sky = sky[1:].mean(axis=0)
-    wall = OUTSIDE_REFLECT * 0.5 * mean_sky
-    return 179.0 * (seen @ sky + np.outer(blocked, wall))
+    blocked = (table * (1.0 - mask)).sum(axis=1, keepdims=True)
+    # Light from the patches a room sees, plus light reflected off whatever blocks the others.
+    return 179.0 * (np.hstack([seen, blocked]) @ sky_walls)
+
+
+def point_shares(lux: np.ndarray) -> np.ndarray:
+    """For each point, the share of occupied hours with at least 300 lux (daylight autonomy)."""
+    return (lux >= LUX).mean(axis=1)
 
 
 def sda(lux: np.ndarray) -> float:
     """Share of the room's points that reach 300 lux for at least half of the occupied hours."""
-    reach = (lux >= LUX).mean(axis=1)
-    return float((reach >= TIME_SHARE).mean())
+    return sda_of(point_shares(lux))
+
+
+def sda_of(shares: np.ndarray) -> float:
+    return float((shares >= TIME_SHARE).mean())
 
 
 def load_solar_sky() -> np.ndarray:
