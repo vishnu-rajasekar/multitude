@@ -61,7 +61,7 @@ def level_key(wwr: float) -> str:
     return f"w{wwr:.4f}"
 
 
-ADAPTER_VERSION = "daylight/0.7.0"  # 0.7: light off the street and neighbours by orientation
+ADAPTER_VERSION = "daylight/0.7.1"  # 0.7: light off the street and neighbours; 0.7.1 first_wall
 
 # The assumed room. A residential room with typical finishes and low-e double glazing.
 ROOM = {
@@ -233,6 +233,32 @@ class SkyScene:
         hit = (dist > 0.02) & (along >= 0) & (along <= 1) & (z >= segs[:, 4]) & (z <= segs[:, 5])
         dist = np.where(hit, dist, np.inf)
         return dist.min(axis=1)
+
+    def first_wall(self, at: tuple[float, float, float], d: tuple[float, float],
+                   far: float = 200.0) -> tuple[float, float]:
+        """Straight out, level, from `at` along the plan direction `d`: the distance to the first
+        wall met and the height of the solid it belongs to; (inf, 0) if none within `far`."""
+        x0, y0, z0 = at
+        segs = self.segs
+        if not len(segs):
+            return math.inf, 0.0
+        lo_x, hi_x = np.minimum(segs[:, 0], segs[:, 2]), np.maximum(segs[:, 0], segs[:, 2])
+        lo_y, hi_y = np.minimum(segs[:, 1], segs[:, 3]), np.maximum(segs[:, 1], segs[:, 3])
+        segs = segs[(segs[:, 4] <= z0) & (segs[:, 5] >= z0) & (lo_x - x0 < far)
+                    & (x0 - hi_x < far) & (lo_y - y0 < far) & (y0 - hi_y < far)]
+        if not len(segs):
+            return math.inf, 0.0
+        ax, ay = segs[:, 0] - x0, segs[:, 1] - y0
+        sx, sy = segs[:, 2] - segs[:, 0], segs[:, 3] - segs[:, 1]
+        den = d[0] * sy - d[1] * sx
+        with np.errstate(divide="ignore", invalid="ignore"):
+            dist = (ax * sy - ay * sx) / den
+            along = (ax * d[1] - ay * d[0]) / den
+        ok = (np.abs(den) > 1e-12) & (dist > 0.02) & (along >= 0) & (along <= 1) & (dist < far)
+        if not ok.any():
+            return math.inf, 0.0
+        i = int(np.argmin(np.where(ok, dist, np.inf)))
+        return float(dist[i]), float(segs[i, 5])
 
     def _up_seen(self, x: float, y: float, z: float) -> np.ndarray:
         """Share of each patch a level surface sees, from the patch centres. Rooms side by side

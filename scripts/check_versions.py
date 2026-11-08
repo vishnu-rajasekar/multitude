@@ -29,7 +29,7 @@ MODULES = {  # module file -> the constant that names its method version
     "facade_sun.py": None, "strategies.py": ("ADAPTER_VERSION", "RULES_VERSION"),
     "structure.py": "ADAPTER_VERSION", "performance.py": "ADAPTER_VERSION",
     "daylight.py": "ADAPTER_VERSION", "energy.py": "ADAPTER_VERSION", "windows.py": None,
-    "envelope.py": "ENVELOPE_VERSION",
+    "envelope.py": "ENVELOPE_VERSION", "en17037.py": "ENVIEW_VERSION",
     "zoning.py": "ADAPTER_VERSION", "climate.py": "ADAPTER_VERSION", "grammar.py": "METHOD_VERSION",
     "verbs.py": "VERBS_VERSION", "fill.py": "FILL_VERSION", "edits.py": "EDITS_VERSION",
     "geometry.py": None,

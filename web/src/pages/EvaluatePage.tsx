@@ -26,11 +26,17 @@ type Std = 'us' | 'eu'
 const STDS: [Std, string][] = [['us', 'US (LM-83, ASHRAE 55)'], ['eu', 'Europe (EN 17037, EN 16798-1)']]
 const EN_LEVEL = ['none', 'minimum', 'medium', 'high']
 
-const SCALES: Record<'da' | 'sda' | 'en' | 'heat' | 'cool' | 'over' | 'overEn', RoomScale> = {
+type Part = 'light' | 'view' | 'sun' | 'glare'
+const PARTS: [Part, string][] = [['light', 'Daylight'], ['view', 'View out'], ['sun', 'Sunlight'], ['glare', 'Glare']]
+
+const SCALES: Record<'da' | 'sda' | 'en' | 'heat' | 'cool' | 'over' | 'overEn' | 'view' | 'sun' | 'glare', RoomScale> = {
   // The floor view: each point's share of daytime hours (8:00 to 18:00) with at least 300 lux.
   da: { value: (r) => r.sda, points: (r) => r.pts, lo: 0, hi: 1, title: 'Daylight: share of daytime hours with 300 lux or more', label: (r) => `${pct(r.sda)} of the floor is daylit. Sees ${pct(r.sky)} of the sky.` },
   sda: { value: (r) => r.sda, lo: 0, hi: 1, title: 'Share of floor daylit', label: (r) => `${pct(r.sda)} of the floor is daylit. Sees ${pct(r.sky)} of the sky.` },
   en: { value: (r) => r.en300 ?? 0, lo: 0, hi: 1, title: 'Share of floor at 300 lux for half the daylight hours (EN 17037)', label: (r) => `${pct(r.en300 ?? 0)} of the floor reaches 300 lux for half the daylight hours: EN 17037 ${EN_LEVEL[r.en ?? 0]}.` },
+  view: { value: (r) => (r.view ?? 0) / 3, lo: 0, hi: 1, title: 'View out (EN 17037): none, minimum, medium, high', label: (r) => `View out ${EN_LEVEL[r.view ?? 0]}: ${r.view_deg ?? 0}° wide, ${r.view_m == null ? 'nothing within 200 m' : `${r.view_m} m to the nearest building`}, ${r.layers ?? 0} of 3 layers.` },
+  sun: { value: (r) => r.sun_h ?? 0, lo: 0, hi: 6, title: 'Hours of sun at the window on 21 March (EN 17037)', label: (r) => `${(r.sun_h ?? 0).toFixed(1)} h of sun on 21 March: EN 17037 ${EN_LEVEL[r.sun ?? 0]}.` },
+  glare: { value: (r) => r.glare_share ?? 0, lo: 0, hi: 0.2, title: 'Share of daytime hours with disturbing glare (probability over 0.45), no blinds', label: (r) => `Glare probability over 0.45 for ${pct(r.glare_share ?? 0)} of 8:00 to 18:00: EN 17037 ${EN_LEVEL[r.glare ?? 0]}.` },
   overEn: { value: (r) => r.over_en ?? 0, lo: 0, hi: 800, title: 'Hours a year over the EN 16798-1 Category II limit, no cooling', label: (r) => `${r.over_en ?? 0} h a year over the EN 16798-1 Category II limit, no cooling.` },
   heat: { value: (r) => r.heat, lo: 0, hi: 70, title: 'Heating a year, per m² of room', label: (r) => `Heating ${r.heat.toFixed(0)} kWh/m² a year.` },
   cool: { value: (r) => r.cool, lo: 0, hi: 40, title: 'Cooling a year, per m² of room', label: (r) => `Cooling ${r.cool.toFixed(0)} kWh/m² a year.` },
@@ -84,6 +90,7 @@ export function EvaluatePage({ s }: { s: Study }) {
   const [day, setDay] = useState('mar21')
   const [load, setLoad] = useState<'heat' | 'cool'>('heat')
   const [std, setStd] = useState<Std>('us')
+  const [part, setPart] = useState<Part>('light')
   const [charts, setCharts] = useState<ClimateCharts | null>(null)
   const bbl = s.site?.site.bbl
   const [envInfo, setEnvInfo] = useState<EnvelopeInfo | null>(null)
@@ -132,10 +139,11 @@ export function EvaluatePage({ s }: { s: Study }) {
   const perfFailed = perf?.exec_state === 'error'
   const perfMissing = perfFailed ? <p className="warn">This study did not run: {perf?.error}. Its numbers are missing, not zero.</p> : null
   const roomTab = tab === 'daylight' || tab === 'energy' || tab === 'comfort'
-  const scale = tab === 'daylight' ? SCALES.da : tab === 'energy' ? (load === 'heat' ? SCALES.heat : SCALES.cool) : std === 'eu' ? SCALES.overEn : SCALES.over
+  const enPart = tab === 'daylight' && std === 'eu' && part !== 'light' ? part : null
+  const scale = enPart ? SCALES[enPart] : tab === 'daylight' ? SCALES.da : tab === 'energy' ? (load === 'heat' ? SCALES.heat : SCALES.cool) : std === 'eu' ? SCALES.overEn : SCALES.over
   const stdRow = <div className="row2"><span>Standard</span><Seg value={std} options={STDS} onChange={setStd} /></div>
   const show = tab === 'daylight' ? pct : (x: number) => x.toFixed(0)
-  const unit = tab === 'daylight' ? pct : tab === 'comfort' ? (x: number) => `${x.toFixed(0)} h` : (x: number) => `${x.toFixed(0)} kWh/m²`
+  const unit = enPart === 'view' ? (x: number) => EN_LEVEL[Math.round(x * 3)] : enPart === 'sun' ? (x: number) => `${x.toFixed(0)} h` : tab === 'daylight' ? pct : tab === 'comfort' ? (x: number) => `${x.toFixed(0)} h` : (x: number) => `${x.toFixed(0)} kWh/m²`
   const byFacing = (prefix: string, label: string, u: string, key = (f: string) => `${prefix}_${f}`) => (
     <tr><td>{label}</td>{FACINGS.map((f) => { const x = metric(pm, key(f)); return <td key={f}>{x ? fmt(x.value, u, key(f)) : '–'}</td> })}</tr>
   )
@@ -199,9 +207,20 @@ export function EvaluatePage({ s }: { s: Study }) {
             </div>
             <p className="note">LM-83: a room counts when at least 55% of its floor reaches 300 lux for half of 8:00 to 18:00. EN 17037: half the floor must reach 300 lux and 95% of it 100 lux, each for half of the daylight hours (medium 500/300, high 750/500). Both with this lot's neighbours and weather. {fmt(metric(pm, 'walls_assessed')?.value, 'share', 'walls_assessed')} of the outside walls could hold the assumed room and have an outlook; the rest are not counted.</p>
             {stdRow}
-            <h2>By storey and facing: {std === 'eu' ? 'share of floor at 300 lux (EN 17037)' : 'share of floor daylit (LM-83)'}</h2>
-            <StoreyTable rooms={rooms} scale={std === 'eu' ? SCALES.en : SCALES.sda} show={pct} />
-            <p className="note">Tested on 191 rooms across three lots with punched windows at 40%, this reads on average 2.5 points from a strict Radiance run (Radiance at ordinary settings: 2.3) and gives the same 55% verdict for 93% of rooms. Light off the street and the neighbours' walls follows what they face and the sky they see. Other layouts and ratios use Radiance tables calculated at steps and blended between them; the blend costs about as much as Radiance's own run-to-run noise. Lifted masses and plans with holes were not in that test. It assumes one standard room and no blinds: an early check, not a LEED or LM-83 result.</p>
+            {std === 'eu' ? (
+              <>
+                <div className="hero-row en-parts" data-en-parts>
+                  <div><b>{fmt(metric(pm, 'en17037_view')?.value, 'share', 'en17037_view')}</b><span>view out, at least minimum</span></div>
+                  <div><b>{fmt(metric(pm, 'en17037_sun')?.value, 'share', 'en17037_sun')}</b><span>sunlight, 1.5 h on 21 March</span></div>
+                  <div><b>{fmt(metric(pm, 'en17037_glare')?.value, 'share', 'en17037_glare')}</b><span>glare, bare window</span></div>
+                </div>
+                <div className="row2"><span>Show</span><Seg value={part} options={PARTS} onChange={setPart} /></div>
+              </>
+            ) : null}
+            <h2>By storey and facing: {enPart ? SCALES[enPart].title : std === 'eu' ? 'share of floor at 300 lux (EN 17037)' : 'share of floor daylit (LM-83)'}</h2>
+            <StoreyTable rooms={rooms} scale={enPart ? SCALES[enPart] : std === 'eu' ? SCALES.en : SCALES.sda} show={enPart === 'sun' ? (x: number) => `${x.toFixed(1)} h` : enPart === 'view' ? (x: number) => EN_LEVEL[Math.round(x * 3)] : pct} />
+            {std === 'eu' ? <p className="note">EN 17037's other parts, room by room. View out: sight angle 14/28/54°, nearest building 6/20/50 m and layers seen (sky, landscape, ground), from the middle of the room at seated eye height. Sunlight: hours of sun at the window on 21 March, counting the sun above 19° (Madrid's value in the standard; New York is not listed, so this is declared), 1.5/3/4 h. Glare: simplified glare probability from the light at the eyes facing the window, with no blinds; the standard expects blinds to be used, so read this as the bare window. Rooms meeting each part at least at minimum are counted above.</p> : null}
+            <p className="note">Tested on 191 rooms across three lots with punched windows at 40%, this reads on average 2.6 points from a strict Radiance run (Radiance at ordinary settings: 2.3) and gives the same 55% verdict for 93% of rooms; ribbon, floor-to-ceiling and paired windows, and sites with no neighbours, read 1.8 to 4.2. Light off the street and the neighbours' walls follows what they face and the sky they see. Other layouts and ratios use Radiance tables calculated at steps and blended between them; the blend costs about as much as Radiance's own run-to-run noise. Lifted masses and plans with holes were not in that test. It assumes one standard room and no blinds: an early check, not a LEED or LM-83 result.</p>
             <details className="more"><summary>Assumptions</summary>{perf?.assumptions.map((a) => <p key={a} className="note">{a}</p>)}</details>
           </>
         ) : null}

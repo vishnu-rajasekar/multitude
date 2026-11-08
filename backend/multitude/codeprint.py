@@ -23,7 +23,7 @@ STUDY_CODE = {
     "strategies": ("strategies.py", "climate.py", "solar.py", "graph.py"),
     "structure": ("structure.py", "geometry.py", "graph.py"),
     "performance": ("performance.py", "daylight.py", "energy.py", "climate.py", "geometry.py",
-                    "graph.py"),
+                    "graph.py", "windows.py", "envelope.py", "en17037.py", "solar.py"),
 }
 
 

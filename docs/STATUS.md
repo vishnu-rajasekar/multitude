@@ -34,9 +34,10 @@ tables per layout (E12b); the envelope (four facade systems, frames, glass; ISO 
 US and European standards side by side (LM-83 and EN 17037, ASHRAE 55 and EN 16798-1); the demo
 re-recorded on 1578 Lexington Avenue. Then, at the user's choice, daylight accuracy: light off the
 street now counts only where the street sees the sky, and neighbours' walls are lit by what they
-face. E12 went from 6.7 to 3.6 (limit 7), 2.5 on average over 191 rooms, about as close to strict
-Radiance as Radiance's ordinary settings. Foton (GPU daylight) was read and recorded in
-`SIMULATION_RESEARCH.md`, not installed. Steps 3 to 6 of the verb plan wait for the user's word on
+face. E12 went from 6.7 to 3.8 (limit 7), 2.6 on average over 191 rooms, about as close to strict
+Radiance as Radiance's ordinary settings; other window layouts and open sites 1.8 to 4.2 (E12c).
+EN 17037 view out, sunlight and glare per room. Foton measured on this Mac: CPU only, slower than
+Radiance for the same error. Steps 3 to 6 of the verb plan wait for the user's word on
 order.
 
 ## What exists and was checked
