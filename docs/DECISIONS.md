@@ -261,3 +261,10 @@ does the geometry (`solid.py`, `solid_edits.py`).
   envelope solid is kept per envelope. An edit with a twisted 10-storey mass in the model takes
   about 240 ms on this machine (replay about 90 ms, envelope and setback checks about 140 ms),
   against about 75 ms with straight masses only. Close to the 250 ms aim of eval E11.
+- **Plates simplified to 1 cm for measuring (8 Nov).** Recording the demo found that with a twisted
+  and a bent mass together a move took about 750 ms and a bend about 1 s: a slice of a curved mesh
+  has a point every few centimetres, and the setback and facade checks walk every edge. Plates of
+  sloped masses are now simplified to within 1 cm before they are measured (metrics 0.17); a plate's
+  area changes by under 0.05%. The same move takes about 260 ms, the bend about 265 ms (median of
+  five, the app's own call with slow studies deferred). Still just over the 250 ms aim. The lot and
+  envelope checks still use the exact solids.

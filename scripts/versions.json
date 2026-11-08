@@ -1,7 +1,7 @@
 {
  "metrics.py": {
-  "fingerprint": "ec29bb33e4e36a95",
-  "version": "metrics/0.16.0"
+  "fingerprint": "b6abba2aac410237",
+  "version": "metrics/0.17.0"
  },
  "solar.py": {
   "fingerprint": "9f017e994f8e3484",
@@ -57,6 +57,6 @@
  },
  "geometry.py": {
   "fingerprint": "dcce82083fe98225",
-  "version": "metrics/0.16.0"
+  "version": "metrics/0.17.0"
  }
 }
