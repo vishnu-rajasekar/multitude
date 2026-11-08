@@ -3,15 +3,18 @@
 `multitude-demo.mp4`: about 85 seconds, 1920 x 1080, 30 fps, captions in the picture, no sound.
 `poster.png` is one frame of it. `embed.html` is the snippet for a website.
 
-It is the real app on 1090 Ashford Street, driven by `scripts/record_demo.py`, then edited in code:
-waits for the server are cut out, the camera eases in to the part that matters, and each shot has a
-short caption. Nothing is faked; only the waiting is removed. Say so if asked.
+It is the real app on 1578 Lexington Avenue, Manhattan (R7-2 with a C1-5 overlay), driven by
+`scripts/record_demo.py`, then edited in code: waits for the server are cut out, the camera eases in
+to the part that matters, and each shot has a short caption. Nothing is faked; only the waiting is
+removed. Say so if asked.
 
 Shots, in order: the city map of vacant lots; the zoning limits with their sections, and the
 affordable housing bonus; the brief; a recipe filling the envelope; recipes changing live; a rule
-broken and repaired; an operative verb typed as a command; edits replaying on a new recipe;
-climate, daylight and energy; the comparison; modelling as in Rhino (a closed polyline, ExtrudeCrv,
-Twist, Box, Bend).
+broken and repaired; an operative verb typed as a command (Notch, cutting the building's corner);
+edits replaying on a new recipe; annual daylight drawn on every floor, cut storey by storey;
+windows changed from punched to ribbon and the light following; the facade section with its
+U-values and cold-surface checks, then a masonry cavity wall and its heating; the comparison;
+modelling as in Rhino (a closed polyline, ExtrudeCrv, Twist, Box, Bend).
 
 ## Make it again
 

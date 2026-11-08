@@ -1,6 +1,6 @@
 # Multitude status
 
-**Updated:** 4 November 2026, by Claude (Claude Code, Opus 5.5).
+**Updated:** 8 November 2026, by Claude (Claude Code, Opus 5.5).
 **Branch:** `main` in the project's own git repo (local only, nothing pushed).
 **Phase:** v1.0.1. On 3 and 4 Nov the user reset priorities: how a design is produced comes first;
 climate and everything downstream is parked, and so is the Rhino plug-in. The plan has three layers:
@@ -23,6 +23,18 @@ the grid now draw in front of it; Puncture takes Align (world, mass, CPlane) and
 Bend, Taper, Shear, Array, BooleanUnion and BooleanSplit are on the tool rail, and Bend and Twist
 are in the Verbs list (they run the Rhino commands until step 3 makes them book verbs). Browser
 check `check_option_letters`. Still open: more of the user's hands on the modelling.
+
+## Evaluation reopened (8 Nov, the user, after the demo)
+
+The user found Evaluate "a gimmick" because only the massing could change its answers. Done, in
+order (D25): heatmaps drawn like the user's reference image, on the floors, in ten bands; Notch
+cuts the building's corner across wings; windows (four layouts, WWR per facing) with Radiance
+tables per layout (E12b); the envelope (four facade systems, frames, glass; ISO 6946, 10077-1,
+12631, 13788 with the user's ABECE values) feeding energy and daylight, with a section drawing;
+US and European standards side by side (LM-83 and EN 17037, ASHRAE 55 and EN 16798-1); the demo
+re-recorded on 1578 Lexington Avenue. E12 is at 6.7 against a limit of 7: the fast daylight reads
+high, and how it counts light off neighbours is the next thing to look at. Steps 3 to 6 of the
+verb plan wait for the user's word on order.
 
 ## What exists and was checked
 

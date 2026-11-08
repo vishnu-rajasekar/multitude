@@ -34,7 +34,8 @@ OUT = ROOT / "docs" / "demo"
 WORK = Path(os.environ.get("DEMO_WORK", Path(tempfile.gettempdir()) / "multitude-demo-work"))
 PORT = 8790
 URL = f"http://127.0.0.1:{PORT}/"
-LOT = "3044460100"  # 1090 Ashford Street, Brooklyn
+LOT = "1016280057"  # 1578 Lexington Avenue, Manhattan (R7-2, C1-5 overlay)
+LOT_NAME = "1578 LEXINGTON"
 VIEW = {"width": 1440, "height": 900}
 DPR = 2
 
@@ -258,9 +259,9 @@ def script(page, rec: Recorder) -> None:
     rec.shot("Every vacant R6 and R7 lot in New York")
     rec.wait(900)
     glide("input.search", click=True)
-    page.keyboard.type("1090 ASHFORD", delay=60)
+    page.keyboard.type(LOT_NAME, delay=60)
     rec.wait(500)
-    glide(page.locator(".lot-list button", has_text="1090 ASHFORD"), click=True)
+    glide(page.locator(".lot-list button", has_text=LOT_NAME), click=True)
     page.wait_for_selector(".lot-card", timeout=30000)
     rec.wait(1800)
     rec.look(rec.rect(".lot-card"))
@@ -304,7 +305,9 @@ def script(page, rec: Recorder) -> None:
              look=rec.rect(".vp-host", ".seg.big"))
     glide(page.locator(".seg.big button", has_text="Court"), click=True)
     rec.wait(900)
-    drag_slider("Storeys", [8, 6])  # up to 8 storeys, then settle on 6
+    # A narrow lot: 9 m deep wings leave a court wider than the 12 m minimum.
+    drag_slider("Depth", [9])
+    drag_slider("Storeys", [10, 8])
     rec.wait(400)
     shown = lambda: page.locator(".option-id").inner_text()  # noqa: E731
     was = shown()
@@ -343,13 +346,14 @@ def script(page, rec: Recorder) -> None:
     rec.wait(500)
     typed("Notch")
     top = page.locator(".vp-host").bounding_box()
-    # Point at corners of the plan in the Top view: the ghost follows.
-    cx, cy = top["x"] + top["width"] * 0.22, top["y"] + top["height"] * 0.27
-    for dx, dy in [(0.12, -0.12), (-0.12, -0.12), (0.12, 0.12), (0.12, -0.12)]:
+    # Point around the plan in the Top view: the ghost follows the corner pointed at.
+    cx, cy = top["x"] + top["width"] * 0.25, top["y"] + top["height"] * 0.27
+    for dx, dy in [(0.1, -0.1), (-0.1, -0.1), (-0.1, 0.1), (0.1, 0.1)]:
         mouse.move(cx + dx * top["width"], cy + dy * top["height"], steps=24)
         rec.wait(500)
     was = shown()
-    mouse.click(cx + 0.12 * top["width"], cy - 0.12 * top["height"])
+    typed("NE")  # the corner by name, as Rhino takes an option typed at the prompt
+    page.keyboard.press("Enter")
     rec.end()
     page.wait_for_function(f"() => document.querySelector('.option-id')?.innerText !== {was!r}",
                            timeout=60000)
@@ -375,32 +379,53 @@ def script(page, rec: Recorder) -> None:
         "() => document.querySelector('.panel-foot').innerText.includes('In comparison')",
         timeout=60000)
 
-    # 6. Studies.
+    # 6. Studies: daylight on the floors, the windows, the facade.
     page.get_by_role("button", name="Evaluate →").click()
-    page.wait_for_selector("[data-chart='sun-path'] svg path", timeout=60000)
-    page.wait_for_timeout(1500)
-    rec.shot("Climate from the weather file", look=rec.rect("[data-chart='sun-path']",
-                                                            "[data-chart='year']"))
-    rec.wait(2400)
+    page.wait_for_selector(".tabs", timeout=60000)
     page.locator(".tabs button", has_text="daylight").click()
-    rec.end()
-    page.wait_for_selector("[data-storey-table] td", timeout=120000)
+    page.wait_for_selector("[data-storey-table] td", timeout=180000)
+    page.wait_for_selector(".rooms-view canvas", timeout=60000)
     page.wait_for_timeout(1500)
-    rec.shot("Annual daylight in seconds, checked against Radiance")
-    box = page.locator(".rooms-view canvas").bounding_box()
-    if box:
-        x, y = box["x"] + box["width"] * 0.4, box["y"] + box["height"] * 0.5
-        mouse.move(x, y, steps=12)
-        mouse.down(button="right")
-        for i in range(40):
-            mouse.move(x + i * 7, y + i * 0.6, steps=2)
-            page.wait_for_timeout(30)
-        mouse.up(button="right")
-    rec.wait(800)
+    rec.shot("Annual daylight on every floor, checked against Radiance")
+    rec.wait(1800)
+    cut = page.get_by_label("Cut at storey")
+    if cut.count():
+        lo, hi = float(cut.get_attribute("min")), float(cut.get_attribute("max"))
+        drag_slider(cut, [lo + 1, hi])
+    rec.wait(600)
+    hero = page.locator(".hero-row").first
+    before = hero.inner_text()
+    rec.shot("Change the windows: the light follows",
+             look=rec.rect(".rooms-view", "[data-glazing]"))
+    glide(page.locator("[data-glazing]").get_by_role("button", name="Ribbon"), click=True)
+    rec.end()
+    page.wait_for_function("(b) => document.querySelector('.hero-row')?.innerText !== b",
+                           arg=before, timeout=180000)
+    page.wait_for_timeout(1500)
+    rec.shot("Change the windows: the light follows", look=rec.rect(".rooms-view", ".hero-row"))
+    rec.wait(2200)
+    glide(page.locator(".tabs button", has_text="facade"), click=True)
+    rec.end()
+    page.wait_for_selector(".facade-section", timeout=60000)
+    page.wait_for_timeout(1200)
+    rec.shot("Facade systems: build-up, U-values, cold spots", look=rec.rect(".section-board",
+                                                                             "[data-envelope]"))
+    rec.wait(1800)
+    glide(page.locator("[data-envelope]").get_by_role("button", name="Masonry cavity"), click=True)
+    rec.end()
+    page.wait_for_function(
+        "() => document.querySelector('.facade-section')?.textContent.includes('Masonry cavity')",
+        timeout=180000)
+    page.wait_for_function("() => !document.body.innerText.includes('updating')", timeout=180000)
+    page.wait_for_timeout(800)
+    rec.shot("Swap the wall: the section, U-values and checks follow",
+             look=rec.rect(".section-board", "[data-envelope]"))
+    rec.wait(2400)
     glide(page.locator(".tabs button", has_text="energy"), click=True)
     rec.end()
-    page.wait_for_timeout(2500)
-    rec.shot("Heating and cooling, checked against EnergyPlus")
+    page.wait_for_function("() => !document.body.innerText.includes('updating')", timeout=180000)
+    page.wait_for_timeout(2000)
+    rec.shot("Heating and cooling with that wall, checked against EnergyPlus")
     rec.wait(2400)
 
     # 7. Decide.
