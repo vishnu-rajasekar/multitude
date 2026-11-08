@@ -1,13 +1,15 @@
 // Use case: how does it perform. One tab per kind of question: climate, sun, daylight, energy,
 // comfort, facade, structure.
 import { useEffect, useMemo, useState } from 'react'
-import { api, type ClimateCharts, type RoomResult } from '../api'
+import { api, type ClimateCharts, type EnvelopeInfo, type RoomResult } from '../api'
 import { fmt, metric, SUN_SCALE } from '../format'
 import { MapView } from '../MapView'
 import type { Study } from '../study'
 import { CheckRow, Chip, FindingCard, MetricRow, Seg, SidePanel } from '../ui'
 import { ClimateCard } from './ClimateCard'
 import { ClimateBoard } from './ClimateCharts'
+import { DEFAULT_ENVELOPE, FacadePanel } from './FacadePanel'
+import { FacadeSection } from './FacadeSection'
 import { GlazingPanel } from './GlazingPanel'
 import { Empty } from './RulesPage'
 import { BANDS, band, inkOn } from '../bands'
@@ -20,10 +22,16 @@ const FACADE_RULES = ['R1-south-overhang', 'R2-east-west-screens', 'R6-trombe-wa
 const FACINGS = ['N', 'E', 'S', 'W']
 const pct = (v: number) => `${Math.round(v * 100)}%`
 
-const SCALES: Record<'da' | 'sda' | 'heat' | 'cool' | 'over', RoomScale> = {
+type Std = 'us' | 'eu'
+const STDS: [Std, string][] = [['us', 'US (LM-83, ASHRAE 55)'], ['eu', 'Europe (EN 17037, EN 16798-1)']]
+const EN_LEVEL = ['none', 'minimum', 'medium', 'high']
+
+const SCALES: Record<'da' | 'sda' | 'en' | 'heat' | 'cool' | 'over' | 'overEn', RoomScale> = {
   // The floor view: each point's share of daytime hours (8:00 to 18:00) with at least 300 lux.
   da: { value: (r) => r.sda, points: (r) => r.pts, lo: 0, hi: 1, title: 'Daylight: share of daytime hours with 300 lux or more', label: (r) => `${pct(r.sda)} of the floor is daylit. Sees ${pct(r.sky)} of the sky.` },
   sda: { value: (r) => r.sda, lo: 0, hi: 1, title: 'Share of floor daylit', label: (r) => `${pct(r.sda)} of the floor is daylit. Sees ${pct(r.sky)} of the sky.` },
+  en: { value: (r) => r.en300 ?? 0, lo: 0, hi: 1, title: 'Share of floor at 300 lux for half the daylight hours (EN 17037)', label: (r) => `${pct(r.en300 ?? 0)} of the floor reaches 300 lux for half the daylight hours: EN 17037 ${EN_LEVEL[r.en ?? 0]}.` },
+  overEn: { value: (r) => r.over_en ?? 0, lo: 0, hi: 800, title: 'Hours a year over the EN 16798-1 Category II limit, no cooling', label: (r) => `${r.over_en ?? 0} h a year over the EN 16798-1 Category II limit, no cooling.` },
   heat: { value: (r) => r.heat, lo: 0, hi: 70, title: 'Heating a year, per m² of room', label: (r) => `Heating ${r.heat.toFixed(0)} kWh/m² a year.` },
   cool: { value: (r) => r.cool, lo: 0, hi: 40, title: 'Cooling a year, per m² of room', label: (r) => `Cooling ${r.cool.toFixed(0)} kWh/m² a year.` },
   over: { value: (r) => r.over, lo: 0, hi: 800, title: 'Hours a year over the comfort limit, no cooling', label: (r) => `${r.over} h a year over the comfort limit, no cooling.` },
@@ -75,8 +83,21 @@ export function EvaluatePage({ s }: { s: Study }) {
   const [tab, setTab] = useState<Tab>('climate')
   const [day, setDay] = useState('mar21')
   const [load, setLoad] = useState<'heat' | 'cool'>('heat')
+  const [std, setStd] = useState<Std>('us')
   const [charts, setCharts] = useState<ClimateCharts | null>(null)
   const bbl = s.site?.site.bbl
+  const [envInfo, setEnvInfo] = useState<EnvelopeInfo | null>(null)
+  const ev = s.brief?.envelope ?? DEFAULT_ENVELOPE
+  const gz = s.brief?.glazing
+  // The facade's working, for the section and the panel: the south-facing ratio stands for the facade.
+  const envKey = JSON.stringify([ev, gz?.layout, gz?.wwr_by_facing?.S ?? gz?.wwr])
+  useEffect(() => {
+    let live = true
+    api.envelope({ system: ev.system, frame: ev.frame, glass: ev.glass, layout: gz?.layout ?? 'punched', wwr: gz?.wwr_by_facing?.S ?? gz?.wwr ?? 0.4 })
+      .then((x) => { if (live) setEnvInfo(x) }).catch(() => { if (live) setEnvInfo(null) })
+    return () => { live = false }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [envKey])
   useEffect(() => {
     if (!bbl) return
     let live = true
@@ -111,7 +132,8 @@ export function EvaluatePage({ s }: { s: Study }) {
   const perfFailed = perf?.exec_state === 'error'
   const perfMissing = perfFailed ? <p className="warn">This study did not run: {perf?.error}. Its numbers are missing, not zero.</p> : null
   const roomTab = tab === 'daylight' || tab === 'energy' || tab === 'comfort'
-  const scale = tab === 'daylight' ? SCALES.da : tab === 'energy' ? (load === 'heat' ? SCALES.heat : SCALES.cool) : SCALES.over
+  const scale = tab === 'daylight' ? SCALES.da : tab === 'energy' ? (load === 'heat' ? SCALES.heat : SCALES.cool) : std === 'eu' ? SCALES.overEn : SCALES.over
+  const stdRow = <div className="row2"><span>Standard</span><Seg value={std} options={STDS} onChange={setStd} /></div>
   const show = tab === 'daylight' ? pct : (x: number) => x.toFixed(0)
   const unit = tab === 'daylight' ? pct : tab === 'comfort' ? (x: number) => `${x.toFixed(0)} h` : (x: number) => `${x.toFixed(0)} kWh/m²`
   const byFacing = (prefix: string, label: string, u: string, key = (f: string) => `${prefix}_${f}`) => (
@@ -129,7 +151,8 @@ export function EvaluatePage({ s }: { s: Study }) {
           </>
         ) : null}
         {roomTab && !rooms.length ? <div className="climate-board"><p className="note">{perfFailed ? `This study did not run: ${perf?.error}` : perfWaiting ? 'Working out the rooms…' : 'No outside wall here can hold the assumed room.'}</p></div> : null}
-        {tab === 'sun' || tab === 'facade' || tab === 'structure' ? (
+        {tab === 'facade' && envInfo ? <div className="section-board"><FacadeSection info={envInfo} /></div> : null}
+        {tab === 'sun' || tab === 'structure' ? (
           <MapView context={s.site.context} siteBbl={s.site.site.bbl} masses={v.geojson}
             sun={tab === 'sun' ? v.solar_points?.[day] ?? null : null} />
         ) : null}
@@ -171,12 +194,13 @@ export function EvaluatePage({ s }: { s: Study }) {
         {tab === 'daylight' ? (
           <>
             <div className="hero-row">
-              <div><b>{fmt(metric(pm, 'daylit_rooms')?.value, 'share', 'daylit_rooms')}</b><span>rooms with enough daylight</span></div>
-              <div><b>{fmt(metric(pm, 'daylight_sda')?.value, 'share', 'daylight_sda')}</b><span>average daylit floor</span></div>
+              <div><b>{fmt(metric(pm, 'daylit_rooms')?.value, 'share', 'daylit_rooms')}</b><span>rooms with enough daylight, IES LM-83 (US)</span></div>
+              <div><b>{fmt(metric(pm, 'en17037_rooms')?.value, 'share', 'en17037_rooms')}</b><span>rooms meeting EN 17037 minimum (Europe)</span></div>
             </div>
-            <p className="note">A room counts when at least 55% of its floor reaches 300 lux for half of 8:00 to 18:00 across the year, with this lot's neighbours and weather. {fmt(metric(pm, 'walls_assessed')?.value, 'share', 'walls_assessed')} of the outside walls could hold the assumed room and have an outlook; the rest are not counted.</p>
-            <h2>By storey and facing: share of floor daylit</h2>
-            <StoreyTable rooms={rooms} scale={SCALES.sda} show={pct} />
+            <p className="note">LM-83: a room counts when at least 55% of its floor reaches 300 lux for half of 8:00 to 18:00. EN 17037: half the floor must reach 300 lux and 95% of it 100 lux, each for half of the daylight hours (medium 500/300, high 750/500). Both with this lot's neighbours and weather. {fmt(metric(pm, 'walls_assessed')?.value, 'share', 'walls_assessed')} of the outside walls could hold the assumed room and have an outlook; the rest are not counted.</p>
+            {stdRow}
+            <h2>By storey and facing: {std === 'eu' ? 'share of floor at 300 lux (EN 17037)' : 'share of floor daylit (LM-83)'}</h2>
+            <StoreyTable rooms={rooms} scale={std === 'eu' ? SCALES.en : SCALES.sda} show={pct} />
             <p className="note">Tested on 191 rooms across three lots with punched windows at 40%, this reads on average 4.9 points from a strict Radiance run, usually high, and gives the same 55% verdict for 90% of rooms. Other layouts and ratios use Radiance tables calculated at steps and blended between them; the blend costs about as much as Radiance's own run-to-run noise. Lifted masses and plans with holes were not in that test. It assumes one standard room and no blinds: an early check, not a LEED or LM-83 result.</p>
             <details className="more"><summary>Assumptions</summary>{perf?.assumptions.map((a) => <p key={a} className="note">{a}</p>)}</details>
           </>
@@ -202,16 +226,17 @@ export function EvaluatePage({ s }: { s: Study }) {
         {tab === 'comfort' ? (
           <>
             <div className="hero-row">
-              <div><b>{fmt(metric(pm, 'overheating')?.value, 'h')}</b><span>over the limit, no cooling</span></div>
-              <div><b>{fmt(metric(pm, 'overheated_rooms')?.value, 'share', 'overheated_rooms')}</b><span>rooms over 200 h</span></div>
+              <div><b>{fmt(metric(pm, 'overheating')?.value, 'h')}</b><span>over the ASHRAE 55 limit (US), no cooling</span></div>
+              <div><b>{fmt(metric(pm, 'overheating_en')?.value, 'h')}</b><span>over the EN 16798-1 Category II limit (Europe)</span></div>
             </div>
-            <h2>Indoors: hours over the limit, by storey and facing</h2>
-            <StoreyTable rooms={rooms} scale={SCALES.over} show={show} />
+            {stdRow}
+            <h2>Indoors: hours over the {std === 'eu' ? 'EN 16798-1' : 'ASHRAE 55'} limit, by storey and facing</h2>
+            <StoreyTable rooms={rooms} scale={std === 'eu' ? SCALES.overEn : SCALES.over} show={show} />
             <table className="grid">
               <thead><tr><th /><th>N</th><th>E</th><th>S</th><th>W</th></tr></thead>
               <tbody>{byFacing('over', 'Hours', 'h')}</tbody>
             </table>
-            <p className="note">Free-running rooms with windows opened when it helps, against the ASHRAE 55 adaptive limit (80% acceptable). Operative temperature; hours outside the standard's range of outdoor temperatures do not count. No shade, fans or cooling. On eight test rooms the total was off by 9% against EnergyPlus, and one room by up to 31%. The 200 h line is a screen, not a standard's limit.</p>
+            <p className="note">Free-running rooms with windows opened when it helps, against the ASHRAE 55 adaptive limit (80% acceptable) or the EN 16798-1 (ISO 17772-1) adaptive limit for Category II, normal expectation (comfort temperature 0.33 x the weighted running mean + 18.8, plus 3 K). Operative temperature; hours outside the standard's range of outdoor temperatures do not count. No shade, fans or cooling. On eight test rooms the total was off by 9% against EnergyPlus, and one room by up to 31%. The 200 h line is a screen, not a standard's limit.</p>
             <h2>Outdoors, in the shade</h2>
             {outdoors ? (
               <>
@@ -228,6 +253,8 @@ export function EvaluatePage({ s }: { s: Study }) {
 
         {tab === 'facade' ? (
           <>
+            {s.brief ? <FacadePanel brief={s.brief} info={envInfo} busy={!!s.busy} apply={(b) => { void s.applyBrief(b) }} /> : null}
+            <h2>Facades by facing</h2>
             <table className="grid">
               <thead><tr><th /><th>N</th><th>E</th><th>S</th><th>W</th></tr></thead>
               <tbody>

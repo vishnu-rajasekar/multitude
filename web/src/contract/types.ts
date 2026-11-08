@@ -60,6 +60,7 @@ export interface Metric {
  */
 export interface Brief {
   avg_unit_gia_m2: Declared;
+  envelope: Envelope;
   floor_to_floor_m: number;
   glazing: Glazing;
   housing_track: "standard" | "qualifying_affordable";
@@ -83,6 +84,15 @@ export interface Declared {
   unit: string;
   value: number | null;
   verified: boolean;
+}
+/**
+ * The facade system, window frame and glass (envelope.py): their U-values, g-value and light
+ * transmittance go into the room study.
+ */
+export interface Envelope {
+  frame: "aluminium" | "pvc" | "timber" | "steel";
+  glass: "double_solar" | "double_low_e" | "triple";
+  system: "rainscreen" | "curtain_wall" | "masonry_cavity" | "precast";
 }
 /**
  * Windows on the outside walls, for the daylight, energy and comfort study (windows.py).
@@ -377,6 +387,7 @@ export interface Project {
  */
 export interface Brief1 {
   avg_unit_gia_m2: Declared;
+  envelope: Envelope;
   floor_to_floor_m: number;
   glazing: Glazing;
   housing_track: "standard" | "qualifying_affordable";
@@ -559,6 +570,18 @@ export interface Declared10 {
   unit: string;
   value: number | null;
   verified: boolean;
+}
+/**
+ * The facade system, window frame and glass (envelope.py): their U-values, g-value and light
+ * transmittance go into the room study.
+ *
+ * This interface was referenced by `Contracts`'s JSON-Schema
+ * via the `definition` "Envelope".
+ */
+export interface Envelope1 {
+  frame: "aluminium" | "pvc" | "timber" | "steel";
+  glass: "double_solar" | "double_low_e" | "triple";
+  system: "rainscreen" | "curtain_wall" | "masonry_cavity" | "precast";
 }
 /**
  * Windows on the outside walls, for the daylight, energy and comfort study (windows.py).

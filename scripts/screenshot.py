@@ -1158,6 +1158,10 @@ with sync_playwright() as p:
     page.screenshot(path=out / "05f-evaluate-comfort.png")
     page.locator(".tabs button", has_text="facade").click()
     page.wait_for_timeout(800)
+    # The facade: a section through one storey, U-values by the ISO methods, surface checks.
+    page.wait_for_selector(".facade-section", timeout=30000)
+    facade = page.locator("[data-envelope]").inner_text()
+    assert "ISO 6946" in facade and "ISO 10077-1" in facade and "fRsi" in facade, "facade working missing"
     page.screenshot(path=out / "05b-evaluate-facade.png")
     page.locator(".tabs button", has_text="structure").click()
     page.wait_for_timeout(800)

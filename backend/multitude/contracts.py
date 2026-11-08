@@ -72,6 +72,15 @@ class Glazing(BaseModel):
         return v
 
 
+class Envelope(BaseModel):
+    """The facade system, window frame and glass (envelope.py): their U-values, g-value and light
+    transmittance go into the room study."""
+
+    system: Literal["rainscreen", "curtain_wall", "masonry_cavity", "precast"] = "rainscreen"
+    frame: Literal["aluminium", "pvc", "timber", "steel"] = "aluminium"
+    glass: Literal["double_solar", "double_low_e", "triple"] = "double_solar"
+
+
 class Brief(BaseModel):
     """Programme and planning assumptions. Everything here is declared, not computed."""
 
@@ -119,6 +128,7 @@ class Brief(BaseModel):
     )
     # Read only by the room study (daylight, energy, comfort); the same for every option.
     glazing: Glazing = Glazing()
+    envelope: Envelope = Envelope()
 
     @model_validator(mode="after")
     def _physical(self):

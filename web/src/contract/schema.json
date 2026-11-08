@@ -12,6 +12,14 @@
       "verified": false
      }
     },
+    "envelope": {
+     "$ref": "#/$defs/Envelope",
+     "default": {
+      "frame": "aluminium",
+      "glass": "double_solar",
+      "system": "rainscreen"
+     }
+    },
     "floor_to_floor_m": {
      "default": 3.0,
      "type": "number"
@@ -143,7 +151,8 @@
     "max_floorplate_depth_m",
     "min_court_width_m",
     "min_bar_spacing_ratio",
-    "glazing"
+    "glazing",
+    "envelope"
    ],
    "title": "Brief",
    "type": "object"
@@ -595,6 +604,47 @@
    "title": "Edit",
    "type": "object"
   },
+  "Envelope": {
+   "description": "The facade system, window frame and glass (envelope.py): their U-values, g-value and light\ntransmittance go into the room study.",
+   "properties": {
+    "frame": {
+     "default": "aluminium",
+     "enum": [
+      "aluminium",
+      "pvc",
+      "timber",
+      "steel"
+     ],
+     "type": "string"
+    },
+    "glass": {
+     "default": "double_solar",
+     "enum": [
+      "double_solar",
+      "double_low_e",
+      "triple"
+     ],
+     "type": "string"
+    },
+    "system": {
+     "default": "rainscreen",
+     "enum": [
+      "rainscreen",
+      "curtain_wall",
+      "masonry_cavity",
+      "precast"
+     ],
+     "type": "string"
+    }
+   },
+   "required": [
+    "system",
+    "frame",
+    "glass"
+   ],
+   "title": "Envelope",
+   "type": "object"
+  },
   "EnvelopeTier": {
    "description": "One prism of the zoning envelope: a plan extruded between two heights.",
    "properties": {
@@ -916,6 +966,11 @@
        "unit": "m2",
        "value": 70.0,
        "verified": false
+      },
+      "envelope": {
+       "frame": "aluminium",
+       "glass": "double_solar",
+       "system": "rainscreen"
       },
       "floor_to_floor_m": 3.0,
       "glazing": {

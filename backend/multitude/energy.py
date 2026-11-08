@@ -19,7 +19,7 @@ import numpy as np
 from .climate import _rows
 from .daylight import ROOM
 
-ADAPTER_VERSION = "energy/0.3.0"  # 0.3: glass area per room
+ADAPTER_VERSION = "energy/0.4.0"  # 0.4: EN 16798-1 adaptive limit too
 
 # Declared values, in line with IECC 2021 climate zone 4A. This is not a code check.
 ENVELOPE = {
@@ -60,6 +60,22 @@ def adaptive_limit(out_c: np.ndarray) -> np.ndarray:
         run[i] = daily[idx].mean()
     run = np.where((run >= 10.0) & (run <= 33.5), run, np.nan)
     return np.repeat(0.31 * run + 17.8 + 3.5, 24)
+
+
+def adaptive_limit_en(out_c: np.ndarray) -> np.ndarray:
+    """EN 16798-1 (ISO 17772-1) adaptive model, Category II (normal expectation, new buildings):
+    comfort temperature 0.33 x running mean + 18.8, upper limit 3 K above it. The running mean
+    weighs each earlier day by 0.8 times the day after it (alpha 0.8). It applies when the running
+    mean is from 10 to 30 C; outside that, as for ASHRAE 55, no hour counts against it."""
+    daily = out_c.reshape(-1, 24).mean(axis=1)
+    run = np.empty_like(daily)
+    r = float(daily[-7:].mean())  # start from the end of the year, as the year repeats
+    for i in range(len(daily)):
+        prev = daily[i - 1]
+        r = 0.2 * prev + 0.8 * r
+        run[i] = r
+    run = np.where((run >= 10.0) & (run <= 30.0), run, np.nan)
+    return np.repeat(0.33 * run + 18.8 + 3.0, 24)
 
 
 def simulate(
@@ -145,8 +161,9 @@ def simulate(
     a_b, p_b, x_b, y_b, dp_b, k_b, sm_b, su_b = coeffs(e["air_changes"])
     a_o, p_o, x_o, y_o, _, _, sm_o, su_o = coeffs(e["vent_air_changes"])
     limit = adaptive_limit(out_c)
+    limit_en = adaptive_limit_en(out_c)
     n = len(wall_m2)
-    heat_wh, cool_wh, over = np.zeros(n), np.zeros(n), np.zeros(n)
+    heat_wh, cool_wh, over, over_en = np.zeros(n), np.zeros(n), np.zeros(n), np.zeros(n)
     tm_c, tm_f = np.full(n, 20.0), np.full(n, 20.0)
     heat_c, cool_c = e["heat_c"], e["cool_c"]
     warm_up = list(range(8760 - 30 * 24, 8760))  # December, to bring the mass to its yearly cycle
@@ -176,8 +193,11 @@ def simulate(
             tn = np.where(opening, tn2, tn)
         tm_f = tn
         if counted:
-            over += (0.3 * ta + 0.7 * ts) > limit[t]
-    return {"heating_kwh": heat_wh / 1000.0, "cooling_kwh": cool_wh / 1000.0, "over_hours": over}
+            op = 0.3 * ta + 0.7 * ts
+            over += op > limit[t]
+            over_en += op > limit_en[t]
+    return {"heating_kwh": heat_wh / 1000.0, "cooling_kwh": cool_wh / 1000.0, "over_hours": over,
+            "over_hours_en": over_en}
 
 
 def room_areas(
