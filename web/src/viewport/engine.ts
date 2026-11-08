@@ -2890,6 +2890,7 @@ export class Engine {
       if (k === 'side' || k === 'direction') return [k, ['N', 'E', 'S', 'W']]
       if (k === 'axis') return [k, ['long', 'short']]
       if (k === 'align') return [k, ['world', 'mass', 'cplane']]
+      if (k === 'cut') return [k, ['building', 'mass']]
       return [k, [String(d)]]
     }))
     const centre = () => {

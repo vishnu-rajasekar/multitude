@@ -1,7 +1,7 @@
 """Spatial verbs on a plain 40 x 20 m, 5-storey block, with answers worked out by hand."""
 
 import pytest
-from shapely.geometry import box
+from shapely.geometry import Polygon, box
 
 from multitude import verbs
 from multitude.contracts import DesignOption, Mass
@@ -232,3 +232,53 @@ def test_review_round_4_verb_fixes():
     added = [m for m in out if m.id != "m"]
     assert len(added) == 1
     assert to_polygon(added[0].footprint).area == pytest.approx(20 * 8, rel=1e-3)
+
+
+# Two wings meeting on a diagonal at (40, 0), as Court builds its corners.
+EAST = Polygon([(30, 10), (40, 0), (40, 20), (30, 20)])
+SOUTH = Polygon([(0, 0), (40, 0), (30, 10), (0, 10)])
+CORNER = box(34, 0, 40, 6)
+
+
+def _corner_left(ms, z):
+    """Plan area inside the 6 x 6 corner at height z."""
+    return sum(
+        to_polygon(m.footprint).intersection(CORNER).area
+        for m in ms
+        if m.base_m <= z < m.base_m + m.height_m
+    )
+
+
+def test_notch_cuts_the_building_corner_across_both_wings():
+    ms = [block("e", EAST), block("s", SOUTH)]
+    p = {"corner": "SE", "width": 6, "depth": 6, "storeys": 0, "cut": "building"}
+    out, note = verbs.apply("notch", ms, ["e"], p, FTF)
+    assert _corner_left(out, 1.0) < 1e-6 and _corner_left(out, 13.0) < 1e-6
+    assert "s: its part of the corner cut too" in note
+    assert no_overlap(out)
+
+
+def test_notch_on_the_top_storeys_cuts_both_wings_from_the_same_level():
+    ms = [block("e", EAST), block("s", SOUTH)]
+    p = {"corner": "SE", "width": 6, "depth": 6, "storeys": 2, "cut": "building"}
+    out, _ = verbs.apply("notch", ms, ["e"], p, FTF)
+    assert _corner_left(out, 13.0) < 1e-6 and _corner_left(out, 10.0) < 1e-6
+    assert abs(_corner_left(out, 7.0) - 36.0) < 1e-6  # storeys 1 to 3 keep the whole corner
+
+
+def test_notch_saved_without_cut_still_cuts_the_selected_mass_only():
+    ms = [block("e", EAST), block("s", SOUTH)]
+    out, _ = verbs.apply("notch", ms, ["e"], {"corner": "SE", "width": 6, "depth": 6}, FTF)
+    assert _corner_left(out, 1.0) > 1.0  # the south wing's half of the corner stays
+    out2, _ = verbs.apply(
+        "notch", ms, ["e"], {"corner": "SE", "width": 6, "depth": 6, "cut": "mass"}, FTF
+    )
+    assert _corner_left(out2, 1.0) == _corner_left(out, 1.0)
+
+
+def test_notch_leaves_a_locked_neighbour_and_says_so():
+    ms = [block("e", EAST), block("s", SOUTH, locked=True)]
+    p = {"corner": "SE", "width": 6, "depth": 6, "cut": "building"}
+    out, note = verbs.apply("notch", ms, ["e"], p, FTF)
+    assert "s is locked" in note
+    assert next(m for m in out if m.id == "s") == ms[1]
