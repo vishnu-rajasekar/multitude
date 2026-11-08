@@ -16,6 +16,14 @@
      "default": 3.0,
      "type": "number"
     },
+    "glazing": {
+     "$ref": "#/$defs/Glazing",
+     "default": {
+      "layout": "punched",
+      "wwr": 0.4,
+      "wwr_by_facing": {}
+     }
+    },
     "housing_track": {
      "default": "standard",
      "enum": [
@@ -134,7 +142,8 @@
     "net_to_gross",
     "max_floorplate_depth_m",
     "min_court_width_m",
-    "min_bar_spacing_ratio"
+    "min_bar_spacing_ratio",
+    "glazing"
    ],
    "title": "Brief",
    "type": "object"
@@ -696,6 +705,49 @@
    "title": "Finding",
    "type": "object"
   },
+  "Glazing": {
+   "description": "Windows on the outside walls, for the daylight, energy and comfort study (windows.py).\n`wwr` is glass opening over the facade, one storey high; a facing in `wwr_by_facing` (N, E,\nS, W) takes its own value instead.",
+   "properties": {
+    "layout": {
+     "default": "punched",
+     "enum": [
+      "punched",
+      "ribbon",
+      "floor_to_ceiling",
+      "paired"
+     ],
+     "type": "string"
+    },
+    "wwr": {
+     "default": 0.4,
+     "maximum": 0.9,
+     "minimum": 0.15,
+     "type": "number"
+    },
+    "wwr_by_facing": {
+     "additionalProperties": {
+      "type": "number"
+     },
+     "default": {},
+     "propertyNames": {
+      "enum": [
+       "N",
+       "E",
+       "S",
+       "W"
+      ]
+     },
+     "type": "object"
+    }
+   },
+   "required": [
+    "layout",
+    "wwr",
+    "wwr_by_facing"
+   ],
+   "title": "Glazing",
+   "type": "object"
+  },
   "Mass": {
    "description": "One building volume with a stable identifier. Usually a plan pushed straight up (footprint,\nbase, height). With `solid`, any closed shape: then footprint is its outline seen from above\nand height runs from its lowest to its highest point (solid.py).",
    "properties": {
@@ -866,6 +918,11 @@
        "verified": false
       },
       "floor_to_floor_m": 3.0,
+      "glazing": {
+       "layout": "punched",
+       "wwr": 0.4,
+       "wwr_by_facing": {}
+      },
       "housing_track": "standard",
       "max_floorplate_depth_m": {
        "source": "Rule of thumb: dual-aspect naturally ventilated housing, about 12 to 14 m",

@@ -9,6 +9,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
 import type { LocalSite, RoomResult } from '../api'
 import { BANDS } from '../bands'
+import { type Layout, ROOM_W, wallPieces, windowRects } from '../windows'
 import type { Mass } from '../contract/types'
 
 export interface RoomScale {
@@ -71,7 +72,7 @@ function gridOf(r: RoomResult, scale: RoomScale): number[][] {
   return [[v, v], [v, v]]
 }
 
-export function RoomsView({ rooms, masses, local, scale }: { rooms: RoomResult[]; masses: Mass[]; local: LocalSite | null; scale: RoomScale }) {
+export function RoomsView({ rooms, masses, local, scale, layout = 'punched' }: { rooms: RoomResult[]; masses: Mass[]; local: LocalSite | null; scale: RoomScale; layout?: Layout }) {
   const host = useRef<HTMLDivElement>(null)
   const scaleRef = useRef(scale)
   scaleRef.current = scale
@@ -148,6 +149,42 @@ export function RoomsView({ rooms, masses, local, scale }: { rooms: RoomResult[]
       scene.add(new THREE.Mesh(g, ctxMat))
       const eg = new THREE.EdgesGeometry(g); disposables.push(eg)
       scene.add(new THREE.LineSegments(eg, ctxLine))
+    }
+
+    // Each room's share of the outside wall, drawn solid with its windows cut out (the brief's layout
+    // and the room's ratio), a few centimetres proud of the glass. A share wider than one room
+    // repeats the room's windows.
+    const facadeMat = new THREE.MeshLambertMaterial({ color: 0xfbfbfa, side: THREE.DoubleSide })
+    const winLine = new THREE.LineBasicMaterial({ color: 0x9aa3a8 })
+    disposables.push(facadeMat, winLine)
+    const byLevel = new Map<number, { tri: number[]; seg: number[] }>()
+    for (const r of rooms) {
+      const w = r.w ?? r.wall_m2 / Math.max(1e-6, r.h)
+      const n = Math.max(1, Math.round(w / ROOM_W)), each = w / n, sx = each / ROOM_W
+      const wins = windowRects(layout, r.wwr ?? 0.4).map(([a, b, c, d]) => [a * sx, b * sx, c, Math.min(d, r.h)] as [number, number, number, number])
+      const pieces = wallPieces(wins, each, r.h)
+      const lv = byLevel.get(r.z) ?? { tri: [], seg: [] }
+      byLevel.set(r.z, lv)
+      const at = (s: number, z: number) => [r.x - ox + r.dx * s + r.nx * 0.04, r.y - oy + r.dy * s + r.ny * 0.04, r.z + z]
+      for (let k = 0; k < n; k++) {
+        const s0 = -w / 2 + k * each
+        for (const [a, b, c, d] of pieces) {
+          const q = [at(s0 + a, c), at(s0 + b, c), at(s0 + b, d), at(s0 + a, d)]
+          lv.tri.push(...q[0], ...q[1], ...q[2], ...q[0], ...q[2], ...q[3])
+        }
+        for (const [a, b, c, d] of wins) {
+          const q = [at(s0 + a, c), at(s0 + b, c), at(s0 + b, d), at(s0 + a, d)]
+          for (let e = 0; e < 4; e++) lv.seg.push(...q[e], ...q[(e + 1) % 4])
+        }
+      }
+    }
+    for (const [z, { tri, seg }] of byLevel) {
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(tri, 3)); g.computeVertexNormals()
+      const l = new THREE.BufferGeometry(); l.setAttribute('position', new THREE.Float32BufferAttribute(seg, 3))
+      disposables.push(g, l)
+      const parts = [new THREE.Mesh(g, facadeMat), new THREE.LineSegments(l, winLine)]
+      parts.forEach((x) => scene.add(x))
+      storeyParts.push([z, parts])
     }
 
     // Room floors.
@@ -274,10 +311,10 @@ export function RoomsView({ rooms, masses, local, scale }: { rooms: RoomResult[]
       d.removeEventListener('pointerdown', down); d.removeEventListener('pointerup', up); d.removeEventListener('pointermove', move); d.removeEventListener('wheel', wheel); d.removeEventListener('contextmenu', menu)
       disposables.forEach((x) => x.dispose()); renderer.dispose(); d.remove()
     }
-  }, [rooms, masses, local, levels])
+  }, [rooms, masses, local, levels, layout])
 
   useEffect(() => { api.current?.paint() }, [scale])
-  useEffect(() => { api.current?.cut(shown) }, [shown, rooms, masses, local, levels])
+  useEffect(() => { api.current?.cut(shown) }, [shown, rooms, masses, local, levels, layout])
   return (
     <div className="rooms-view" ref={host} data-rooms={rooms.length}>
       {levels.length > 1 ? (

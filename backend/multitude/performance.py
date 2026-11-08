@@ -20,12 +20,11 @@ from shapely.geometry.polygon import orient
 
 from . import codeprint
 from .climate import EPW
-from .contracts import DesignOption, Metric, StudyRun
+from .contracts import DesignOption, Glazing, Metric, StudyRun
 from .daylight import ADAPTER_VERSION as DAYLIGHT_VERSION
 from .daylight import (
     LUX,
     ROOM,
-    ROOM_TABLE_PATH,
     SKY_PATH,
     SOLAR_SKY_PATH,
     TIME_SHARE,
@@ -39,13 +38,15 @@ from .daylight import (
     sda_of,
     sky_with_walls,
     table_for,
+    tables_path,
     window_sun,
 )
 from .energy import ADAPTER_VERSION as ENERGY_VERSION
 from .energy import ENVELOPE, room_areas, simulate
 from .geometry import facing_of, polygons, to_polygon
+from .windows import LABELS, LAYOUTS, MAX_WWR, MIN_WWR, STOREY_M, centre_height, glass_m2
 
-ADAPTER_VERSION = f"performance/0.4.0+{DAYLIGHT_VERSION}+{ENERGY_VERSION}"
+ADAPTER_VERSION = f"performance/0.5.0+{DAYLIGHT_VERSION}+{ENERGY_VERSION}"  # 0.5: glazing
 # 0.4: rooms side by side along every wall (up to this many), each with its floor's values, so the
 # floor view shows the whole perimeter; above it, rooms are spaced out and stand for their share.
 TARGET_ROOMS = 1200
@@ -65,7 +66,7 @@ def room_and_sky() -> dict:
         "weather": file_sha(EPW),
         "sky": file_sha(SKY_PATH),
         "solar_sky": file_sha(SOLAR_SKY_PATH),
-        "room_table": file_sha(ROOM_TABLE_PATH),
+        "room_tables": {k: file_sha(tables_path(k)) for k in LAYOUTS},
     }
 
 
@@ -219,8 +220,16 @@ def _weighted(
     return float((values * weights).sum() / weights.sum()) if len(values) else None
 
 
-def analyse(option: DesignOption, context: list) -> dict:
-    """Numbers for every room. `context` is (plan, height or None) as in the other studies."""
+def wwr_for(glazing: Glazing, facing: str) -> float:
+    """The ratio on walls of this facing, kept within what the layout can hold."""
+    v = glazing.wwr_by_facing.get(facing, glazing.wwr)
+    return min(MAX_WWR[glazing.layout], max(MIN_WWR, v))
+
+
+def analyse(option: DesignOption, context: list, glazing: Glazing | None = None) -> dict:
+    """Numbers for every room. `context` is (plan, height or None) as in the other studies.
+    `glazing` sets each room's windows from its facing (the brief's, by default)."""
+    g = glazing or Glazing()
     sky, solar, vec = load_sky(), load_solar_sky(), patch_vectors()
     rooms = place_rooms(option)
     wall = outside_wall_m2(option)
@@ -229,12 +238,13 @@ def analyse(option: DesignOption, context: list) -> dict:
     solids = [(p, 0.0, h if h is not None else UNKNOWN_HEIGHT_M) for p, h in context]
     solids += [(to_polygon(m.footprint), m.base_m, m.base_m + m.height_m) for m in option.masses]
     scene = SkyScene(solids)
-    mid_window = (ROOM["sill_m"] + ROOM["head_m"]) / 2
     d_room = ROOM["wall_m"] + ROOM["depth_m"]
     kept, masks = [], []
     for r in rooms:
+        r["wwr"] = wwr_for(g, r["facing"])
         m = scene.mask(
-            (r["x"] + r["nx"] * 0.1, r["y"] + r["ny"] * 0.1, r["z"] + mid_window),
+            (r["x"] + r["nx"] * 0.1, r["y"] + r["ny"] * 0.1,
+             r["z"] + centre_height(g.layout, r["wwr"])),
             (r["nx"], r["ny"]),
         )
         # No outlook: a party wall against a neighbour. No window there, so no room to assess.
@@ -248,14 +258,16 @@ def analyse(option: DesignOption, context: list) -> dict:
     masks = np.array(masks)
     sky_walls = sky_with_walls(sky)
     shares = [
-        point_shares(annual_lux(table_for((r["nx"], r["ny"])), masks[i], sky, sky_walls))
+        point_shares(annual_lux(
+            table_for((r["nx"], r["ny"]), g.layout, r["wwr"]), masks[i], sky, sky_walls))
         for i, r in enumerate(rooms)
     ]
     sdas = np.array([sda_of(s) for s in shares])
     tops = np.array([r["top"] for r in rooms])
     bottoms = np.array([r["bottom"] for r in rooms])
     soffits = np.array([r["soffit"] for r in rooms])
-    areas = room_areas(tops, bottoms, soffits)
+    glass = np.array([glass_m2(g.layout, r["wwr"]) for r in rooms])
+    areas = room_areas(tops, bottoms, soffits, glass)
     roof_masks = np.ones_like(masks)
     for i, r in enumerate(rooms):
         if r["top"]:
@@ -289,9 +301,18 @@ def analyse(option: DesignOption, context: list) -> dict:
     return {"rooms": rooms, "assessed_share": assessed}
 
 
-def run_performance(option: DesignOption, context: list, input_hash: str) -> StudyRun:
+def _wwr_text(g: Glazing) -> str:
+    if not g.wwr_by_facing:
+        return f"{g.wwr:.0%}"
+    return ", ".join(f"{f} {wwr_for(g, f):.0%}" for f in FACINGS)
+
+
+def run_performance(
+    option: DesignOption, context: list, input_hash: str, glazing: Glazing | None = None
+) -> StudyRun:
     t0 = time.perf_counter()
-    result = analyse(option, context)
+    g = glazing or Glazing()
+    result = analyse(option, context, g)
     rooms = result["rooms"]
     metrics: list[Metric] = []
 
@@ -354,8 +375,9 @@ def run_performance(option: DesignOption, context: list, input_hash: str) -> Stu
             add(f"cooling_{f}", f"Cooling {f}", _weighted(cool, w, m), "kWh/m2")
             add(f"over_{f}", f"Overheating {f}", _weighted(over, w, m), "h")
     assumptions = [
-        f"One assumed room {ROOM['width_m']} x {ROOM['depth_m']} x {ROOM['height_m']} m, window "
-        f"{ROOM['window_w_m']} x {ROOM['head_m'] - ROOM['sill_m']:.2f} m, glass transmittance 0.6, "
+        f"One assumed room {ROOM['width_m']} x {ROOM['depth_m']} x {ROOM['height_m']} m; "
+        f"{LABELS[g.layout].lower()} windows, {_wwr_text(g)} of the wall glazed (glass opening "
+        f"over the room's width times a {STOREY_M:.1f} m storey); glass transmittance 0.6, "
         f"surfaces {ROOM['floor_reflect']}/{ROOM['wall_reflect']}/{ROOM['ceiling_reflect']} "
         "(floor, walls, ceiling). Your real rooms and windows will differ.",
         f"Daylight target {LUX:.0f} lux for {TIME_SHARE:.0%} of 8:00 to 18:00, after LM-83, but "

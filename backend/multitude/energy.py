@@ -19,7 +19,7 @@ import numpy as np
 from .climate import _rows
 from .daylight import ROOM
 
-ADAPTER_VERSION = "energy/0.2.0"
+ADAPTER_VERSION = "energy/0.3.0"  # 0.3: glass area per room
 
 # Declared values, in line with IECC 2021 climate zone 4A. This is not a code check.
 ENVELOPE = {
@@ -180,16 +180,24 @@ def simulate(
     return {"heating_kwh": heat_wh / 1000.0, "cooling_kwh": cool_wh / 1000.0, "over_hours": over}
 
 
-def room_areas(top: np.ndarray, bottom: np.ndarray, soffit: np.ndarray | None = None) -> dict:
+def room_areas(
+    top: np.ndarray,
+    bottom: np.ndarray,
+    soffit: np.ndarray | None = None,
+    window_m2: np.ndarray | None = None,
+) -> dict:
     """Areas of the assumed room for each room, given whether it has a roof, whether it is on the
-    ground and whether its floor is open to the air. Wall share comes from the room."""
+    ground, whether its floor is open to the air, and its glass (windows.py; the old assumed window
+    if not given). The outside wall is the room's width times its height, less the glass."""
     w, d, h = ROOM["width_m"], ROOM["depth_m"], ROOM["height_m"]
     n = len(top)
-    win = (ROOM["head_m"] - ROOM["sill_m"]) * ROOM["window_w_m"]
+    if window_m2 is None:
+        window_m2 = np.full(n, (ROOM["head_m"] - ROOM["sill_m"]) * ROOM["window_w_m"])
+    win = np.minimum(np.asarray(window_m2, dtype=float), w * h)
     floor = np.full(n, w * d)
     return {
-        "wall_m2": np.full(n, w * h - win),
-        "window_m2": np.full(n, win),
+        "wall_m2": w * h - win,
+        "window_m2": win,
         "roof_m2": np.where(top, w * d, 0.0),
         "ground_m2": np.where(bottom, w * d, 0.0),
         "exposed_floor_m2": np.zeros(n) if soffit is None else np.where(soffit, w * d, 0.0),

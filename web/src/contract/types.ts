@@ -61,6 +61,7 @@ export interface Metric {
 export interface Brief {
   avg_unit_gia_m2: Declared;
   floor_to_floor_m: number;
+  glazing: Glazing;
   housing_track: "standard" | "qualifying_affordable";
   max_floorplate_depth_m: Declared1;
   max_height_m: Declared2;
@@ -82,6 +83,18 @@ export interface Declared {
   unit: string;
   value: number | null;
   verified: boolean;
+}
+/**
+ * Windows on the outside walls, for the daylight, energy and comfort study (windows.py).
+ * `wwr` is glass opening over the facade, one storey high; a facing in `wwr_by_facing` (N, E,
+ * S, W) takes its own value instead.
+ */
+export interface Glazing {
+  layout: "punched" | "ribbon" | "floor_to_ceiling" | "paired";
+  wwr: number;
+  wwr_by_facing: {
+    [k: string]: number;
+  };
 }
 /**
  * A number the designer (or a default) declares, with where it came from.
@@ -365,6 +378,7 @@ export interface Project {
 export interface Brief1 {
   avg_unit_gia_m2: Declared;
   floor_to_floor_m: number;
+  glazing: Glazing;
   housing_track: "standard" | "qualifying_affordable";
   max_floorplate_depth_m: Declared1;
   max_height_m: Declared2;
@@ -545,4 +559,19 @@ export interface Declared10 {
   unit: string;
   value: number | null;
   verified: boolean;
+}
+/**
+ * Windows on the outside walls, for the daylight, energy and comfort study (windows.py).
+ * `wwr` is glass opening over the facade, one storey high; a facing in `wwr_by_facing` (N, E,
+ * S, W) takes its own value instead.
+ *
+ * This interface was referenced by `Contracts`'s JSON-Schema
+ * via the `definition` "Glazing".
+ */
+export interface Glazing1 {
+  layout: "punched" | "ribbon" | "floor_to_ceiling" | "paired";
+  wwr: number;
+  wwr_by_facing: {
+    [k: string]: number;
+  };
 }

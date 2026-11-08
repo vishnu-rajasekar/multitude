@@ -8,6 +8,7 @@ import type { Study } from '../study'
 import { CheckRow, Chip, FindingCard, MetricRow, Seg, SidePanel } from '../ui'
 import { ClimateCard } from './ClimateCard'
 import { ClimateBoard } from './ClimateCharts'
+import { GlazingPanel } from './GlazingPanel'
 import { Empty } from './RulesPage'
 import { BANDS, band, inkOn } from '../bands'
 import { BandLegend, RoomsView, type RoomScale } from './RoomsView'
@@ -123,7 +124,7 @@ export function EvaluatePage({ s }: { s: Study }) {
         {tab === 'climate' ? <ClimateBoard d={charts} /> : null}
         {roomTab && rooms.length ? (
           <>
-            <RoomsView rooms={rooms} masses={v.option.masses} local={s.local} scale={scale} />
+            <RoomsView rooms={rooms} masses={v.option.masses} local={s.local} scale={scale} layout={s.brief?.glazing?.layout} />
             <ScaleNote scale={scale} unit={unit} />
           </>
         ) : null}
@@ -165,6 +166,7 @@ export function EvaluatePage({ s }: { s: Study }) {
         ) : null}
 
         {roomTab ? perfMissing : null}
+        {roomTab && s.brief ? <GlazingPanel brief={s.brief} busy={!!s.busy} apply={(b) => { void s.applyBrief(b) }} /> : null}
 
         {tab === 'daylight' ? (
           <>
@@ -175,7 +177,7 @@ export function EvaluatePage({ s }: { s: Study }) {
             <p className="note">A room counts when at least 55% of its floor reaches 300 lux for half of 8:00 to 18:00 across the year, with this lot's neighbours and weather. {fmt(metric(pm, 'walls_assessed')?.value, 'share', 'walls_assessed')} of the outside walls could hold the assumed room and have an outlook; the rest are not counted.</p>
             <h2>By storey and facing: share of floor daylit</h2>
             <StoreyTable rooms={rooms} scale={SCALES.sda} show={pct} />
-            <p className="note">Tested on 191 rooms across three lots, this reads on average 3.5 points from a strict Radiance run, usually high, and gives the same 55% verdict for 93% of rooms. Lifted masses and plans with holes were not in that test. It assumes one standard room and no blinds: an early check, not a LEED or LM-83 result.</p>
+            <p className="note">Tested on 191 rooms across three lots with punched windows at 40%, this reads on average 4.9 points from a strict Radiance run, usually high, and gives the same 55% verdict for 90% of rooms. Other layouts and ratios use Radiance tables calculated at steps and blended between them; the blend costs about as much as Radiance's own run-to-run noise. Lifted masses and plans with holes were not in that test. It assumes one standard room and no blinds: an early check, not a LEED or LM-83 result.</p>
             <details className="more"><summary>Assumptions</summary>{perf?.assumptions.map((a) => <p key={a} className="note">{a}</p>)}</details>
           </>
         ) : null}

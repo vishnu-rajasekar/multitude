@@ -353,3 +353,13 @@ dl.facts.light { grid-template-columns: 140px 1fr; font-size: 11px; }
 .hero-row div { display: flex; flex-direction: column; }
 .hero-row b { font-size: 20px; font-weight: 600; letter-spacing: -0.01em; }
 .hero-row span { color: var(--dim); font-size: 11px; }
+
+/* Windows panel on the Evaluate page (GlazingPanel.tsx) */
+.glazing { margin: 6px 0 14px; display: grid; gap: 8px; }
+.glazing h2 { margin: 0; }
+.glazing-elev { width: 100%; height: auto; display: block; }
+.glazing-elev .wall { fill: var(--panel-2, #26262c); stroke: var(--line); stroke-width: 1; }
+.glazing-elev .glass { fill: #9ad6cf; fill-opacity: .55; stroke: #5694c5; stroke-width: 1; }
+.glazing-row { display: grid; grid-template-columns: 34px 1fr 40px; gap: 8px; align-items: center; font-size: 12px; }
+.glazing-row b { text-align: right; font-variant-numeric: tabular-nums; }
+.glazing-check { font-size: 12px; display: flex; gap: 6px; align-items: center; color: var(--dim); }

@@ -1128,6 +1128,15 @@ with sync_playwright() as p:
         assert page.locator(".rooms-view canvas").screenshot() != before, "the storey cut changed nothing"
         page.screenshot(path=out / "05h-evaluate-cut.png")
         cut.fill(cut.get_attribute("max"))
+    # Windows: a layout and a wall-to-window ratio in the brief; changing them reruns the rooms.
+    before = page.locator(".hero-row").first.inner_text()
+    page.locator("[data-glazing]").get_by_role("button", name="Ribbon").click()
+    page.wait_for_function("(b) => document.querySelector('.hero-row')?.innerText !== b", arg=before,
+                           timeout=120000)
+    page.screenshot(path=out / "05i-evaluate-ribbon.png")
+    page.locator("[data-glazing]").get_by_role("button", name="Punched").click()
+    page.wait_for_function("(b) => document.querySelector('.hero-row')?.innerText === b", arg=before,
+                           timeout=120000)
     page.locator(".tabs button", has_text="energy").click()
     page.wait_for_timeout(500)
     assert "kWh/m²" in page.locator(".panel").inner_text(), "energy study missing"

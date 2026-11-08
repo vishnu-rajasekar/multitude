@@ -398,6 +398,31 @@ def e12():
     )
 
 
+def e12b():
+    """Window layouts and WWR: tables are calculated at steps and blended between them. The blend
+    must cost no more than 1 point of daylight autonomy over Radiance's own run-to-run noise.
+    Threshold set before the first run (8 Nov 2026)."""
+    d = json.loads((HERE / "daylight_bench.json").read_text())
+    b = d.get("blend")
+    current = d.get("fingerprint") == performance.reference_fingerprint("daylight")
+    if not b:
+        record("E12b", "Window tables blended between WWR steps", "missing", None,
+               "blend within 1 point of Radiance noise", False, "Run scripts/daylight_bench.py.")
+        return
+    worst = max(c["mean_abs_da"] for c in b["cases"])
+    noise = b["radiance_noise_mean_abs_da"]
+    record(
+        "E12b",
+        "Window tables blended between WWR steps",
+        "worst case, mean error per point (points of daylight autonomy), against Radiance noise",
+        f"{worst * 100:.1f} vs {noise * 100:.1f}",
+        "blend <= noise + 1, on the current method",
+        worst <= noise + 0.01 and current,
+        "; ".join(f"{c['layout']} {c['wwr']:.0%}: {c['mean_abs_da'] * 100:.1f} "
+                  f"(worst facing {c['worst_abs_da'] * 100:.1f})" for c in b["cases"]),
+    )
+
+
 def e13():
     d = json.loads((HERE / "energy_bench.json").read_text())
     current = d.get("fingerprint") == performance.reference_fingerprint("energy")
@@ -522,7 +547,7 @@ def e11(n=15):
 def main():
     service.PROJECTS_DIR = HERE / ".eval_projects"  # keep eval projects out of data/
     t0 = time.perf_counter()
-    for fn in (e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11, e12, e13):
+    for fn in (e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11, e12, e12b, e13):
         try:
             fn()
         except Exception as e:  # an eval that crashes is a failure, not a skip
