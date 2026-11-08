@@ -95,7 +95,7 @@ def test_window_inside_another_solid_sees_nothing():
 def _sda(normal, mask=None):
     sky = np.load(daylight.SKY_PATH)["sky"][:, daylight.OCCUPIED_IDX]
     m = np.ones(146) if mask is None else mask
-    return daylight.sda(daylight.annual_lux(daylight.table_for(normal), m, sky))
+    return daylight.sda(daylight.annual_lux(daylight.table_for(normal), m, sky, normal))
 
 
 def test_occupied_hours_are_ten_a_day():
@@ -114,9 +114,46 @@ def test_daylight_follows_the_sun_and_falls_with_the_view():
 def test_annual_lux_is_linear_in_the_sky():
     sky = np.load(daylight.SKY_PATH)["sky"][:, daylight.OCCUPIED_IDX][:, :50]
     t = daylight.table_for((0.0, -1.0))
-    a = daylight.annual_lux(t, np.ones(146), sky)
-    b = daylight.annual_lux(t, np.ones(146), 2 * sky)
+    a = daylight.annual_lux(t, np.ones(146), sky, (0.0, -1.0))
+    b = daylight.annual_lux(t, np.ones(146), 2 * sky, (0.0, -1.0))
     assert b == pytest.approx(2 * a, rel=1e-5)
+
+
+def test_open_ground_gives_back_the_table_it_was_traced_on():
+    sky = np.load(daylight.SKY_PATH)["sky"][:, daylight.OCCUPIED_IDX][:, :200]
+    n = (0.0, -1.0)
+    t, g = daylight.table_for(n), daylight.ground_for(n)
+    assert 0.0 < g.sum() < 0.2 * t.sum()  # light off the ground is a small part
+    split = daylight.annual_lux(t, np.ones(146), sky, n, g)
+    assert split == pytest.approx(179.0 * (t @ sky), rel=1e-4, abs=1e-3)
+
+
+def test_a_street_in_shade_sends_less_light_than_open_ground():
+    sky = np.load(daylight.SKY_PATH)["sky"][:, daylight.OCCUPIED_IDX]
+    n = (0.0, -1.0)
+    # A tall block 20 m across the street from a first-floor window.
+    scene = daylight.SkyScene([(box(-50, -32, 50, -20), 0.0, 40.0)])
+    at = (0.0, 0.1, 4.6)
+    seen, wall = scene.ground_view(at, n)
+    assert 0.0 < wall < 1.0 and seen[1:].max() <= 1.0 - wall + 1e-9
+    open_seen, open_wall = daylight.SkyScene([]).ground_view(at, n)
+    assert open_wall == 0.0 and open_seen == pytest.approx(np.ones(146))
+    t, g, m = daylight.table_for(n), daylight.ground_for(n), scene.mask(at, n)
+    street = daylight.annual_lux(t, m, sky, n, g, (seen, wall))
+    no_street = daylight.annual_lux(t, m, sky, n, g)
+    assert street.sum() < no_street.sum()
+
+
+def test_neighbours_facing_the_sun_are_brighter_than_those_in_shade():
+    out = daylight.Outside(np.load(daylight.SKY_PATH)["sky"][:, daylight.OCCUPIED_IDX])
+    half = np.ones(146)
+    # A north window looks at walls facing south; a south window at walls facing north.
+    assert out.wall((0.0, 1.0), half).sum() > 1.5 * out.wall((0.0, -1.0), half).sum()
+    # And a wall in a narrower street, seeing less sky, is darker.
+    v, _ = daylight.patch_vectors()
+    canyon = half.copy()
+    canyon[1:][v[1:, 2] < math.sin(math.radians(40))] = 0.0
+    assert out.wall((0.0, 1.0), canyon).sum() < out.wall((0.0, 1.0), half).sum()
 
 
 # ------------------------------------------------------------------ energy
@@ -250,7 +287,7 @@ def test_a_lifted_slab_overhead_hides_the_sky():
 def test_no_outlook_means_no_light_and_no_sun():
     sky = np.load(daylight.SKY_PATH)["sky"][:, daylight.OCCUPIED_IDX]
     none = np.zeros(146)
-    lux = daylight.annual_lux(daylight.table_for((0.0, -1.0)), none, sky)
+    lux = daylight.annual_lux(daylight.table_for((0.0, -1.0)), none, sky, (0.0, -1.0))
     assert lux.max() == 0.0
     a = _room()
     win, op = daylight.window_sun(

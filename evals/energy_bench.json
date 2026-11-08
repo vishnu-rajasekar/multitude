@@ -1,6 +1,6 @@
 {
  "adapter_version": "energy/0.4.0",
- "fingerprint": "39cae5adc50180b2",
+ "fingerprint": "b7efb2aae1d26482",
  "worst_room": {
   "heat": 0.08874149212107633,
   "cool": 0.12699869838437958,
@@ -104,8 +104,8 @@
    "fast_over": 673.0
   }
  ],
- "ep_seconds_each": 2.172546407250593,
- "fast_seconds_all": 0.5267754150045221,
+ "ep_seconds_each": 2.2226836005011137,
+ "fast_seconds_all": 0.5435182210057974,
  "heating": {
   "mean_abs": 11.769496056026334,
   "bias": 5.540165139449591,

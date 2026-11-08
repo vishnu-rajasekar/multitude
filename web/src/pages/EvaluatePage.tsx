@@ -201,7 +201,7 @@ export function EvaluatePage({ s }: { s: Study }) {
             {stdRow}
             <h2>By storey and facing: {std === 'eu' ? 'share of floor at 300 lux (EN 17037)' : 'share of floor daylit (LM-83)'}</h2>
             <StoreyTable rooms={rooms} scale={std === 'eu' ? SCALES.en : SCALES.sda} show={pct} />
-            <p className="note">Tested on 191 rooms across three lots with punched windows at 40%, this reads on average 4.9 points from a strict Radiance run, usually high, and gives the same 55% verdict for 90% of rooms. Other layouts and ratios use Radiance tables calculated at steps and blended between them; the blend costs about as much as Radiance's own run-to-run noise. Lifted masses and plans with holes were not in that test. It assumes one standard room and no blinds: an early check, not a LEED or LM-83 result.</p>
+            <p className="note">Tested on 191 rooms across three lots with punched windows at 40%, this reads on average 2.5 points from a strict Radiance run (Radiance at ordinary settings: 2.3) and gives the same 55% verdict for 93% of rooms. Light off the street and the neighbours' walls follows what they face and the sky they see. Other layouts and ratios use Radiance tables calculated at steps and blended between them; the blend costs about as much as Radiance's own run-to-run noise. Lifted masses and plans with holes were not in that test. It assumes one standard room and no blinds: an early check, not a LEED or LM-83 result.</p>
             <details className="more"><summary>Assumptions</summary>{perf?.assumptions.map((a) => <p key={a} className="note">{a}</p>)}</details>
           </>
         ) : null}

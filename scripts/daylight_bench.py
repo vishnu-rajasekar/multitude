@@ -38,18 +38,20 @@ from multitude.daylight import (
     ADAPTER_VERSION,
     DEFAULT_LAYOUT,
     DEFAULT_WWR,
+    GROUND_REFLECT,
     OCCUPIED_IDX,
     ROOM,
     SKY_PATH,
     SOLAR_SKY_PATH,
+    Outside,
     SkyScene,
     annual_lux,
+    ground_for,
     level_key,
     load_sky,
     point_shares,
     room_sensors,
     sda,
-    sky_with_walls,
     table_for,
     tables_path,
 )
@@ -75,8 +77,12 @@ def env() -> dict:
     return e
 
 
-MATERIALS = f"""
-void plastic ground_mat 0 0 5 {0.2} {0.2} {0.2} 0 0
+def materials(ground_reflect: float = GROUND_REFLECT) -> str:
+    """Radiance materials. The tables are traced twice: over grey ground, and over black ground
+    to find how much of their light arrives off the ground (daylight.ground_for)."""
+    g = ground_reflect
+    return f"""
+void plastic ground_mat 0 0 5 {g} {g} {g} 0 0
 void plastic facade_mat 0 0 5 {ROOM['outside_reflect']} {ROOM['outside_reflect']} {ROOM['outside_reflect']} 0 0
 void plastic context_mat 0 0 5 {ROOM['outside_reflect']} {ROOM['outside_reflect']} {ROOM['outside_reflect']} 0 0
 void plastic floor_mat 0 0 5 {ROOM['floor_reflect']} {ROOM['floor_reflect']} {ROOM['floor_reflect']} 0 0
@@ -84,6 +90,9 @@ void plastic wall_mat 0 0 5 {ROOM['wall_reflect']} {ROOM['wall_reflect']} {ROOM[
 void plastic ceil_mat 0 0 5 {ROOM['ceiling_reflect']} {ROOM['ceiling_reflect']} {ROOM['ceiling_reflect']} 0 0
 void glass glass_mat 0 0 3 {ROOM['glass_tn']} {ROOM['glass_tn']} {ROOM['glass_tn']}
 """
+
+
+MATERIALS = materials()
 
 SKY = """#@rfluxmtx h=u
 void glow groundglow 0 0 4 1 1 1 0
@@ -100,8 +109,8 @@ def poly(mat: str, name: str, pts) -> str:
 
 
 class Scene:
-    def __init__(self):
-        self.parts: list[str] = [MATERIALS]
+    def __init__(self, ground_reflect: float = GROUND_REFLECT):
+        self.parts: list[str] = [materials(ground_reflect)]
         self.n = 0
 
     def add(self, mat, pts):
@@ -257,7 +266,7 @@ def rfluxmtx(scene_text: str, sensors: np.ndarray, sky: str = SKY, ab=AB, cols: 
         return read_matrix(td / "dc.mtx", len(sensors), cols), el
 
 
-def build_tables(wins=None, label: str = "") -> dict:
+def build_tables(wins=None, label: str = "", ground_reflect: float = GROUND_REFLECT) -> dict:
     """A lone room in open ground with these windows, one table per facing."""
     w = ROOM["width_m"]
     out = {}
@@ -266,7 +275,7 @@ def build_tables(wins=None, label: str = "") -> dict:
         nrm = (math.sin(th), math.cos(th))  # outward normal, angle from north clockwise
         d = (nrm[1], -nrm[0])  # along the wall (the opposite way to a CCW plan's edges)
         a = (-d[0] * 30.0, -d[1] * 30.0)
-        scene = Scene()
+        scene = Scene(ground_reflect)
         ground(scene)
         win = add_room(scene, a, d, nrm, 30.0 - w / 2, 3.0, wins)
         b = (a[0] + d[0] * 60, a[1] + d[1] * 60)
@@ -281,7 +290,8 @@ def build_tables(wins=None, label: str = "") -> dict:
 
 def build_all_tables(only: str | None = None) -> dict:
     """The one-off step: tables for every window layout at every WWR step (windows.LEVELS), one file
-    per layout. Steps already in a file are kept, so an interrupted run carries on where it stopped."""
+    per layout, each with its part that comes off the ground. Steps already in a file are kept, so
+    an interrupted run carries on where it stopped."""
     t0 = time.perf_counter()
     done = 0
     for layout in LAYOUTS:
@@ -291,11 +301,22 @@ def build_all_tables(only: str | None = None) -> dict:
         have = dict(np.load(path)) if path.exists() else {}
         for wwr in LEVELS[layout]:
             key = level_key(wwr)
-            if f"{key}/f0" in have and f"{key}/f{ROOM['facings'] - 1}" in have:
+            last = f"{key}/f{ROOM['facings'] - 1}"
+            if not (f"{key}/f0" in have and last in have):
+                for f, m in build_tables(windows(layout, wwr), f"{layout} {wwr:.0%}").items():
+                    have[f"{key}/{f}"] = m
+                have = {k: v for k, v in have.items() if not (k.startswith(key) and k.endswith(
+                    "/ground"))}
+                path.parent.mkdir(parents=True, exist_ok=True)
+                np.savez_compressed(path, **have)
+                done += 1
+            if f"{last}/ground" in have:
                 continue
-            for f, m in build_tables(windows(layout, wwr), f"{layout} {wwr:.0%}").items():
-                have[f"{key}/{f}"] = m
-            path.parent.mkdir(parents=True, exist_ok=True)
+            # The same room over black ground: what is left of each table is the light that
+            # came off the ground. Stored at half precision: it is under a tenth of the light.
+            black = build_tables(windows(layout, wwr), f"{layout} {wwr:.0%} black ground", 0.0)
+            for f, m in black.items():
+                have[f"{key}/{f}/ground"] = (have[f"{key}/{f}"] - m).astype(np.float16)
             np.savez_compressed(path, **have)
             done += 1
     return {"seconds": time.perf_counter() - t0, "steps_built": done, "facings": ROOM["facings"]}
@@ -394,11 +415,14 @@ def run_lot(bbl: str, n_rooms: int, seed: int, params: dict, strong=None) -> dic
     t0 = time.perf_counter()
     fast_lux = []
     sky_scene = SkyScene(solids)
+    out_ = Outside(sky)
     for (_a, r) in masks_at:
-        V = sky_scene.mask(_centre(r), r["n"])
+        at = _centre(r)
+        V = sky_scene.mask(at, r["n"])
         vis.append(float(V[1:].mean()))
-        T = table_for(r["n"])
-        fast_lux.append((annual_lux(T, V, sky), annual_lux(T, np.ones_like(V), sky)))
+        T, G = table_for(r["n"]), ground_for(r["n"])
+        fast_lux.append((annual_lux(T, V, sky, r["n"], G, sky_scene.ground_view(at, r["n"]), out_),
+                         annual_lux(T, np.ones_like(V), sky, r["n"], G, None, out_)))
     fast_s = time.perf_counter() - t0
     ref_lux = 179.0 * (dc @ sky)  # sensors x hours, in lux
     for i, (r, (flux, olux)) in enumerate(zip(rooms, fast_lux, strict=True)):
@@ -459,14 +483,14 @@ def blend_check() -> dict:
     with an open sky and with half the sky blocked. Two direct runs of one window give the
     noise of Radiance itself at these settings, for scale."""
     sky = load_sky()
-    walls = sky_with_walls(sky)
+    out_ = Outside(sky)
     rng = np.random.default_rng(1)
     half = (rng.random(146) > 0.5).astype(float)
     half[0] = 1.0
     facings = range(0, ROOM["facings"], 3)
 
-    def da(t, m):
-        return point_shares(annual_lux(t, m, sky, walls))
+    def da(t, m, n):
+        return point_shares(annual_lux(t, m, sky, n, outside=out_))
 
     cases = []
     for layout, wwr in BLEND_CASES:
@@ -474,15 +498,20 @@ def blend_check() -> dict:
         errs = []
         for k in facings:
             th = math.radians(k * 360 / ROOM["facings"])
-            blend = table_for((math.sin(th), math.cos(th)), layout, wwr)
+            n = (math.sin(th), math.cos(th))
+            blend = table_for(n, layout, wwr)
             for m in (np.ones(146), half):
-                errs.append(float(np.abs(da(direct[f"f{k}"], m) - da(blend, m)).mean()))
+                errs.append(float(np.abs(da(direct[f"f{k}"], m, n) - da(blend, m, n)).mean()))
         cases.append({"layout": layout, "wwr": round(wwr, 4), "mean_abs_da": float(np.mean(errs)),
                       "worst_abs_da": float(np.max(errs))})
     layout, wwr = BLEND_CASES[0]
     a = build_tables(windows(layout, wwr), "noise run 1")
     b = build_tables(windows(layout, wwr), "noise run 2")
-    noise = [float(np.abs(da(a[f"f{k}"], m) - da(b[f"f{k}"], m)).mean())
+    def nk(k):
+        th = math.radians(k * 360 / ROOM["facings"])
+        return (math.sin(th), math.cos(th))
+
+    noise = [float(np.abs(da(a[f"f{k}"], m, nk(k)) - da(b[f"f{k}"], m, nk(k))).mean())
              for k in facings for m in (np.ones(146), half)]
     return {"cases": cases, "radiance_noise_mean_abs_da": float(np.mean(noise))}
 

@@ -11,13 +11,23 @@ real rooms yet, so every room is the same assumed room, and that part can be don
      brightness of each patch for each of the 8,760 hours. Calculated once per weather file.
 
   lux at a point, each hour = sum over patches of table x mask x sky brightness
-                              + light reflected off whatever blocks the patches that are masked
+                              + light reflected off the neighbours' walls that block the others
+                              + light off the street, where the street itself sees the sky
+
+The tables are traced in open ground, so part of their light arrives off sunlit ground. Between
+buildings the street is mostly in shade, and below the horizon a window often sees the facade
+opposite instead. So each table comes in two parts: the light that arrives with the ground black,
+and the rest, the light by way of the ground. The second part counts only as far as the street in
+front of the window sees each patch of sky; where the window looks down at a wall, the wall's
+brightness takes the street's place. A neighbour's wall is as bright as the light on a wall facing
+back at the window, from the sky it sees.
 
 This is not a neural network: there is nothing to train and it does not guess outside its data.
 Its error is measured against a full Radiance run by scripts/daylight_bench.py.
 
 What it is not: a daylight certificate. The room is assumed, blinds are not modelled, sun through a
-window is spread across a sky patch, and reflected light from neighbours is approximate.
+window is spread across a sky patch, and light reflected off neighbours and the street is worked out
+from a few sample directions, not traced.
 """
 
 from __future__ import annotations
@@ -51,7 +61,7 @@ def level_key(wwr: float) -> str:
     return f"w{wwr:.4f}"
 
 
-ADAPTER_VERSION = "daylight/0.6.0"  # 0.6: EN 17037 alongside LM-83
+ADAPTER_VERSION = "daylight/0.7.0"  # 0.7: light off the street and neighbours by orientation
 
 # The assumed room. A residential room with typical finishes and low-e double glazing.
 ROOM = {
@@ -76,6 +86,7 @@ ROOM = {
 LUX = 300.0
 TIME_SHARE = 0.5
 OUTSIDE_REFLECT = ROOM["outside_reflect"]
+GROUND_REFLECT = 0.2  # the open ground the tables were traced over (scripts/daylight_bench.py)
 
 # Tregenza sky: patches per band, 12 degrees tall, plus one at the zenith.
 BANDS = [30, 30, 24, 24, 18, 12, 6]
@@ -125,6 +136,7 @@ class SkyScene:
         self.segs = np.array(rows) if rows else np.zeros((0, 6))
         self.tree = STRtree([s[0] for s in solids]) if solids else None
         self.lifted = [s for s in solids if s[1] > 0]
+        self._up: dict = {}
 
     def _blocked(self, x0: float, y0: float, z0: float, d: np.ndarray, reach: float) -> np.ndarray:
         """For each direction, does a ray climbing from this point hit a solid? A rising ray can
@@ -195,6 +207,79 @@ class SkyScene:
         out[1:][usable] = totals[1:][usable] / in_front[1:][usable]
         return out
 
+    def _falling_hit(self, x0: float, y0: float, z0: float, d: np.ndarray) -> np.ndarray:
+        """For each falling direction, the horizontal distance to the first wall it meets, or
+        infinity. Rays fall away from their own wall, so they never meet it."""
+        out = np.full(len(d), np.inf)
+        segs = self.segs
+        if len(segs):
+            # Only walls standing below the window and within the farthest landing point.
+            far = z0 / _DOWN_TAN.min()
+            lo_x, hi_x = np.minimum(segs[:, 0], segs[:, 2]), np.maximum(segs[:, 0], segs[:, 2])
+            lo_y, hi_y = np.minimum(segs[:, 1], segs[:, 3]), np.maximum(segs[:, 1], segs[:, 3])
+            segs = segs[(segs[:, 4] < z0) & (lo_x - x0 < far) & (x0 - hi_x < far)
+                        & (lo_y - y0 < far) & (y0 - hi_y < far)]
+        if not len(segs):
+            return out
+        horiz = np.hypot(d[:, 0], d[:, 1])
+        ux, uy, rise = d[:, 0] / horiz, d[:, 1] / horiz, d[:, 2] / horiz
+        ax, ay = segs[:, 0] - x0, segs[:, 1] - y0
+        sx, sy = segs[:, 2] - segs[:, 0], segs[:, 3] - segs[:, 1]
+        den = ux[:, None] * sy - uy[:, None] * sx
+        den[np.abs(den) < 1e-12] = np.nan
+        dist = (ax * sy - ay * sx) / den
+        along = (ax * uy[:, None] - ay * ux[:, None]) / den
+        z = z0 + dist * rise[:, None]
+        hit = (dist > 0.02) & (along >= 0) & (along <= 1) & (z >= segs[:, 4]) & (z <= segs[:, 5])
+        dist = np.where(hit, dist, np.inf)
+        return dist.min(axis=1)
+
+    def _up_seen(self, x: float, y: float, z: float) -> np.ndarray:
+        """Share of each patch a level surface sees, from the patch centres. Rooms side by side
+        look down at the same street, so the first point found in a cell of GROUND_CELL_M stands
+        for the cell (its own point, so it is always on the street or roof it landed on)."""
+        key = (round(x / GROUND_CELL_M), round(y / GROUND_CELL_M), round(z))
+        hit = self._up.get(key)
+        if hit is None:
+            hit = np.ones(146)
+            hit[1:] = 1.0 - self._blocked(x, y, z + 0.05, _CENTRES, 200.0)
+            self._up[key] = hit
+        return hit
+
+    def ground_view(self, at: tuple[float, float, float], normal: tuple[float, float]
+                    ) -> tuple[np.ndarray, float]:
+        """What a window sees below the horizon, from a few falling directions weighted by how much
+        light each sends through a vertical window. Returns, per sky patch, the share of that view
+        that is ground or roof lit by the patch, and the share that is a wall instead."""
+        x0, y0, z0 = at
+        nx, ny = normal
+        dirs = np.array([(c_ * (nx * ca - ny * sa), c_ * (nx * sa + ny * ca), -s_)
+                         for (c_, s_), (ca, sa) in _DOWN])
+        walls = self._falling_hit(x0, y0, z0, dirs)
+        tan = _DOWN_TAN
+        hx, hy = dirs[:, 0] / _DOWN_COS, dirs[:, 1] / _DOWN_COS
+        reach, z_land = z0 / tan, np.zeros(len(dirs))
+        # A lower roof can come first: only solids under the view's footprint are asked.
+        if self.tree is not None:
+            far = reach.max()
+            near = self.tree.query(shapely.box(x0 - far, y0 - far, x0 + far, y0 + far))
+            for j in near:
+                plan, _b, top = self.solids[int(j)]
+                if not 0.0 < top < z0:
+                    continue
+                r = (z0 - top) / tan
+                on = (r < reach) & shapely.contains_xy(plan, x0 + hx * r, y0 + hy * r)
+                reach, z_land = np.where(on, r, reach), np.where(on, top, z_land)
+        seen = np.zeros(146)
+        wall = 0.0
+        for i in range(len(dirs)):
+            w = _DOWN_W[i]
+            if walls[i] < reach[i]:
+                wall += w
+                continue
+            seen += w * self._up_seen(x0 + hx[i] * reach[i], y0 + hy[i] * reach[i], z_land[i])
+        return seen, wall
+
     def mask_up(self, at: tuple[float, float, float], reach: float = 200.0) -> np.ndarray:
         """Share of each sky patch a point on a roof can see: every direction counts."""
         x0, y0, z0 = at
@@ -203,6 +288,18 @@ class SkyScene:
         counts = np.bincount(_OWNER, minlength=146)
         out[1:] = np.bincount(_OWNER, weights=seen, minlength=146)[1:] / counts[1:]
         return out
+
+
+# Falling directions for ground_view: depression below the horizon and turn from the window's
+# normal, each weighted by cos^2(depression) x cos(turn), the light a vertical window gets from it.
+_DOWN = [((math.cos(math.radians(e)), math.sin(math.radians(e))),
+          (math.cos(math.radians(a)), math.sin(math.radians(a))))
+         for e in (10.0, 30.0, 60.0) for a in (-45.0, 0.0, 45.0)]
+_DOWN_W = np.array([c * c * ca for (c, _s), (ca, _sa) in _DOWN])
+_DOWN_W = _DOWN_W / _DOWN_W.sum()
+_DOWN_COS = np.array([c for (c, _s), _a in _DOWN])
+_DOWN_TAN = np.array([s_ / c for (c, s_), _a in _DOWN])
+GROUND_CELL_M = 8.0
 
 
 def sky_mask(
@@ -277,20 +374,31 @@ def load_sky() -> np.ndarray:
 
 
 def table_for(
-    normal: tuple[float, float], layout: str = DEFAULT_LAYOUT, wwr: float = DEFAULT_WWR
+    normal: tuple[float, float], layout: str = DEFAULT_LAYOUT, wwr: float = DEFAULT_WWR,
+    part: str = "",
 ) -> np.ndarray:
     """The stored room table nearest to this facing, for this window layout and ratio: sensors x
     146. Between two calculated ratios the tables are blended in proportion: light through a window
-    grows close to in step with its area, and eval E12b measures what that blend costs."""
+    grows close to in step with its area, and eval E12b measures what that blend costs.
+    `part="/ground"` gives the share of it that arrives by way of the open ground."""
     tables = _stored(tables_path(layout), _read_tables)
     az = math.degrees(math.atan2(normal[0], normal[1])) % 360
     n = ROOM["facings"]
     f = f"f{round(az / (360 / n)) % n}"
     lo, hi, t = bracket(layout, wwr)
-    a = tables[f"{level_key(lo)}/{f}"]
+    a = tables[f"{level_key(lo)}/{f}{part}"].astype(np.float32)
     if t <= 0.0:
         return a
-    return (1.0 - t) * a + t * tables[f"{level_key(hi)}/{f}"]
+    return np.float32(1.0 - t) * a + np.float32(t) * tables[f"{level_key(hi)}/{f}{part}"].astype(
+        np.float32)
+
+
+def ground_for(
+    normal: tuple[float, float], layout: str = DEFAULT_LAYOUT, wwr: float = DEFAULT_WWR
+) -> np.ndarray:
+    """The part of table_for's light that arrives off the open ground: the table traced with grey
+    ground less the same table traced with black ground."""
+    return table_for(normal, layout, wwr, "/ground")
 
 
 def _occupied() -> np.ndarray:
@@ -303,28 +411,68 @@ OCCUPIED = _occupied()
 OCCUPIED_IDX = np.flatnonzero(OCCUPIED)
 
 
-def sky_with_walls(sky: np.ndarray) -> np.ndarray:
-    """The year's sky with one more row: the brightness of a neighbour's wall each hour (half the
-    sky's brightness on a surface, times the wall's reflectance, using the mean sky patch as the
-    average sky). Made once for many rooms."""
-    wall = OUTSIDE_REFLECT * 0.5 * sky[1:].mean(axis=0)
-    return np.vstack([sky, wall[None, :]])
+class Outside:
+    """The year's sky, ready for many rooms: light on level ground each hour, and the brightness of
+    open ground it gives."""
+
+    def __init__(self, sky: np.ndarray):
+        v, omega = patch_vectors()
+        self.sky = sky
+        self.level = (omega[1:] * v[1:, 2]).astype(sky.dtype) @ sky[1:]
+        self.ground = GROUND_REFLECT * self.level / math.pi
+        self.vec, self.omega = v, omega
+        self._on_wall: dict = {}
+
+    def wall(self, normal: tuple[float, float], mask: np.ndarray) -> np.ndarray:
+        """Brightness each hour of the neighbours' walls a window looks at: a wall facing back at
+        the window, lit by the sky it sees and by the street. The street is taken to be even, so
+        the opposite wall sees as much of the sky as the window does."""
+        v, omega = self.vec, self.omega
+        out_ = np.clip(v[1:, 0] * normal[0] + v[1:, 1] * normal[1], 0.0, None)
+        back = np.clip(-(v[1:, 0] * normal[0] + v[1:, 1] * normal[1]), 0.0, None)
+        open_ = (mask[1:] * omega[1:] * out_).sum() / (omega[1:] * out_).sum()
+        key = (round(normal[0], 4), round(normal[1], 4))
+        on_wall = self._on_wall.get(key)
+        if on_wall is None:
+            on_wall = ((omega[1:] * back).astype(self.sky.dtype) @ self.sky[1:]
+                       + GROUND_REFLECT * self.level / 2.0)
+            self._on_wall[key] = on_wall
+        return np.float32(OUTSIDE_REFLECT / math.pi * open_) * on_wall
 
 
 def annual_lux(
-    table: np.ndarray, mask: np.ndarray, sky: np.ndarray, sky_walls: np.ndarray | None = None
+    table: np.ndarray, mask: np.ndarray, sky: np.ndarray, normal: tuple[float, float],
+    ground: np.ndarray | None = None, view: tuple[np.ndarray, float] | None = None,
+    outside: Outside | None = None,
 ) -> np.ndarray:
-    """Illuminance in lux, sensors x the hours given in `sky`. A masked patch still sends light:
-    what blocks it reflects sky light at roughly the brightness of a grey wall seen from outside.
-    A mask of all zeros is no outlook at all: no window, so no light."""
+    """Illuminance in lux, sensors x the hours given in `sky`.
+
+    `table` is the room's light from each patch, `ground` the part of it that arrives off the open
+    ground, and `view` what the window sees below the horizon (SkyScene.ground_view). A masked
+    patch still sends light: the neighbour's wall that blocks it reflects. Without `view` the
+    ground is open; without `ground` the whole table is taken as direct. A mask of all zeros is no
+    outlook at all: no window, so no light."""
     if mask.max() == 0.0:
         return np.zeros((table.shape[0], sky.shape[1]))
-    if sky_walls is None:
-        sky_walls = sky_with_walls(sky)
-    seen = table * mask
-    blocked = (table * (1.0 - mask)).sum(axis=1, keepdims=True)
-    # Light from the patches a room sees, plus light reflected off whatever blocks the others.
-    return 179.0 * (np.hstack([seen, blocked]) @ sky_walls)
+    out = outside or Outside(sky)
+    wall = out.wall(normal, mask)
+    m = mask.astype(table.dtype)
+    wall = wall.astype(table.dtype)
+    if ground is None:
+        lux = (table * m) @ sky + np.outer((table * (1 - m)).sum(axis=1), wall)
+        return 179.0 * lux
+    seen, walls = view if view is not None else (np.ones(146), 0.0)
+    direct = table - ground
+    n = len(table)
+    # One product with the sky for both: what the room sees directly plus what the street, lit by
+    # the patches it sees, reflects; and the light off the open ground, for where the window looks
+    # down at a wall instead and that wall's brightness takes open ground's place.
+    both = np.vstack([direct * m + ground * seen.astype(table.dtype), ground]) @ sky
+    ratio = np.divide(wall, out.ground, out=np.zeros_like(wall), where=out.ground > 0)
+    lux = both[:n]
+    lux += np.outer((direct * (1 - m)).sum(axis=1), wall)
+    lux += both[n:] * (np.float32(walls) * ratio)[None, :]
+    return 179.0 * lux
 
 
 def point_shares(lux: np.ndarray) -> np.ndarray:
@@ -395,6 +543,9 @@ def patch_vectors() -> tuple[np.ndarray, np.ndarray]:
     v[k] = (0, 0, 1)
     omega[k] = 2 * math.pi * (1 - math.sin(math.radians(84)))
     return v, omega
+
+
+_CENTRES = patch_vectors()[0][1:]
 
 
 def window_sun(
