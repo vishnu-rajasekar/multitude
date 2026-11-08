@@ -1122,6 +1122,17 @@ with sync_playwright() as p:
     page.wait_for_timeout(500)
     assert "kWh/m²" in page.locator(".panel").inner_text(), "energy study missing"
     page.screenshot(path=out / "05e-evaluate-energy.png")
+    # Pan as in the Design viewport: middle-drag (or Shift+drag) moves the view, it does not turn it.
+    canvas = page.locator(".rooms-view canvas")
+    cb = canvas.bounding_box()
+    before = canvas.screenshot()
+    page.mouse.move(cb["x"] + cb["width"] / 2, cb["y"] + cb["height"] / 2)
+    page.mouse.down(button="middle")
+    page.mouse.move(cb["x"] + cb["width"] / 2 + 140, cb["y"] + cb["height"] / 2 + 50, steps=8)
+    page.mouse.up(button="middle")
+    page.wait_for_timeout(200)
+    assert canvas.screenshot() != before, "middle-drag did not move the Evaluate view"
+    page.screenshot(path=out / "05g-evaluate-panned.png")
     page.locator(".tabs button", has_text="comfort").click()
     page.wait_for_timeout(500)
     assert "no heat or cold stress" in page.locator(".panel").inner_text(), "comfort study missing"

@@ -65,7 +65,7 @@ function ScaleNote({ scale, unit }: { scale: RoomScale; unit: (v: number) => str
   return (
     <div className="canvas-note legend">
       {stops.map((f) => { const [a, b, c] = rampColour(scale.ramp, f); return <span key={f}><i style={{ background: `rgb(${a * 255},${b * 255},${c * 255})` }} />{unit(scale.lo + f * (scale.hi - scale.lo))}</span> })}
-      <span>Drag to turn, wheel to zoom.</span>
+      <span>Drag or right-drag to turn, Shift+drag or middle-drag to pan, wheel to zoom.</span>
     </div>
   )
 }
