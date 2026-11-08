@@ -268,3 +268,36 @@ does the geometry (`solid.py`, `solid_edits.py`).
   area changes by under 0.05%. The same move takes about 260 ms, the bend about 265 ms (median of
   five, the app's own call with slow studies deferred). Still just over the 250 ms aim. The lot and
   envelope checks still use the exact solids.
+- **Notch cuts the building's corner (8 Nov, user chose this over square Court corners).** Court's
+  wings meet on a diagonal, so a notch in one wing left the neighbouring wing's half of the corner
+  standing: the "kinked corner" in the demo. Notch has a new option, Cut: `building` (the default
+  for new placements) takes the same bite out of every mass at that corner from the same level up,
+  leaving locked masses and naming them; `mass` cuts the selected mass only. Placements saved
+  before carry no Cut and keep the old behaviour (verbs 0.3).
+
+## D25. Evaluation reopened: heatmaps on the floors, then windows, facades and the envelope (8 Nov 2026, user)
+After the demo the user said Evaluate "feels like a gimmick": the numbers are real physics, but
+nothing on the page but the massing can change them. The user asked for, and chose (8 Nov):
+- **Heatmaps like their reference image**, as the default everywhere: ten bands from navy to cream
+  (colours read off the image, `web/src/bands.ts`), banded so a colour can be matched to the legend;
+  a stepped legend with the low and high values at its ends. The Evaluate view is the model cut
+  open: white slabs, glass walls, no roof, each room's floor coloured; a slider cuts the building at
+  a storey. Daylight is drawn point by point: each point's share of daytime hours (8:00 to 18:00)
+  with 300 lux or more, on the 0.6 m grid the study already computed. Energy and comfort have one
+  number per room, so the room's floor takes one colour. The year map on the Climate tab uses the
+  same bands; its grey "comfortable" band is gone (the note gives the range instead).
+- **Rooms side by side along every wall** (up to 1,200 rooms; above that they are spaced out and
+  stand for their share), so the floors show the whole perimeter, not samples. Each room's grid is
+  spread across its share of the wall (3.6 to 7.2 m). In a narrow wing the rooms from opposite
+  walls overlap in the middle; the view shows the better-lit of the two there. A 6-storey court on
+  Ashford Street: 648 rooms, about 5 s for the deferred study (was 144 rooms, about 1.7 s); the
+  daylight sum was regrouped so it does not repeat work per room (performance 0.4, daylight 0.3).
+- **Next, in this order:** wall-to-window ratio per facing (one value, or N, E, S, W) and four
+  window layouts (punched, ribbon, floor-to-ceiling, paired), each with its own Radiance room
+  tables; four facade systems (rainscreen, curtain wall, masonry cavity, precast concrete) with
+  generic build-ups and section drawings from `research/Facades`; envelope physics from the user's
+  own Polimi course (ABECE: ISO 6946, ISO 10077-1, ISO 12631 / EN 13947, ISO 13788 surface
+  condensation, their THERM values), feeding U-values and g-values back into energy, daylight and
+  comfort. Physics shortcuts only for now: no trained model, no EnergyPlus or Radiance runs in the
+  app. Both US (ASHRAE 55, IECC, LM-83) and European (EN 17037, ISO 17772 / EN 16798) standards;
+  the user will pick the region's own later.

@@ -9,7 +9,8 @@ import { CheckRow, Chip, FindingCard, MetricRow, Seg, SidePanel } from '../ui'
 import { ClimateCard } from './ClimateCard'
 import { ClimateBoard } from './ClimateCharts'
 import { Empty } from './RulesPage'
-import { rampColour, RoomsView, type RoomScale } from './RoomsView'
+import { BANDS, band, inkOn } from '../bands'
+import { BandLegend, RoomsView, type RoomScale } from './RoomsView'
 
 type Tab = 'climate' | 'sun' | 'daylight' | 'energy' | 'comfort' | 'facade' | 'structure'
 const TABS: Tab[] = ['climate', 'sun', 'daylight', 'energy', 'comfort', 'facade', 'structure']
@@ -18,11 +19,13 @@ const FACADE_RULES = ['R1-south-overhang', 'R2-east-west-screens', 'R6-trombe-wa
 const FACINGS = ['N', 'E', 'S', 'W']
 const pct = (v: number) => `${Math.round(v * 100)}%`
 
-const SCALES: Record<'sda' | 'heat' | 'cool' | 'over', RoomScale> = {
-  sda: { value: (r) => r.sda, lo: 0, hi: 0.9, ramp: 'blue', label: (r) => `${pct(r.sda)} of the floor is daylit. Sees ${pct(r.sky)} of the sky.` },
-  heat: { value: (r) => r.heat, lo: 10, hi: 70, ramp: 'orange', label: (r) => `Heating ${r.heat.toFixed(0)} kWh/m² a year.` },
-  cool: { value: (r) => r.cool, lo: 5, hi: 40, ramp: 'blue', label: (r) => `Cooling ${r.cool.toFixed(0)} kWh/m² a year.` },
-  over: { value: (r) => r.over, lo: 0, hi: 800, ramp: 'orange', label: (r) => `${r.over} h a year over the comfort limit, no cooling.` },
+const SCALES: Record<'da' | 'sda' | 'heat' | 'cool' | 'over', RoomScale> = {
+  // The floor view: each point's share of daytime hours (8:00 to 18:00) with at least 300 lux.
+  da: { value: (r) => r.sda, points: (r) => r.pts, lo: 0, hi: 1, title: 'Daylight: share of daytime hours with 300 lux or more', label: (r) => `${pct(r.sda)} of the floor is daylit. Sees ${pct(r.sky)} of the sky.` },
+  sda: { value: (r) => r.sda, lo: 0, hi: 1, title: 'Share of floor daylit', label: (r) => `${pct(r.sda)} of the floor is daylit. Sees ${pct(r.sky)} of the sky.` },
+  heat: { value: (r) => r.heat, lo: 0, hi: 70, title: 'Heating a year, per m² of room', label: (r) => `Heating ${r.heat.toFixed(0)} kWh/m² a year.` },
+  cool: { value: (r) => r.cool, lo: 0, hi: 40, title: 'Cooling a year, per m² of room', label: (r) => `Cooling ${r.cool.toFixed(0)} kWh/m² a year.` },
+  over: { value: (r) => r.over, lo: 0, hi: 800, title: 'Hours a year over the comfort limit, no cooling', label: (r) => `${r.over} h a year over the comfort limit, no cooling.` },
 }
 
 /** Storey by facing, numbers on top of the same colours as the 3D view: the table twin of the picture. */
@@ -49,9 +52,7 @@ function StoreyTable({ rooms, scale, show }: { rooms: RoomResult[]; scale: RoomS
             {r.cells.map((v, i) => {
               if (v === null) return <td key={i} className="dim">–</td>
               const f = (v - scale.lo) / Math.max(1e-6, scale.hi - scale.lo)
-              const [a, b, c] = rampColour(scale.ramp, f)
-              const ink = f > 0.45 ? '#ffffff' : '#16161a'
-              return <td key={i} style={{ background: `rgb(${a * 255},${b * 255},${c * 255})`, color: ink }}>{show(v)}</td>
+              return <td key={i} style={{ background: BANDS[band(f)], color: inkOn(f) }}>{show(v)}</td>
             })}
           </tr>
         ))}
@@ -61,12 +62,11 @@ function StoreyTable({ rooms, scale, show }: { rooms: RoomResult[]; scale: RoomS
 }
 
 function ScaleNote({ scale, unit }: { scale: RoomScale; unit: (v: number) => string }) {
-  const stops = [0, 0.25, 0.5, 0.75, 1]
   return (
-    <div className="canvas-note legend">
-      {stops.map((f) => { const [a, b, c] = rampColour(scale.ramp, f); return <span key={f}><i style={{ background: `rgb(${a * 255},${b * 255},${c * 255})` }} />{unit(scale.lo + f * (scale.hi - scale.lo))}</span> })}
-      <span>Drag or right-drag to turn, Shift+drag or middle-drag to pan, wheel to zoom.</span>
-    </div>
+    <>
+      <BandLegend scale={scale} unit={unit} />
+      <div className="canvas-note">Drag or right-drag to turn, Shift+drag or middle-drag to pan, wheel to zoom.</div>
+    </>
   )
 }
 
@@ -110,7 +110,7 @@ export function EvaluatePage({ s }: { s: Study }) {
   const perfFailed = perf?.exec_state === 'error'
   const perfMissing = perfFailed ? <p className="warn">This study did not run: {perf?.error}. Its numbers are missing, not zero.</p> : null
   const roomTab = tab === 'daylight' || tab === 'energy' || tab === 'comfort'
-  const scale = tab === 'daylight' ? SCALES.sda : tab === 'energy' ? (load === 'heat' ? SCALES.heat : SCALES.cool) : SCALES.over
+  const scale = tab === 'daylight' ? SCALES.da : tab === 'energy' ? (load === 'heat' ? SCALES.heat : SCALES.cool) : SCALES.over
   const show = tab === 'daylight' ? pct : (x: number) => x.toFixed(0)
   const unit = tab === 'daylight' ? pct : tab === 'comfort' ? (x: number) => `${x.toFixed(0)} h` : (x: number) => `${x.toFixed(0)} kWh/m²`
   const byFacing = (prefix: string, label: string, u: string, key = (f: string) => `${prefix}_${f}`) => (
