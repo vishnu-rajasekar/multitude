@@ -25,7 +25,7 @@ from shapely.geometry import Polygon, box
 from .contracts import Mass
 from .geometry import polygons, to_polygon, to_rings
 
-VERBS_VERSION = "verbs/0.2.0"
+VERBS_VERSION = "verbs/0.3.0"  # 0.3: Notch cuts the building corner across wings
 DIRS = {"N": (0, 1), "E": (1, 0), "S": (0, -1), "W": (-1, 0)}
 MIN_AREA = 4.0
 
@@ -86,6 +86,7 @@ CATALOGUE = [
             "width": (6.0, "m"),
             "depth": (6.0, "m"),
             "storeys": (0, "0 = full height"),
+            "cut": ("building", "building: every mass at that corner; mass: the selected only"),
         },
         "Cut a rectangular bite out of one corner.",
     ),
@@ -321,8 +322,17 @@ def apply(
             x = (x1 - w, x1 + 1) if "E" in corner else (x0 - 1, x0 + w)
             y = (y1 - d, y1 + 1) if "N" in corner else (y0 - 1, y0 + d)
             cutter = box(x[0], y[0], x[1], y[1])
-            out += _split_vertical(m, poly, poly.difference(cutter), int(p["storeys"]), ftf, tag)
+            k = int(p["storeys"])
+            out += _split_vertical(m, poly, poly.difference(cutter), k, ftf, tag)
             notes.append(f"{m.id}: notched {w:g} x {d:g} m at the {corner} corner")
+            # A corner of the building is usually shared: Court's wings meet on a diagonal, so
+            # cutting one wing alone leaves the other wing's half of the corner standing. With
+            # cut=building the bite goes through every mass there, from the same level up.
+            # Placements saved before this option have no "cut": they cut the selected mass only.
+            if params.get("cut", "mass") == "building":
+                z_cut = m.base_m + (m.floors - (k if 0 < k < m.floors else m.floors)) * ftf
+                keep, cut_notes = _cut_neighbours(keep, cutter, z_cut, ftf, tag)
+                notes += cut_notes
         elif verb == "carve":
             k = int(p["storeys"])
             band = _band(poly, p["side"], float(p["depth"]))
@@ -380,6 +390,27 @@ def apply(
                 f"{m.id}: {n} in a row to the {p['direction']}, {float(p['gap']):g} m apart"
             )
     return _unique_ids(keep, out), "; ".join(notes) + "."
+
+
+def _cut_neighbours(
+    keep: list[Mass], cutter: Polygon, z_cut: float, ftf: float, tag: str
+) -> tuple[list[Mass], list[str]]:
+    """Take `cutter` out of every other mass it reaches, from height z_cut up."""
+    out, notes = [], []
+    for n in keep:
+        poly = to_polygon(n.footprint)
+        top = n.base_m + n.height_m
+        if n.solid is not None or top <= z_cut + 1e-6 or poly.intersection(cutter).area < 0.01:
+            out.append(n)
+            continue
+        if n.locked:
+            out.append(n)
+            notes.append(f"{n.id} is locked, so its part of the corner stays")
+            continue
+        below = max(0, round((z_cut - n.base_m) / ftf))
+        out += _split_vertical(n, poly, poly.difference(cutter), n.floors - below, ftf, tag)
+        notes.append(f"{n.id}: its part of the corner cut too")
+    return out, notes
 
 
 def _unique_ids(keep: list[Mass], new: list[Mass]) -> list[Mass]:
