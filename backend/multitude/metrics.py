@@ -26,7 +26,8 @@ from shapely.ops import unary_union
 from .contracts import Brief, Check, DesignOption, Metric, StudyRun, ZoningAnalysis
 from .geometry import facing_of, mass_depth, polygons, same_footprint, to_polygon, union_touching
 
-ADAPTER_VERSION = "metrics/0.16.0"  # 0.16: sloped masses by storey, exact lot and envelope
+ADAPTER_VERSION = "metrics/0.17.0"  # 0.17: storey plates of sloped masses simplified to 1 cm
+PLATE_TOL = 0.01  # metres
 
 
 def storey_option(option: DesignOption) -> DesignOption:
@@ -44,6 +45,9 @@ def storey_option(option: DesignOption) -> DesignOption:
             out.append(m)
             continue
         for k, (plate, z0, z1) in enumerate(storey_plates(m)):
+            # A slice of a curved mesh has a point every few centimetres; within 1 cm the same
+            # plate needs a handful, and the checks that walk its edges run many times faster.
+            plate = plate.simplify(PLATE_TOL)
             for i, p in enumerate(polygons(plate)):
                 out.append(m.model_copy(update={
                     "id": f"{m.id}#{k}.{i}", "footprint": to_rings(p), "base_m": z0, "floors": 1,

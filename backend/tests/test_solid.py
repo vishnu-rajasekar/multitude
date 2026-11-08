@@ -194,3 +194,15 @@ def test_array_makes_a_grid_of_copies_in_one_edit():
     assert to_polygon(out["m.r2.1.0"].footprint).bounds[:2] == pytest.approx((60.0, 20.0))
     up = play(edit("array", nx=1, ny=1, nz=3, sz=18))
     assert sorted(m.base_m for m in up.values()) == [0.0, 18.0, 36.0]
+
+
+def test_storey_plates_are_simplified_to_a_centimetre_for_measuring():
+    # A slice of a curved mesh has a point every few centimetres; the checks that walk its edges
+    # were three times slower for it (Nov 8: a move with a twisted and a bent mass took 0.75 s).
+    m = play(edit("twist", a=[10, 6, 0], b=[10, 6, 18], angle=70))["m"]
+    exact = [p for p, _, _ in S.storey_plates(m)]
+    measured = storey_option(option([m])).masses
+    assert len(measured) == len(exact)
+    for p, q in zip(exact, measured, strict=True):
+        assert len(q.footprint[0]) < len(p.exterior.coords)
+        assert to_polygon(q.footprint).area == pytest.approx(p.area, rel=5e-4)

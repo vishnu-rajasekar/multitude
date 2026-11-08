@@ -1,25 +1,37 @@
-# The demo recording
+# The demo video
 
-`multitude-demo.mp4`: about 2 minutes, 1600 x 960, captions in the picture, no sound. It drives the real
-app on 1090 Ashford Street. To record it again after a change:
+`multitude-demo.mp4`: about 85 seconds, 1920 x 1080, 30 fps, captions in the picture, no sound.
+`poster.png` is one frame of it. `embed.html` is the snippet for a website.
+
+It is the real app on 1090 Ashford Street, driven by `scripts/record_demo.py`, then edited in code:
+waits for the server are cut out, the camera eases in to the part that matters, and each shot has a
+short caption. Nothing is faked; only the waiting is removed. Say so if asked.
+
+Shots, in order: the city map of vacant lots; the zoning limits with their sections, and the
+affordable housing bonus; the brief; a recipe filling the envelope; recipes changing live; a rule
+broken and repaired; an operative verb typed as a command; edits replaying on a new recipe;
+climate, daylight and energy; the comparison; modelling as in Rhino (a closed polyline, ExtrudeCrv,
+Twist, Box, Bend).
+
+## Make it again
 
 ```sh
-uv run uvicorn multitude.api:app --port 8000     # in another terminal
-uv run playwright install ffmpeg                 # once
-uv run --with imageio-ffmpeg python scripts/record_demo.py
+uv run --with pillow --with imageio-ffmpeg python scripts/record_demo.py          # about 8 minutes
+uv run --with pillow --with imageio-ffmpeg python scripts/record_demo.py render   # edit only
 ```
+
+It starts its own server on a throwaway project folder, so your projects are not touched. It needs
+Chrome; on a Mac, headless Chrome draws with the GPU at about 30 frames a second. The captured
+frames go to a temporary folder (`DEMO_WORK` to choose another), so `render` alone can change the
+edit (captions, timing, camera) without driving the app again. Shots and captions are in `script()`;
+the look is in `render()`.
 
 ## On a website
 
-Copy `multitude-demo.mp4` and `poster.png` next to your page and paste `embed.html`. Plays in every
+Copy `multitude-demo.mp4` and `poster.png` next to your page and paste `embed.html`. It plays in every
 current browser. No autoplay, so visitors choose to start it.
 
 ## In a PDF
 
 Place `poster.png` as the image and link it to the video's web address. Do not embed the video in the
-file: PDF video plays in Adobe Acrobat at best, and shows nothing in browsers and Preview, which is how
-most people will open an application. A link needs the video online first, for example on your website
-or an unlisted video page.
-
-Good to know: this is a scripted walk, so it moves evenly and shows no hesitation. Say so if asked. A
-recording of your own hands, following `docs/DEMO.md`, would show the viewport's feel better.
+file: PDF video plays in Adobe Acrobat at best, and shows nothing in browsers and Preview.
