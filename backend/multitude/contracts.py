@@ -54,6 +54,24 @@ class Declared(BaseModel):
     verified: bool = False
 
 
+class Glazing(BaseModel):
+    """Windows on the outside walls, for the daylight, energy and comfort study (windows.py).
+    `wwr` is glass opening over the facade, one storey high; a facing in `wwr_by_facing` (N, E,
+    S, W) takes its own value instead."""
+
+    layout: Literal["punched", "ribbon", "floor_to_ceiling", "paired"] = "punched"
+    wwr: float = Field(0.4, ge=0.15, le=0.9)
+    wwr_by_facing: dict[Literal["N", "E", "S", "W"], float] = {}
+
+    @field_validator("wwr_by_facing")
+    @classmethod
+    def _ratios(cls, v):
+        for f, x in v.items():
+            if not 0.15 <= x <= 0.9:
+                raise ValueError(f"wwr for {f} must be from 0.15 to 0.9")
+        return v
+
+
 class Brief(BaseModel):
     """Programme and planning assumptions. Everything here is declared, not computed."""
 
@@ -99,6 +117,8 @@ class Brief(BaseModel):
     min_bar_spacing_ratio: Declared = Declared(
         value=1.0, unit="gap / height", source="Designer assumption for daylight between bars"
     )
+    # Read only by the room study (daylight, energy, comfort); the same for every option.
+    glazing: Glazing = Glazing()
 
     @model_validator(mode="after")
     def _physical(self):

@@ -32,12 +32,26 @@ from shapely.geometry import Point
 
 from .data.nyc import ROOT
 from .geometry import polygons
+from .windows import bracket
 
 DATA = ROOT / "data" / "climate"
 SKY_PATH = DATA / "sky_jfk_mf1.npz"
 SOLAR_SKY_PATH = DATA / "sky_solar_jfk_mf1.npz"
-ROOM_TABLE_PATH = DATA / "room_table_v1.npz"
-ADAPTER_VERSION = "daylight/0.3.0"  # 0.3: values per point on the floor
+TABLES_DIR = DATA / "room_tables_v2"
+DEFAULT_LAYOUT = "punched"
+DEFAULT_WWR = 0.4
+
+
+def tables_path(layout: str):
+    """The room tables for one window layout, every WWR step and facing (windows.LEVELS)."""
+    return TABLES_DIR / f"{layout}.npz"
+
+
+def level_key(wwr: float) -> str:
+    return f"w{wwr:.4f}"
+
+
+ADAPTER_VERSION = "daylight/0.4.0"  # 0.4: window layouts and WWR (windows.py)
 
 # The assumed room. A residential room with typical finishes and low-e double glazing.
 ROOM = {
@@ -262,12 +276,21 @@ def load_sky() -> np.ndarray:
     return _stored(SKY_PATH, _read_occupied_sky)
 
 
-def table_for(normal: tuple[float, float]) -> np.ndarray:
-    """The stored room table nearest to this facing: sensors x 146."""
-    tables = _stored(ROOM_TABLE_PATH, _read_tables)
+def table_for(
+    normal: tuple[float, float], layout: str = DEFAULT_LAYOUT, wwr: float = DEFAULT_WWR
+) -> np.ndarray:
+    """The stored room table nearest to this facing, for this window layout and ratio: sensors x
+    146. Between two calculated ratios the tables are blended in proportion: light through a window
+    grows close to in step with its area, and eval E12b measures what that blend costs."""
+    tables = _stored(tables_path(layout), _read_tables)
     az = math.degrees(math.atan2(normal[0], normal[1])) % 360
     n = ROOM["facings"]
-    return tables[f"f{round(az / (360 / n)) % n}"]
+    f = f"f{round(az / (360 / n)) % n}"
+    lo, hi, t = bracket(layout, wwr)
+    a = tables[f"{level_key(lo)}/{f}"]
+    if t <= 0.0:
+        return a
+    return (1.0 - t) * a + t * tables[f"{level_key(hi)}/{f}"]
 
 
 def _occupied() -> np.ndarray:

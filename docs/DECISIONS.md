@@ -301,3 +301,24 @@ nothing on the page but the massing can change them. The user asked for, and cho
   comfort. Physics shortcuts only for now: no trained model, no EnergyPlus or Radiance runs in the
   app. Both US (ASHRAE 55, IECC, LM-83) and European (EN 17037, ISO 17772 / EN 16798) standards;
   the user will pick the region's own later.
+
+**Windows (8 Nov, step 3).** The brief now holds the glazing for the room study: a layout
+(punched, ribbon, floor to ceiling, paired; `windows.py` turns a ratio into window rectangles)
+and a wall-to-window ratio, one value or one per facing (N, E, S, W). WWR is glass opening over
+the room's width times a 3 m storey; each layout holds 15% up to what fits (punched 80%, ribbon
+and floor to ceiling 90%, paired 67.5%). Every option is studied with the same windows, like the
+structural system. The default is punched at 40% (the old assumed window was punched at 37%).
+- **Daylight tables per layout.** Radiance tables for each layout at steps of 15% (and its
+  maximum), 24 facings each: 552 runs, about 9 minutes, now at four times the old rays
+  (`-ad 16384 -lw 5e-5`), 4.8 MB in `data/climate/room_tables_v2/`. Between steps the tables
+  are blended by area. Eval E12b, threshold set first: the blend may cost at most 1 point of
+  daylight autonomy over Radiance's own noise. Measured: 1.3 to 1.9 points against noise of 1.7;
+  at 40% the blend is unbiased (within 0.3 points either way).
+- **Fast vs strict Radiance (E12) moved from 4.9 to 6.8 points on the worst lot** (limit 7, set
+  before; 4.9 on average over 191 rooms, same verdict for 90%). The fast method has always read
+  high; about 1 point of the change is the more precise tables, the rest the larger default
+  window. It passes, with little room: the next thing to look at is how the fast method counts
+  light reflected off neighbours.
+- **Energy** takes each room's glass area from its layout and ratio (energy 0.3).
+- **The 3D view** draws each room's wall solid with its windows cut out, so the layout and ratio
+  can be seen on the model.

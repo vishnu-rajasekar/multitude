@@ -36,25 +36,35 @@ from shapely.geometry.polygon import orient
 from multitude.contracts import Brief, DesignParams
 from multitude.daylight import (
     ADAPTER_VERSION,
+    DEFAULT_LAYOUT,
+    DEFAULT_WWR,
     OCCUPIED_IDX,
     ROOM,
-    ROOM_TABLE_PATH,
     SKY_PATH,
     SOLAR_SKY_PATH,
     SkyScene,
     annual_lux,
+    level_key,
+    load_sky,
+    point_shares,
     room_sensors,
     sda,
+    sky_with_walls,
     table_for,
+    tables_path,
 )
 from multitude.geometry import polygons, to_polygon
 from multitude.grammar import generate
 from multitude.performance import reference_fingerprint
 from multitude.sites import context_buildings, site_polygon
+from multitude.windows import LAYOUTS, LEVELS, windows
 
 ROOT = Path(__file__).resolve().parents[1]
 RADIANCE = ROOT / ".tools" / "rad" / "radiance"
 AB = ["-ab", "5", "-ad", "4096", "-lw", "2e-4", "-ss", "0"]
+# The stored room tables are made once, so they can afford four times the rays: less noise in every
+# answer the app gives, and a fair blend between WWR steps (eval E12b).
+TABLE_AB = ["-ab", "5", "-ad", "16384", "-lw", "5e-5", "-ss", "0"]
 DEFAULT_LOTS = ["3044460100"]
 
 
@@ -133,36 +143,40 @@ def prism(scene: Scene, ring, z0, z1, mat, holes=None) -> None:
     scene.add(mat, [(x, y, z) for x, y in c[:-1]])
 
 
-def add_room(scene: Scene, a, d, n, s0, z0) -> tuple[float, float, float, float]:
-    """A room behind wall point a + d*s0, with inward normal -n. Returns the window in wall
-    coordinates (s from, s to, z from, z to)."""
+def add_room(scene: Scene, a, d, n, s0, z0, wins=None) -> list[tuple[float, float, float, float]]:
+    """A room behind wall point a + d*s0, with inward normal -n, and its windows (room coordinates,
+    windows.py; the old assumed window if none given). Returns the windows in wall coordinates
+    (s from, s to, z from, z to), for cutting the outside wall."""
     w, dp, h = ROOM["width_m"], ROOM["depth_m"], ROOM["height_m"]
     t = ROOM["wall_m"]
     p = lambda s, q: (a[0] + d[0] * (s0 + s) - n[0] * q, a[1] + d[1] * (s0 + s) - n[1] * q)  # noqa: E731
     fl, ce = z0, z0 + h
-    # The window is a band centred on the wall, sized to the room's window share.
-    win_w, sill, head = ROOM["window_w_m"], ROOM["sill_m"], ROOM["head_m"]
-    w0 = (w - win_w) / 2
-    w1 = w0 + win_w
-    z_s, z_h = z0 + sill, z0 + head
+    if wins is None:
+        w0 = (w - ROOM["window_w_m"]) / 2
+        wins = [(w0, w0 + ROOM["window_w_m"], ROOM["sill_m"], ROOM["head_m"])]
     q0, q1 = t, t + dp
     scene.add("floor_mat", [(*p(0, q0), fl), (*p(w, q0), fl), (*p(w, q1), fl), (*p(0, q1), fl)])
     scene.add("ceil_mat", [(*p(0, q0), ce), (*p(0, q1), ce), (*p(w, q1), ce), (*p(w, q0), ce)])
     scene.rect("wall_mat", p(0, q1), p(w, q1), fl, ce)
     scene.rect("wall_mat", p(0, q0), p(0, q1), fl, ce)
     scene.rect("wall_mat", p(w, q0), p(w, q1), fl, ce)
-    # Inside face of the window wall, in pieces around the window.
-    scene.rect("wall_mat", p(0, q0), p(w0, q0), fl, ce)
-    scene.rect("wall_mat", p(w1, q0), p(w, q0), fl, ce)
-    scene.rect("wall_mat", p(w0, q0), p(w1, q0), fl, z_s)
-    scene.rect("wall_mat", p(w0, q0), p(w1, q0), z_h, ce)
-    # Reveal: the thickness of the wall around the window.
-    scene.rect("wall_mat", p(w0, 0), p(w0, q0), z_s, z_h)
-    scene.rect("wall_mat", p(w1, 0), p(w1, q0), z_s, z_h)
-    scene.add("wall_mat", [(*p(w0, 0), z_s), (*p(w1, 0), z_s), (*p(w1, q0), z_s), (*p(w0, q0), z_s)])
-    scene.add("wall_mat", [(*p(w0, 0), z_h), (*p(w1, 0), z_h), (*p(w1, q0), z_h), (*p(w0, q0), z_h)])
-    scene.rect("glass_mat", p(w0, q0), p(w1, q0), z_s, z_h)
-    return (s0 + w0, s0 + w1, z_s, z_h)
+    # Inside face of the window wall, in pieces around the windows.
+    ss = sorted({0.0, w, *[x for o in wins for x in o[:2]]})
+    zs = sorted({0.0, h, *[x for o in wins for x in o[2:]]})
+    for sa, sb in zip(ss[:-1], ss[1:], strict=True):
+        for za, zb in zip(zs[:-1], zs[1:], strict=True):
+            if not any(o[0] <= sa + 1e-6 and sb <= o[1] + 1e-6 and o[2] <= za + 1e-6
+                       and zb <= o[3] + 1e-6 for o in wins):
+                scene.rect("wall_mat", p(sa, q0), p(sb, q0), z0 + za, z0 + zb)
+    for ws0, ws1, zs0, zs1 in wins:
+        z_s, z_h = z0 + zs0, z0 + zs1
+        # Reveal: the thickness of the wall around the window.
+        scene.rect("wall_mat", p(ws0, 0), p(ws0, q0), z_s, z_h)
+        scene.rect("wall_mat", p(ws1, 0), p(ws1, q0), z_s, z_h)
+        scene.add("wall_mat", [(*p(ws0, 0), z_s), (*p(ws1, 0), z_s), (*p(ws1, q0), z_s), (*p(ws0, q0), z_s)])
+        scene.add("wall_mat", [(*p(ws0, 0), z_h), (*p(ws1, 0), z_h), (*p(ws1, q0), z_h), (*p(ws0, q0), z_h)])
+        scene.rect("glass_mat", p(ws0, q0), p(ws1, q0), z_s, z_h)
+    return [(s0 + ws0, s0 + ws1, z0 + zs0, z0 + zs1) for ws0, ws1, zs0, zs1 in wins]
 
 
 def pick_rooms(option, n: int, seed: int, context=()) -> list[dict]:
@@ -243,29 +257,48 @@ def rfluxmtx(scene_text: str, sensors: np.ndarray, sky: str = SKY, ab=AB, cols: 
         return read_matrix(td / "dc.mtx", len(sensors), cols), el
 
 
-def build_tables() -> dict:
-    """The one-off step: a lone room in open ground, one per facing, written to the data folder."""
+def build_tables(wins=None, label: str = "") -> dict:
+    """A lone room in open ground with these windows, one table per facing."""
     w = ROOM["width_m"]
     out = {}
-    t0 = time.perf_counter()
     for k, angle in enumerate(np.arange(0, 360, 360 / ROOM["facings"])):
         th = math.radians(float(angle))
         nrm = (math.sin(th), math.cos(th))  # outward normal, angle from north clockwise
-        d = (nrm[1], -nrm[0])  # along the wall, for a CCW plan with outward normal n
+        d = (nrm[1], -nrm[0])  # along the wall (the opposite way to a CCW plan's edges)
         a = (-d[0] * 30.0, -d[1] * 30.0)
         scene = Scene()
         ground(scene)
-        win = add_room(scene, a, d, nrm, 30.0 - w / 2, 3.0)
+        win = add_room(scene, a, d, nrm, 30.0 - w / 2, 3.0, wins)
         b = (a[0] + d[0] * 60, a[1] + d[1] * 60)
         # A wall of the same face as a real building, so the window has a reveal and shades itself.
-        prism_holes(scene, a, b, 0.0, 12.0, [win])
+        prism_holes(scene, a, b, 0.0, 12.0, win)
         sens = room_sensors(a, d, nrm, 30.0 - w / 2, 3.0)
-        dc, _ = rfluxmtx(scene.text(), sens)
+        dc, _ = rfluxmtx(scene.text(), sens, ab=TABLE_AB)
         out[f"f{k}"] = dc.astype(np.float32)
-        print(f"  table {k + 1}/{ROOM['facings']} facing {angle:.0f}", flush=True)
-    ROOM_TABLE_PATH.parent.mkdir(parents=True, exist_ok=True)
-    np.savez_compressed(ROOM_TABLE_PATH, **out)
-    return {"seconds": time.perf_counter() - t0, "facings": ROOM["facings"]}
+        print(f"  {label} table {k + 1}/{ROOM['facings']} facing {angle:.0f}", flush=True)
+    return out
+
+
+def build_all_tables(only: str | None = None) -> dict:
+    """The one-off step: tables for every window layout at every WWR step (windows.LEVELS), one file
+    per layout. Steps already in a file are kept, so an interrupted run carries on where it stopped."""
+    t0 = time.perf_counter()
+    done = 0
+    for layout in LAYOUTS:
+        if only and layout != only:
+            continue
+        path = tables_path(layout)
+        have = dict(np.load(path)) if path.exists() else {}
+        for wwr in LEVELS[layout]:
+            key = level_key(wwr)
+            if f"{key}/f0" in have and f"{key}/f{ROOM['facings'] - 1}" in have:
+                continue
+            for f, m in build_tables(windows(layout, wwr), f"{layout} {wwr:.0%}").items():
+                have[f"{key}/{f}"] = m
+            path.parent.mkdir(parents=True, exist_ok=True)
+            np.savez_compressed(path, **have)
+            done += 1
+    return {"seconds": time.perf_counter() - t0, "steps_built": done, "facings": ROOM["facings"]}
 
 
 def prism_holes(scene: Scene, a, b, z0, z1, wins) -> None:
@@ -336,12 +369,13 @@ def run_lot(bbl: str, n_rooms: int, seed: int, params: dict, strong=None) -> dic
             ring = [(x - ox, y - oy) for x, y in orient(pp, 1.0).exterior.coords]
             prism(scene, ring, 0.0, h, "context_mat")
     holes_by_mass: dict = {}
+    wins = windows(DEFAULT_LAYOUT, DEFAULT_WWR)
     sensors = []
     masks_at = []
     for r in rooms:
         a = (r["a"][0] - ox, r["a"][1] - oy)
-        win = add_room(scene, a, r["d"], r["n"], r["s0"], r["z0"])
-        holes_by_mass.setdefault(r["mass"], {}).setdefault(r["wall"], []).append(win)
+        win = add_room(scene, a, r["d"], r["n"], r["s0"], r["z0"], wins)
+        holes_by_mass.setdefault(r["mass"], {}).setdefault(r["wall"], []).extend(win)
         sensors.append(room_sensors(a, r["d"], r["n"], r["s0"], r["z0"]))
         masks_at.append((a, r))
     for mi, m in enumerate(option.masses):
@@ -415,6 +449,44 @@ def _centre(r) -> tuple[float, float, float]:
             r["z0"] + (ROOM["sill_m"] + ROOM["head_m"]) / 2)
 
 
+BLEND_CASES = [("punched", 2.4 * 1.65 / 10.8), ("ribbon", 0.52), ("floor_to_ceiling", 0.37),
+               ("paired", 0.375), ("punched", 0.675)]
+
+
+def blend_check() -> dict:
+    """What blending tables between WWR steps costs: Radiance tables made directly at ratios
+    between steps against the blend, on daylight autonomy at each point, for every eighth facing
+    with an open sky and with half the sky blocked. Two direct runs of one window give the
+    noise of Radiance itself at these settings, for scale."""
+    sky = load_sky()
+    walls = sky_with_walls(sky)
+    rng = np.random.default_rng(1)
+    half = (rng.random(146) > 0.5).astype(float)
+    half[0] = 1.0
+    facings = range(0, ROOM["facings"], 3)
+
+    def da(t, m):
+        return point_shares(annual_lux(t, m, sky, walls))
+
+    cases = []
+    for layout, wwr in BLEND_CASES:
+        direct = build_tables(windows(layout, wwr), f"blend {layout} {wwr:.0%}")
+        errs = []
+        for k in facings:
+            th = math.radians(k * 360 / ROOM["facings"])
+            blend = table_for((math.sin(th), math.cos(th)), layout, wwr)
+            for m in (np.ones(146), half):
+                errs.append(float(np.abs(da(direct[f"f{k}"], m) - da(blend, m)).mean()))
+        cases.append({"layout": layout, "wwr": round(wwr, 4), "mean_abs_da": float(np.mean(errs)),
+                      "worst_abs_da": float(np.max(errs))})
+    layout, wwr = BLEND_CASES[0]
+    a = build_tables(windows(layout, wwr), "noise run 1")
+    b = build_tables(windows(layout, wwr), "noise run 2")
+    noise = [float(np.abs(da(a[f"f{k}"], m) - da(b[f"f{k}"], m)).mean())
+             for k in facings for m in (np.ones(146), half)]
+    return {"cases": cases, "radiance_noise_mean_abs_da": float(np.mean(noise))}
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--rooms", type=int, default=40)
@@ -428,12 +500,14 @@ def main() -> None:
     if shutil.which("rfluxmtx", path=env()["PATH"]) is None:
         sys.exit("rfluxmtx not runnable")
     prep = {}
-    if a.tables or not SKY_PATH.exists() or not ROOM_TABLE_PATH.exists():
+    if a.tables or not SKY_PATH.exists() or not tables_path(DEFAULT_LAYOUT).exists():
         print("building sky and room tables")
         prep["sky"] = build_sky()
-        prep["tables"] = build_tables()
+        prep["tables"] = build_all_tables()
     strong = strong_sky_matrix() if a.strong else None
-    out = {"adapter_version": ADAPTER_VERSION, "fingerprint": reference_fingerprint("daylight"), "preparation": prep, "ambient": AB, "strong_ambient": STRONG_AB, "room": ROOM, "lots": []}
+    blend = blend_check()
+    print("blend", blend, flush=True)
+    out = {"adapter_version": ADAPTER_VERSION, "fingerprint": reference_fingerprint("daylight"), "preparation": prep, "ambient": AB, "strong_ambient": STRONG_AB, "room": ROOM, "blend": blend, "lots": []}
     for bbl in a.lots.split(","):
         for params in ({"family": "court", "floors": 5, "depth_m": 10},
                        {"family": "bars", "floors": 6}):

@@ -84,6 +84,8 @@ export interface RoomResult {
   sda: number; sky: number; heat: number; cool: number; over: number
   /** Width of wall the room stands for (rooms tile the wall side by side). */
   w?: number
+  /** Wall-to-window ratio of this room's wall (from the brief's glazing and the room's facing). */
+  wwr?: number
   /** Daylight autonomy at each point of the floor grid: rows from the window inward, along (dx, dy). */
   pts?: number[][]
 }
