@@ -80,13 +80,13 @@ Only what each window can see changes between options, and that is plain geometr
 
 | Per room, on a 2019 Intel laptop | Time | Mean error against strict Radiance |
 |---|---|---|
-| Stored room table, sky mask, year sky | 0.014 s | 3.5 points of daylit floor |
+| Stored room table, sky mask, year sky | 0.016 s | 2.5 points of daylit floor |
 | Same, ignoring the neighbours | 0.014 s | 14.1 points |
-| Radiance, ordinary settings | 0.18 s | 2.0 points |
+| Radiance, ordinary settings | 0.18 s | 2.3 points |
 | Radiance, strict settings | 0.77 s | reference |
 
 On 191 rooms across three lots, it gave the same verdict on the 55% daylit floor test as strict
-Radiance for 93% of rooms, though only 81% on the lot with the fewest rooms, where many sit close to the
+Radiance for 93% of rooms, though only 77% on the lot with the fewest rooms, where many sit close to the
 line. Energy uses the same sky masks in an ISO 13790 hourly room model, about 35 times faster per room
 than EnergyPlus. On eight test rooms the total error was 2% for heating, 5% for cooling and 9% for
 overheating hours; the worst single room was off by 9%, 13% and 31%. Limits: one assumed room shape, no

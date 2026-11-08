@@ -318,7 +318,7 @@ structural system. The default is punched at 40% (the old assumed window was pun
   before; 4.9 on average over 191 rooms, same verdict for 90%). The fast method has always read
   high; about 1 point of the change is the more precise tables, the rest the larger default
   window. It passes, with little room: the next thing to look at is how the fast method counts
-  light reflected off neighbours.
+  light reflected off neighbours. *Done the same day, see "Light off the street" below: 3.6.*
 - **Energy** takes each room's glass area from its layout and ratio (energy 0.3).
 - **The 3D view** draws each room's wall solid with its windows cut out, so the layout and ratio
   can be seen on the model.
@@ -360,3 +360,33 @@ Comfort tabs have a Standard switch for which one the tables and floor colours s
   applying from 10 to 30 °C.
 - Not yet: choosing the standard from the region, and EN 17037's other parts (view out, sunlight
   exposure, glare).
+
+**Light off the street and the neighbours (8 Nov, after the user chose daylight accuracy first).**
+E12 sat at 6.7 against a limit of 7, and almost all of it was bias: the fast method read high.
+Captured strict Radiance runs of the five bench cases, then tried changes against them before
+touching the app. Two causes, both physical, no fitted constants:
+- **The tables are traced over open, sunlit ground**, so about 7% of their light comes off the
+  ground. In a street the ground in front is mostly in shade, and below the horizon a window often
+  sees the facade opposite. Each table is now traced a second time over black ground (552 runs,
+  6 minutes; the difference is stored at half precision beside each table). That part counts only
+  as far as the street sees each sky patch, from nine falling directions per window weighted by
+  the light they send through a vertical window; where a direction meets a wall first, the wall's
+  brightness stands in; a lower roof counts as ground at its height. Street points' sky is kept per
+  8 m cell, at the first real point found in it (4 m cells gave the same answers).
+- **Neighbours' walls were one grey for every window** (reflectance x half the mean sky). Now a
+  blocking wall is taken to face back at the window and is lit by the sky on that side, as open as
+  the window's own view (an even street), plus the street's reflection. A north window looks at
+  sunlit walls; a south window at walls in shade.
+- **Result (E12, limit unchanged at 7):** worst lot 3.6 (was 6.7), 2.5 on average over 191 rooms
+  (was 4.9), same 55% verdict for 93% of rooms (was 90%). Radiance at ordinary settings is 2.0 to
+  2.5 from the strict run (2.3 on average), so the fast method is now about as close as
+  Radiance's own everyday settings. The wall change alone gave 5.7 on the worst lot. The bench
+  rooms are in New York streets; open sites are covered by tests (open ground gives back the table
+  exactly), not by a Radiance comparison.
+- **Cost:** the 800-room Ashford court takes 12.7 s instead of 11.1 s (daylight 0.7, performance
+  0.8). E12b 1.8 against noise 1.7; E13 unchanged.
+- **Foton** (GPU daylight, MIT) read the same day at the user's request and added to
+  `SIMULATION_RESEARCH.md`: the best candidate for a "check precisely" run on Apple silicon or a
+  ray-tracing GPU; on this Intel Mac it would run on the CPU only. Not installed: the install was
+  not approved in the session.
+

@@ -29,16 +29,17 @@ from .daylight import (
     SKY_PATH,
     SOLAR_SKY_PATH,
     TIME_SHARE,
+    Outside,
     SkyScene,
     annual_lux,
     en17037,
     file_sha,
+    ground_for,
     load_solar_sky,
     load_union_sky,
     patch_vectors,
     point_shares,
     sda_of,
-    sky_with_walls,
     table_for,
     tables_path,
     window_sun,
@@ -49,9 +50,8 @@ from .envelope import ENVELOPE_VERSION, FRAMES, GLASSES, SYSTEMS, facade
 from .geometry import facing_of, polygons, to_polygon
 from .windows import LABELS, LAYOUTS, MAX_WWR, MIN_WWR, STOREY_M, centre_height, glass_m2
 
-ADAPTER_VERSION = (  # 0.7: both standards
-    f"performance/0.7.0+{DAYLIGHT_VERSION}+{ENERGY_VERSION}+{ENVELOPE_VERSION}"
-)
+# 0.8: light off the street and neighbours (daylight 0.7)
+ADAPTER_VERSION = f"performance/0.8.0+{DAYLIGHT_VERSION}+{ENERGY_VERSION}+{ENVELOPE_VERSION}"
 # 0.4: rooms side by side along every wall (up to this many), each with its floor's values, so the
 # floor view shows the whole perimeter; above it, rooms are spaced out and stand for their share.
 TARGET_ROOMS = 1200
@@ -249,18 +249,17 @@ def analyse(
     solids += [(to_polygon(m.footprint), m.base_m, m.base_m + m.height_m) for m in option.masses]
     scene = SkyScene(solids)
     d_room = ROOM["wall_m"] + ROOM["depth_m"]
-    kept, masks = [], []
+    kept, masks, views = [], [], []
     for r in rooms:
         r["wwr"] = wwr_for(g, r["facing"])
-        m = scene.mask(
-            (r["x"] + r["nx"] * 0.1, r["y"] + r["ny"] * 0.1,
-             r["z"] + centre_height(g.layout, r["wwr"])),
-            (r["nx"], r["ny"]),
-        )
+        at = (r["x"] + r["nx"] * 0.1, r["y"] + r["ny"] * 0.1,
+              r["z"] + centre_height(g.layout, r["wwr"]))
+        m = scene.mask(at, (r["nx"], r["ny"]))
         # No outlook: a party wall against a neighbour. No window there, so no room to assess.
         if m.max() > 0.0:
             kept.append(r)
             masks.append(m)
+            views.append(scene.ground_view(at, (r["nx"], r["ny"])))
     rooms = kept
     assessed = sum(r["wall_m2"] for r in rooms) / wall if wall else None
     if not rooms:
@@ -268,7 +267,7 @@ def analyse(
     masks = np.array(masks)
     # One sky for the hours both daylight standards count; each takes its own hours from it.
     sky_u, occ_pos, day_pos = load_union_sky()
-    sky_walls = sky_with_walls(sky_u)
+    outside = Outside(sky_u)
     # Each room's facade and windows (envelope.py), one calculation per ratio in use.
     fac = {w: facade(ev.system, ev.frame, ev.glass, g.layout, w) for w in {r["wwr"] for r in rooms}}
     per = [fac[r["wwr"]] for r in rooms]
@@ -277,10 +276,10 @@ def analyse(
     # glass, not frame.
     shares, en = [], []
     for i, (r, f) in enumerate(zip(rooms, per, strict=True)):
+        n, scale = (r["nx"], r["ny"]), np.float32(f["vt"] * f["frame_factor"] / TABLE_VT)
         lux = annual_lux(
-            table_for((r["nx"], r["ny"]), g.layout, r["wwr"])
-            * (f["vt"] * f["frame_factor"] / TABLE_VT),
-            masks[i], sky_u, sky_walls)
+            table_for(n, g.layout, r["wwr"]) * scale, masks[i], sky_u, n,
+            ground_for(n, g.layout, r["wwr"]) * scale, views[i], outside)
         shares.append(point_shares(lux[:, occ_pos]))  # IES LM-83, 8:00 to 18:00
         en.append(en17037(lux[:, day_pos]))  # EN 17037, daylight hours
     sdas = np.array([sda_of(s) for s in shares])

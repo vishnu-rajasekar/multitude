@@ -32,9 +32,12 @@ cuts the building's corner across wings; windows (four layouts, WWR per facing) 
 tables per layout (E12b); the envelope (four facade systems, frames, glass; ISO 6946, 10077-1,
 12631, 13788 with the user's ABECE values) feeding energy and daylight, with a section drawing;
 US and European standards side by side (LM-83 and EN 17037, ASHRAE 55 and EN 16798-1); the demo
-re-recorded on 1578 Lexington Avenue. E12 is at 6.7 against a limit of 7: the fast daylight reads
-high, and how it counts light off neighbours is the next thing to look at. Steps 3 to 6 of the
-verb plan wait for the user's word on order.
+re-recorded on 1578 Lexington Avenue. Then, at the user's choice, daylight accuracy: light off the
+street now counts only where the street sees the sky, and neighbours' walls are lit by what they
+face. E12 went from 6.7 to 3.6 (limit 7), 2.5 on average over 191 rooms, about as close to strict
+Radiance as Radiance's ordinary settings. Foton (GPU daylight) was read and recorded in
+`SIMULATION_RESEARCH.md`, not installed. Steps 3 to 6 of the verb plan wait for the user's word on
+order.
 
 ## What exists and was checked
 

@@ -10,8 +10,8 @@ reused, so no GPU and no training are needed. This is built and measured:
 
 | | Annual daylight, per room | Needs | Error against strict Radiance |
 |---|---|---|---|
-| **Multitude's method** (room table, sky mask, year sky) | 0.014 s | no GPU | 3.5 points on average |
-| Radiance, ordinary settings | 0.18 s | 16 CPU threads | 2.0 points on average |
+| **Multitude's method** (room table, sky mask, year sky, light off the street and neighbours) | 0.016 s | no GPU | 2.5 points on average |
+| Radiance, ordinary settings | 0.18 s | 16 CPU threads | 2.3 points on average |
 | Radiance, strict settings (the reference) | 0.77 s | 16 CPU threads | – |
 
 Measured on this 2019 Intel MacBook Pro, on 191 rooms cut into real massing on three New York lots,
@@ -73,6 +73,7 @@ design, and EnergyPlus is the check.
 |---|---|---|
 | **Foster + Partners Cyclops** | Free Grasshopper plugin on NVIDIA OptiX: sunlight hours, sky component, radiation, daylight factor, autonomy and illuminance. The firm says "up to 10,000 times faster" for sunlight hours, with no test case given. Its docs mention a CIE 171 benchmark. | **Not an engine for us.** It needs an NVIDIA card (this Mac has AMD and Intel), runs only inside Grasshopper, and the beta expires every 90 days. I found no programmable interface outside Grasshopper and could not read its terms of use. Worth trying through the Rhino panel on a Windows machine, as a cross-check. |
 | **Accelerad** (MIT) | GPU Radiance. Its thesis reports annual results 10 times faster than DAYSIM and 25 times faster than the five-phase method. | **Best GPU route to the reference.** Same physics as Radiance. Needs NVIDIA. Its licence is MIT's own, and bundled NVIDIA parts have their own terms, so read them before any commercial use. Last code change on GitHub: Feb 2023. |
+| **Foton** (MIT, read 8 Nov 2026) | Annual daylight on the GPU by Radiance's own daylight-coefficient method (light from each of the 145 sky patches to each point, then the year's skies), with its own Perez sky, so Radiance need not be installed. Metal on Apple silicon, Vulkan on Windows and Linux ray-tracing GPUs, and a slower CPU version with the same answers. Checked against converged Radiance on 106 models: daylight autonomy within 0.2 points on a typical room. Its page gives 6.1 s for 9,216 points on an M4 Pro. Takes plain geometry arrays as well as Honeybee models. Version 0.3, very new, written largely by an LLM against Radiance as its target. Daylight only: no energy or heat. | **Best candidate for "check precisely".** It would trace the real massing, neighbours and every room, instead of the stored room and a sky mask; at its quoted speed our 72,000 points would take about 45 s on Apple silicon. Not on this Mac: Metal needs Apple silicon, and this one has an Intel CPU with an AMD card, so it would run the CPU version, speed not measured (installing it was not approved in the session). Use its plain-array interface, not Honeybee (AGPL/GPL). Also a faster reference for E12 on a machine it runs well on. |
 | **ClimateStudio** | Paid Rhino plugin. Radiance-based path tracing and EnergyPlus; claims "1000x the speed" with no benchmark shown. | **The reference for what the modules should answer**, not something we can reuse. |
 | **Albedya** | French web tool. Site study, urban study with a heliodon, and a room study on EnergyPlus: overheating hours, energy, glazing sun. No mention of GPU or AI. | **Closest in spirit.** It suggests a useful, plain set of outputs. Prices were not on the pages I could read. |
 | **Autodesk Forma** | Autodesk says rapid wind and noise use machine learning. Daylight potential works from how much of the sky a facade area sees. | **Evidence for this approach:** its daylight potential is also sky exposure. I read search excerpts only; the page refused automated reading. |
@@ -92,7 +93,8 @@ use it: building on it would put this whole app under the AGPL. Our diagrams and
 2. **More room types:** depth and window share, because window share is the first thing a designer will
    want to change. About 25 s of Radiance per room type on this machine, then stored.
 3. **"Check with Radiance" on shortlisted options**, with the runtime and the difference from the fast
-   answer shown side by side.
+   answer shown side by side. Foton (above) could be the engine for it on a machine with a supported
+   GPU.
 4. **Instant feedback while dragging:** run the sky mask in the browser. three-gpu-pathtracer (MIT) and
    WebGPU work on any graphics card, including this Mac's, unlike OptiX.
 5. **Wind.** There is no physics shortcut here, so it is where a trained model pays. It needs a CFD
@@ -101,6 +103,7 @@ use it: building on it would put this whole app under the AGPL. Our diagrams and
 ## Sources
 
 - Cyclops: [Rhino blog](https://blog.rhino3d.com/2025/04/foster-partners-launches-cyclops-plugin.html), [docs](https://docs.cyclops.fosterandpartners.com/), [CIBSE Journal](https://www.cibsejournal.com/?p=34029), [NVIDIA case study](https://www.nvidia.com/en-us/case-studies/foster-partners/), [RIBA](https://www.riba.org/work/insights-and-resources/professional-features/ai-professional-features/how-does-a-new-free-digital-tool-help-architects-design-more-sustainable-buildings/)
+- Foton: [repository and README](https://github.com/snjsomnath/foton), [Python API](https://github.com/snjsomnath/foton/blob/main/docs/python-api.md), [installation and platforms](https://github.com/snjsomnath/foton/blob/main/docs/installation.md)
 - Accelerad: [project page](https://nljones.github.io/Accelerad), [thesis](https://nljones.github.io/mit_thesis.html), [MIT licence](https://web.mit.edu/SustainableDesignLab/projects/Accelerad/accelerad_eula.html)
 - ClimateStudio: [Solemma](https://www.solemma.com/climatestudio). Albedya: [site](https://www.albedya.fr). Forma: [Autodesk](https://www.autodesk.com/products/forma/environmental-impact-analysis). Infrared.city: [profile](https://datadrivenaec.com/tools/infrared-city)
 - NVIDIA: [PhysicsNeMo](https://github.com/NVIDIA/physicsnemo), [blueprint](https://developer.nvidia.com/blog/rapidly-create-real-time-physics-digital-twins-with-nvidia-omniverse-blueprints). [Autodesk XLB](https://github.com/Autodesk/XLB). [three-gpu-pathtracer](https://github.com/gkjohnson/three-gpu-pathtracer)
