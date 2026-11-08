@@ -86,6 +86,11 @@ export interface RoomResult {
   w?: number
   /** Wall-to-window ratio of this room's wall (from the brief's glazing and the room's facing). */
   wwr?: number
+  /** EN 17037 level reached (0 none, 1 minimum, 2 medium, 3 high) and share of floor at 300 lux. */
+  en?: number
+  en300?: number
+  /** Hours over the EN 16798-1 Category II adaptive limit. */
+  over_en?: number
   /** Daylight autonomy at each point of the floor grid: rows from the window inward, along (dx, dy). */
   pts?: number[][]
 }
@@ -96,6 +101,20 @@ export interface VerbSpec {
   multi: boolean
   summary: string
   params: Record<string, { default: number | string; help: string }>
+}
+
+export interface EnvelopeLayer { name: string; d_m: number; lam: number | null; vented: boolean; hatch: string }
+export interface SurfacePart { part: string; f_rsi: number | null; source: string; criterion: 'mould' | 'condensation'; need: number; ok: boolean | null }
+/** The facade's build-up, U-values and surface checks (backend envelope.py). */
+export interface EnvelopeInfo {
+  system: string; label: string; frame: string; glass: string; layout: string; wwr: number; sill_m: number; head_m: number
+  layers: EnvelopeLayer[]
+  facade: { u_wall: number; u_window: number; g_glass: number; frame_factor: number; vt: number; u_mean: number }
+  wall?: { u: number; u_layers: number; du_fixings: number; r_total: number }
+  window?: { u: number; glass_share: number }
+  curtain_wall?: { u: number; u_vision: number; u_spandrel: number; glass_share: number }
+  surface: { outside_c: number; inside_c: number; inside_rh: number; dew_point_c: number; t80_c: number; parts: SurfacePart[] }
+  sources: Record<string, string>
 }
 
 export interface LocalSite {
@@ -194,6 +213,8 @@ export const api = {
   city: () => call<Fc>('GET', '/city/candidates'),
   prepare: (bbl: string) => call<PreparedSite>('POST', `/sites/${bbl}/prepare`),
   climate: () => call<ClimateSummary>('GET', '/climate'),
+  envelope: (q: { system: string; frame: string; glass: string; layout: string; wwr: number }) =>
+    call<EnvelopeInfo>('GET', `/envelope?${new URLSearchParams(Object.entries(q).map(([k, v]) => [k, String(v)])).toString()}`),
   climateCharts: (bbl: string) => call<ClimateCharts>('GET', `/climate/charts?bbl=${encodeURIComponent(bbl)}`),
   verbs: () => call<VerbSpec[]>('GET', '/verbs'),
   fill: (pid: string) => call<OptionView>('POST', `/projects/${pid}/options/fill`, { defer: true }),

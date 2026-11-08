@@ -82,8 +82,9 @@ def _input_hashes(study: str, option: DesignOption, ctx: StudyContext,
         "passages": h(measured_passages(option)),
         # Metrics read the brief, but not the fields only the structure screen uses.
         "brief": h(ctx.brief.model_dump(exclude={"structural_system", "services_zone_m",
-                                                 "min_clear_height_m", "glazing"})),
-        "glazing": h(ctx.brief.glazing.model_dump()),
+                                                 "min_clear_height_m", "glazing",
+                                                 "envelope"})),
+        "glazing": h([ctx.brief.glazing.model_dump(), ctx.brief.envelope.model_dump()]),
         "context": ctx.context_hash,
         "zoning": h(ctx.zoning.model_dump() if ctx.zoning else None),
         "solar_days": h(ctx.solar_days),
@@ -137,7 +138,8 @@ def _compute(study: str, option: DesignOption, ctx: StudyContext, key: str,
         if study == "structure":
             return struct_mod.run_structure(option, ctx.brief, key)
         if study == "performance":
-            return perf_mod.run_performance(option, ctx.context, key, ctx.brief.glazing)
+            return perf_mod.run_performance(option, ctx.context, key, ctx.brief.glazing,
+                                            ctx.brief.envelope)
         m = runs["metrics"]
         return strat_mod.run_strategies(
             option, {x.key: x.value for x in m.metrics},

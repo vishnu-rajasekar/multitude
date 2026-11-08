@@ -51,7 +51,7 @@ def level_key(wwr: float) -> str:
     return f"w{wwr:.4f}"
 
 
-ADAPTER_VERSION = "daylight/0.4.0"  # 0.4: window layouts and WWR (windows.py)
+ADAPTER_VERSION = "daylight/0.6.0"  # 0.6: EN 17037 alongside LM-83
 
 # The assumed room. A residential room with typical finishes and low-e double glazing.
 ROOM = {
@@ -332,6 +332,38 @@ def point_shares(lux: np.ndarray) -> np.ndarray:
     return (lux >= LUX).mean(axis=1)
 
 
+# EN 17037 daylight provision through vertical openings: a target illuminance over half the
+# reference plane and a minimum over 95% of it, each for at least half of the daylight hours.
+EN_LEVELS = (("minimum", 300.0, 100.0), ("medium", 500.0, 300.0), ("high", 750.0, 500.0))
+
+
+def _read_union_sky(path) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """The year's sky for the hours either standard counts: LM-83's 8:00 to 18:00 and EN 17037's
+    daylight hours (the sky not dark). Returns the sky and where each standard's hours sit in it."""
+    full = np.load(path)["sky"]
+    day = full[1:].sum(axis=0) > 0
+    hours = np.flatnonzero(OCCUPIED | day)
+    pos = {h: i for i, h in enumerate(hours)}
+    return (full[:, hours], np.array([pos[h] for h in OCCUPIED_IDX]),
+            np.array([pos[h] for h in np.flatnonzero(day)]))
+
+
+def load_union_sky() -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    return _stored(SKY_PATH, _read_union_sky)
+
+
+def en17037(lux_day: np.ndarray) -> tuple[int, float]:
+    """The EN 17037 level a room reaches (0 none, 1 minimum, 2 medium, 3 high) and the share of
+    its floor reaching 300 lux for half of the daylight hours."""
+    level = 0
+    for k, (target, least, ) in enumerate((t, m) for _, t, m in EN_LEVELS):
+        over_t = ((lux_day >= target).mean(axis=1) >= 0.5).mean()
+        over_m = ((lux_day >= least).mean(axis=1) >= 0.5).mean()
+        if over_t >= 0.5 and over_m >= 0.95:
+            level = k + 1
+    return level, float(((lux_day >= 300.0).mean(axis=1) >= 0.5).mean())
+
+
 def sda(lux: np.ndarray) -> float:
     """Share of the room's points that reach 300 lux for at least half of the occupied hours."""
     return sda_of(point_shares(lux))
@@ -374,6 +406,7 @@ def window_sun(
     areas: dict,
     ground_reflect: float = 0.2,
     roof_masks: np.ndarray | None = None,
+    env: dict | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Solar watts through each room's window and absorbed by its opaque skin, rooms x 8760.
 
@@ -381,7 +414,13 @@ def window_sun(
     Ground light is half the ground's reflected light. Masks are rooms x 146; a row of zeros is no
     outlook, so no sun. Without roof masks a roof sees the whole sky.
     """
-    from .energy import ENVELOPE as e
+    from .energy import ENVELOPE
+
+    # Values may be per room (arrays), from each room's facade and windows (envelope.py).
+    e = {**ENVELOPE, **(env or {})}
+
+    def col(x):
+        return np.asarray(x, dtype=float).reshape(-1, 1) if np.ndim(x) else x
 
     v, omega = vec
     ghi = (sky[1:] * (omega[1:] * v[1:, 2])[:, None]).sum(axis=0)
@@ -391,11 +430,12 @@ def window_sun(
     cos[:, 0] = 0.0
     outlook = masks.max(axis=1) > 0.0
     on_wall = (((masks * cos * omega) @ sky) + ground) * outlook[:, None]
-    glass = e["g_window"] * e["frame_factor"] * e["incidence_factor"] * areas["window_m2"][:, None]
+    glass = (col(e["g_window"]) * col(e["frame_factor"]) * e["incidence_factor"]
+             * areas["window_m2"][:, None])
     win = glass * on_wall
-    wall_abs = (e["u_wall"] * areas["wall_m2"] * e["solar_absorb"] * e["surface_resist"])[
-        :, None
-    ] * on_wall
+    u_wall = np.asarray(e["u_wall"])
+    wall_abs = (u_wall * areas["wall_m2"] * e["solar_absorb"] * e["surface_resist"])[:, None]
+    wall_abs = wall_abs * on_wall
     on_roof = ghi if roof_masks is None else (roof_masks * v[:, 2] * omega) @ sky
     roof_abs = (e["u_roof"] * areas["roof_m2"] * e["solar_absorb"] * e["surface_resist"])[
         :, None

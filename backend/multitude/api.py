@@ -277,6 +277,22 @@ def climate_charts(bbl: str):
     return charts(round(lat, 3), round(lon, 3))
 
 
+@app.get("/api/envelope")
+def envelope(system: str = "rainscreen", frame: str = "aluminium", glass: str = "double_solar",
+             layout: str = "punched", wwr: float = 0.4):
+    """The facade's build-up, U-values and surface checks (envelope.py), for the Facade tab."""
+    from .climate import summary
+    from .envelope import FRAMES, GLASSES, SYSTEMS, describe
+    from .windows import MAX_WWR, MIN_WWR
+
+    known = system in SYSTEMS and frame in FRAMES and glass in GLASSES and layout in MAX_WWR
+    if not known:
+        raise HTTPException(422, "unknown facade system, frame, glass or window layout")
+    w = min(MAX_WWR[layout], max(MIN_WWR, wwr))
+    coldest = min(m["mean_c"] for m in summary()["monthly"])
+    return describe(system, frame, glass, layout, w, coldest)
+
+
 @app.get("/api/verbs")
 def verbs():
     from .verbs import catalogue

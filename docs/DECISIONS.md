@@ -322,3 +322,41 @@ structural system. The default is punched at 40% (the old assumed window was pun
 - **Energy** takes each room's glass area from its layout and ratio (energy 0.3).
 - **The 3D view** draws each room's wall solid with its windows cut out, so the layout and ratio
   can be seen on the model.
+
+**Envelope (8 Nov, step 4).** The brief also holds the facade system (rainscreen, curtain wall,
+masonry cavity, precast concrete), the window frame (aluminium, PVC-U, timber, steel) and the glass
+(double solar control, double low-e, triple). `envelope.py` works out, with sources:
+- **Wall U** by ISO 6946 from a generic build-up per system (after *Modern Construction
+  Envelopes*): a well-ventilated cavity and what is outside it are left out; ties and connectors
+  through the insulation add the Annex D correction; rainscreen brackets a declared 0.06.
+  Rainscreen 0.26, masonry cavity 0.19, precast 0.25 W/m²K (the old assumed wall was 0.36).
+- **Window U** by ISO 10077-1 for each window the layout draws: glass, frame and glass edge.
+  Aluminium frame values from the user's ABECE THERM model (Schueco AWS 70.HI); PVC-U, timber and
+  steel from the standard's tables (timber's Uf read off its figure, declared).
+- **Curtain wall U** by ISO 12631 with the ABECE FW 60+ module; with the module's own glass share
+  it gives 1.904 W/m²K against the 1.906 of the ABECE spreadsheet (a test).
+- **Cold surfaces** by ISO 13788 for the coldest month of the weather file, at 20 °C and 50%
+  inside as in ABECE: walls against mould (80% surface humidity), glass, frames and junctions
+  against the dew point. Junction factors exist only where ABECE modelled them in THERM (the
+  aluminium window and the curtain wall); other frames are shown "not assessed".
+- **Into the study:** per room, wall U, window U, the glass's g-value and the glass share of the
+  opening go into energy and sun; daylight scales with the glass's light transmittance times the
+  glass share (the tables were traced through unframed glass of 0.6). Default: rainscreen,
+  aluminium, double solar control. On the Ashford court, heating fell from 33 to 26 kWh/m² with
+  masonry cavity walls.
+- **Facade tab:** a section through one storey drawn from the same build-up, with each layer's
+  thickness and conductivity, the U-values and the surface checks.
+
+**Both standards (8 Nov, step 5; the user: "both standards, but one specific to the region will be
+used later").** The room study reports US and European measures side by side; the Daylight and
+Comfort tabs have a Standard switch for which one the tables and floor colours show.
+- **Daylight:** IES LM-83 as before (55% of the floor at 300 lux for half of 8:00 to 18:00), and
+  EN 17037 for vertical openings: half the floor at the target and 95% at the minimum, each for
+  half of the daylight hours (minimum 300/100, medium 500/300, high 750/500 lux). Daylight hours
+  are the hours the weather file's sky is not dark. Both come from one light calculation over the
+  union of their hours.
+- **Comfort:** ASHRAE 55 adaptive (80% acceptable) as before, and EN 16798-1 / ISO 17772-1
+  adaptive Category II: 0.33 x running mean + 18.8 + 3 K, the running mean weighted 0.8 a day,
+  applying from 10 to 30 °C.
+- Not yet: choosing the standard from the region, and EN 17037's other parts (view out, sunlight
+  exposure, glare).

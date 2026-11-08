@@ -20,20 +20,24 @@
   "version": "structure/0.3.0"
  },
  "performance.py": {
-  "fingerprint": "3962d831f1ac230e",
-  "version": "performance/0.5.0+{DAYLIGHT_VERSION}+{ENERGY_VERSION}"
+  "fingerprint": "24c4beb1319bede0",
+  "version": "?"
  },
  "daylight.py": {
-  "fingerprint": "90f238ae5e3a6fbd",
-  "version": "daylight/0.4.0"
+  "fingerprint": "5bce5cc9586ba925",
+  "version": "daylight/0.6.0"
  },
  "energy.py": {
-  "fingerprint": "394d4876aba7c51b",
-  "version": "energy/0.3.0"
+  "fingerprint": "477980997e9251a5",
+  "version": "energy/0.4.0"
  },
  "windows.py": {
   "fingerprint": "ab884b6774034337",
-  "version": "daylight/0.4.0"
+  "version": "daylight/0.6.0"
+ },
+ "envelope.py": {
+  "fingerprint": "63a30a5a399bb88a",
+  "version": "envelope/0.1.0"
  },
  "zoning.py": {
   "fingerprint": "cc9146b03aa27a3c",
