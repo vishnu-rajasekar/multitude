@@ -36,7 +36,9 @@ PORT = 8790
 URL = f"http://127.0.0.1:{PORT}/"
 LOT = "1016280057"  # 1578 Lexington Avenue, Manhattan (R7-2, C1-5 overlay)
 LOT_NAME = "1578 LEXINGTON"
-VIEW = {"width": 1440, "height": 900}
+# The app fills the video frame (1920 x 1080), captured at twice that and scaled down, so text and
+# lines stay sharp (the user's reference: the Bonobo demo).
+VIEW = {"width": 1920, "height": 1080}
 DPR = 2
 
 # A visible pointer: headless Chrome draws none, and a demo without one is hard to follow.
@@ -89,7 +91,7 @@ class Recorder:
         self.cdp.send("Page.screencastFrameAck", {"sessionId": f["sessionId"]})
 
     def start(self):
-        self.cdp.send("Page.startScreencast", {"format": "jpeg", "quality": 88,
+        self.cdp.send("Page.startScreencast", {"format": "jpeg", "quality": 95,
                                                "maxWidth": VIEW["width"] * DPR,
                                                "maxHeight": VIEW["height"] * DPR})
 
@@ -503,10 +505,9 @@ def script(page, rec: Recorder) -> None:
 # --------------------------------------------------------------------------------------- render
 
 W, H, FPS = 1920, 1080, 30
-WIN_H = 936
-WIN_W = round(WIN_H * 1.6)
-WIN_X, WIN_Y = (W - WIN_W) // 2, 38
-RADIUS = 14
+WIN_W, WIN_H = W, H  # the app fills the frame; captions sit over its foot
+WIN_X, WIN_Y = 0, 0
+RADIUS = 0
 EASE = 0.75  # seconds for the camera to move
 FONT_DIR = ROOT / "web" / "node_modules" / "@fontsource" / "geist-sans" / "files"
 BG_TOP, BG_BOTTOM = (22, 22, 27), (11, 11, 14)
@@ -548,7 +549,7 @@ def _region(look, view) -> tuple[float, float, float, float]:
     x0, x1 = WIN_X + x0 * sx, WIN_X + x1 * sx
     y0, y1 = WIN_Y + y0 * sx, WIN_Y + y1 * sx
     w, h = (x1 - x0) * 1.08, (y1 - y0) * 1.08 + 70  # room for the caption
-    w = max(w, h * W / H, W / 2.1)  # never closer than 2.1 times
+    w = max(w, h * W / H, W / DPR)  # never closer than the capture's own resolution
     h = w * H / W
     if w >= W:
         return (0.0, 0.0, float(W), float(H))
@@ -640,7 +641,7 @@ def render() -> None:
         mask = Image.new("L", part.size, 0)
         ImageDraw.Draw(mask).rounded_rectangle(
             [wx0 - vx0, wy0 - vy0, wx1 - vx0 - 1, wy1 - vy0 - 1], RADIUS * k, fill=255)
-        out.paste(part, (round(vx0), round(vy0)), mask)
+        out.paste(part, (round(vx0), round(vy0)), mask if RADIUS else None)
         return out
 
     def caption(out, text, alpha):
@@ -681,7 +682,7 @@ def render() -> None:
     ff = subprocess.Popen(
         [get_ffmpeg_exe(), "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24",
          "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-", "-c:v", "libx264", "-preset", "slow",
-         "-crf", "20", "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(mp4)],
+         "-crf", "18", "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(mp4)],
         stdin=subprocess.PIPE)
     n = math.ceil(total * FPS)
     poster_at = None

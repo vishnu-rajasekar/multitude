@@ -1,6 +1,9 @@
 # The demo video
 
-`multitude-demo.mp4`: about 104 seconds, 1920 x 1080, 30 fps, captions in the picture, no sound.
+`multitude-demo.mp4`: about 109 seconds, 1920 x 1080, 30 fps, captions in the picture, no sound.
+The app fills the whole frame, as in the Bonobo demo: the browser window is 1920 x 1080, captured at
+twice that (3840 x 2160) and scaled down, so text and thin lines stay sharp even when the camera eases
+in. The camera never zooms closer than the capture's own resolution. About 12 MB.
 `poster.png` is one frame of it. `embed.html` is the snippet for a website.
 
 It is the real app on 1578 Lexington Avenue, Manhattan (R7-2 with a C1-5 overlay), driven by
