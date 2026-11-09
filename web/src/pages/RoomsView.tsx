@@ -238,10 +238,28 @@ export function RoomsView({ rooms, masses, local, scale, layout = 'punched' }: {
     }
 
     // A near plane well away from the eye keeps depth precise enough for floors a few cm apart.
-    const camera = new THREE.PerspectiveCamera(30, 1, Math.max(1, reach * 0.05), reach * 40)
+    // A narrow lens, so the view reads close to a drawing.
+    const camera = new THREE.PerspectiveCamera(20, 1, Math.max(1, reach * 0.05), reach * 40)
     camera.up.set(0, 0, 1)
-    let az = -0.65, el2 = 0.62, dist = reach * 3.2
-    const target = new THREE.Vector3(0, 0, topZ / 3)
+    // Start in an isometric view of the building: 35.3 degrees up, looking 45 degrees across its
+    // longest side (not across north), from the corner nearest the south-west, the whole building
+    // in frame.
+    let side = 0, sideLen = 0
+    for (const m of masses) {
+      const r = m.footprint[0] as unknown as number[][]
+      for (let k = 0; k < r.length - 1; k++) {
+        const L = Math.hypot(r[k + 1][0] - r[k][0], r[k + 1][1] - r[k][1])
+        if (L > sideLen) { sideLen = L; side = Math.atan2(r[k + 1][1] - r[k][1], r[k + 1][0] - r[k][0]) }
+      }
+    }
+    const southWest = -0.65 - Math.PI / 2
+    let from = side + Math.PI / 4
+    while (from - southWest > Math.PI / 4) from -= Math.PI / 2
+    while (from - southWest <= -Math.PI / 4) from += Math.PI / 2
+    const across = Math.max(...pts.map((p) => Math.hypot(p[0] - ox, p[1] - oy)), 10)
+    let az = from + Math.PI / 2, el2 = Math.atan(1 / Math.SQRT2)
+    let dist = (Math.hypot(across, topZ / 2) / Math.sin((camera.fov * Math.PI) / 360)) * 1.02
+    const target = new THREE.Vector3(0, 0, topZ / 2)
     const render = () => {
       const c = Math.cos(el2)
       camera.position.set(target.x + dist * c * Math.sin(az), target.y - dist * c * Math.cos(az), target.z + dist * Math.sin(el2))

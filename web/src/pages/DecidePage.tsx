@@ -33,7 +33,7 @@ export function DecidePage({ s }: { s: Study }) {
     <div className="page page-decide">
       <div className="decide">
         <h1>Compare and hand over</h1>
-        <p className="lead">Same lot{views.some((v) => v.freshness.geometry === 'stale') ? '. Some options below were built before the latest brief' : ', same brief'}. {s.compare.length ? `${s.compare.length} options in the comparison.` : 'Add options from Design to compare them.'}</p>
+        <p className="lead">Same lot{views.some((v) => v.freshness.geometry === 'stale') ? '. Some options below were built before the latest brief' : ', same brief'}. {s.compare.length ? `${s.compare.length} ${s.compare.length === 1 ? "option" : "options"} in the comparison.` : 'Add options from Design to compare them.'}</p>
         {views.length ? (
           <table className="compare">
             <thead>

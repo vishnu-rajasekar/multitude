@@ -10,8 +10,9 @@ what each shot shows, its caption, how fast it plays and where the camera looks.
 server are cut out of the shot list, not sped up.
 
 Render edits those frames into docs/demo/multitude-demo.mp4 (1920 x 1080, 30 fps, H.264): the app
-in a window on a plain ground, the camera easing in to the part that matters, short captions, a
-title card at each end. Render alone can be rerun to change the edit without driving the app again.
+filling the frame, a gentle push in only where the page holds still, a short caption on each shot
+labelled with its step in the story, a title card at each end. Render alone can be rerun to change
+the edit without driving the app again.
 
 Everything shown is the real app doing real work; only the waiting is removed.
 """
@@ -82,6 +83,7 @@ class Recorder:
         self.frames: list[tuple[float, str]] = []
         self.shots: list[dict] = []
         self.cur: dict | None = None
+        self.step: list = [0, ""]  # the story's chapter: number and name
         cdp.on("Page.screencastFrame", self._frame)
 
     def _frame(self, f):
@@ -115,12 +117,16 @@ class Recorder:
         y1 = max(b["y"] + b["height"] for b in boxes) + pad
         return [max(0, x0), max(0, y0), min(VIEW["width"], x1), min(VIEW["height"], y1)]
 
+    def chapter(self, name: str):
+        """The next step of the story; its number and name sit beside each caption."""
+        self.step = [self.step[0] + 1, name]
+
     def shot(self, caption: str, look=None, speed: float = 1.0, settle: int = 150):
         """Start a shot. `look` is a page rectangle, or None for the whole window."""
         self.page.wait_for_timeout(settle)
         self.end()
         self.cur = {"t0": time.time(), "caption": caption, "speed": speed,
-                    "looks": [[time.time(), look]]}
+                    "looks": [[time.time(), look]], "step": list(self.step)}
 
     def look(self, rect):
         if self.cur:
@@ -133,7 +139,7 @@ class Recorder:
         c = self.cur
         self.end()
         self.cur = {"t0": time.time(), "caption": c["caption"], "speed": speed,
-                    "looks": [], "same": True}
+                    "looks": [], "same": True, "step": c.get("step")}
 
     def end(self):
         """End the shot: what follows until the next shot is cut out."""
@@ -255,44 +261,61 @@ def script(page, rec: Recorder) -> None:
 
     rec.start()
     mouse.move(700, 450)
+    shown = lambda: page.locator(".option-id").inner_text()  # noqa: E731
 
-    # 1. Site: every vacant R6 and R7 lot in the city.
-    rec.card("Multitude", "Massing for New York lots, from the zoning law up", 2.6)
+    def changed(was, timeout=60000):
+        page.wait_for_function(f"() => document.querySelector('.option-id')?.innerText !== {was!r}",
+                               timeout=timeout)
+
+    def pin():
+        """Add the shown option to the comparison; it joins with its studies run (cut out)."""
+        glide(page.get_by_role("button", name="Add to comparison"), click=True)
+        rec.end()
+        page.wait_for_function(
+            "() => document.querySelector('.panel-foot').innerText.includes('In comparison')",
+            timeout=180000)
+
+    rec.card("1578 Lexington Avenue", "What can we build on this corner lot, and how good is it?", 3.2)
+
+    # 1. Find a lot. The map's flight to the lot is cut out.
+    rec.chapter("Find a lot")
     rec.shot("Every vacant R6 and R7 lot in New York")
-    rec.wait(900)
+    rec.wait(1000)
     glide("input.search", click=True)
     page.keyboard.type(LOT_NAME, delay=60)
-    rec.wait(500)
+    rec.wait(600)
     glide(page.locator(".lot-list button", has_text=LOT_NAME), click=True)
+    rec.end()
     page.wait_for_selector(".lot-card", timeout=30000)
-    rec.wait(1800)
-    rec.look(rec.rect(".lot-card"))
-    rec.wait(1600)
+    page.wait_for_timeout(3500)
+    rec.shot("A corner lot on Lexington Avenue: 1,909 m², zoned R7-2")
+    rec.wait(2600)
 
-    # 2. Rules, read from the law.
+    # 2. Read the rules.
     glide(page.get_by_role("button", name="Study this lot →"), click=True)
     rec.end()
     page.wait_for_selector("table.limits", timeout=60000)
-    page.wait_for_timeout(2500)
+    page.wait_for_timeout(3000)
+    rec.chapter("Read the rules")
+    rec.shot("What the zoning allows, each limit cited to the law")
+    rec.wait(2800)
     uap = page.get_by_role("button", name="With affordable housing (UAP)")
-    rec.shot("Zoning read from the law, each limit cited", look=rec.rect("table.limits", uap))
-    rec.wait(2600)
     if uap.count():
-        rec.shot("Affordable housing bonus: more floor area, taller limits",
-                 look=rec.rect("table.limits", uap))
+        rec.shot("With affordable homes: more floor area, a taller envelope")
         glide(uap, click=True)
-        rec.wait(2200)
+        rec.wait(2400)
         glide(page.get_by_role("button", name="Standard"), click=True)
-        rec.wait(600)
+        rec.wait(700)
 
-    # 3. Brief and fill.
+    # 3. Set the brief.
     glide(page.get_by_role("button", name="Set the brief →"), click=True)
     rec.end()
     page.wait_for_selector(".capacity", timeout=10000)
     page.wait_for_timeout(600)
-    target = page.locator("input.target")
-    rec.shot("Set a target under the legal maximum", look=rec.rect(".capacity", "input.target"))
-    drag_slider(target, [5000])
+    rec.chapter("Set the brief")
+    rec.shot("Aim for 5,000 m², about 57 homes, under the legal maximum",
+             look=rec.rect(".capacity", "input.target", pad=60))
+    drag_slider(page.locator("input.target"), [5000])
     glide(page.get_by_role("button", name="Save brief"), click=True)
     rec.wait(500)
     glide(page.get_by_role("button", name="Fill the envelope to this target →"), click=True)
@@ -300,47 +323,45 @@ def script(page, rec: Recorder) -> None:
     page.wait_for_selector(".verdict", timeout=120000)
     page.wait_for_timeout(2500)
 
-    # 4. Design: recipes, live.
-    rec.shot("A recipe fills the envelope to the target")
-    rec.wait(2200)
-    rec.shot("Recipes, live: drag and the model follows",
-             look=rec.rect(".vp-host", ".seg.big"))
+    # 4. A first massing.
+    rec.chapter("First massing")
+    rec.shot("The envelope filled to the target: every check passes")
+    rec.wait(2600)
+    rec.shot("Keep it as option A")
+    pin()
+
+    # 5. Shape it: a court, too big, the smallest fix, a verb, a recipe change.
+    rec.chapter("Shape it")
+    rec.shot("Try a courtyard instead, for light and air")
     glide(page.locator(".seg.big button", has_text="Court"), click=True)
     rec.wait(900)
-    # A narrow lot: 9 m deep wings leave a court wider than the 12 m minimum.
-    drag_slider("Depth", [9])
+    drag_slider("Depth", [9])  # 9 m wings leave a court wider than the 12 m minimum
     drag_slider("Storeys", [10, 8])
     rec.wait(400)
-    shown = lambda: page.locator(".option-id").inner_text()  # noqa: E731
     was = shown()
     glide(page.get_by_role("button", name="Regenerate"), click=True)
     rec.end()
-    page.wait_for_function(f"() => document.querySelector('.option-id')?.innerText !== {was!r}",
-                           timeout=60000)
+    changed(was)
     page.wait_for_timeout(1800)
     repair = page.get_by_role("button", name="Find the smallest change that passes")
     if repair.count():
-        rec.shot("Breaks a rule? It says which, and finds the smallest fix",
-                 look=rec.rect(".vp-host", repair))
-        rec.wait(1600)
+        rec.shot("Too big: it names the broken rules and finds the smallest fix")
+        rec.wait(1800)
         glide(repair, click=True)
         rec.end()
         page.wait_for_selector(".repair .note", timeout=120000)
         page.wait_for_timeout(800)
-        rec.shot("Breaks a rule? It says which, and finds the smallest fix",
-                 look=rec.rect(".repair"))
-        rec.wait(1500)
+        rec.shot("Too big: it names the broken rules and finds the smallest fix")
+        rec.wait(1600)
         if page.locator(".repair .link-row").count():
             was = shown()
             glide(page.locator(".repair .link-row").first, click=True)
             rec.end()
-            page.wait_for_function(
-                f"() => document.querySelector('.option-id')?.innerText !== {was!r}",
-                timeout=60000)
+            changed(was)
             page.wait_for_timeout(1500)
-
-    # 5. A verb, then a change of recipe: the edit plays again.
-    rec.shot("Operative verbs: typed like a Rhino command", look=rec.rect(".vp-host"))
+            rec.shot("Too big: it names the broken rules and finds the smallest fix")
+            rec.wait(1500)
+    rec.shot("Open the corner with an operative verb, typed like a Rhino command")
     wing = page.locator(".mass", has_text="court.wing.E1").first
     if not wing.count():
         wing = page.locator(".mass").first
@@ -352,44 +373,40 @@ def script(page, rec: Recorder) -> None:
     cx, cy = top["x"] + top["width"] * 0.25, top["y"] + top["height"] * 0.27
     for dx, dy in [(0.1, -0.1), (-0.1, -0.1), (-0.1, 0.1), (0.1, 0.1)]:
         mouse.move(cx + dx * top["width"], cy + dy * top["height"], steps=24)
-        rec.wait(500)
+        rec.wait(450)
     was = shown()
     typed("NE")  # the corner by name, as Rhino takes an option typed at the prompt
     page.keyboard.press("Enter")
     rec.end()
-    page.wait_for_function(f"() => document.querySelector('.option-id')?.innerText !== {was!r}",
-                           timeout=60000)
+    changed(was)
     typed("SelNone")
     page.wait_for_timeout(1200)
-    rec.shot("Change the recipe: your edits play again on the new massing",
-             look=rec.rect(".vp-host", ".seg.big"))
-    rec.wait(800)
+    rec.shot("Open the corner with an operative verb, typed like a Rhino command")
+    rec.wait(1400)
+    rec.shot("Change the recipe, one storey lower: the notch is kept")
     now = float(page.get_by_label("Storeys", exact=True).input_value())
-    drag_slider("Storeys", [now + 2])
-    rec.wait(500)
+    drag_slider("Storeys", [now - 1])
+    rec.wait(400)
     was = shown()
     glide(page.get_by_role("button", name="Regenerate"), click=True)
     rec.end()
-    page.wait_for_function(f"() => document.querySelector('.option-id')?.innerText !== {was!r}",
-                           timeout=60000)
+    changed(was)
     page.wait_for_timeout(1500)
-    rec.shot("Change the recipe: your edits play again on the new massing")
+    rec.shot("Change the recipe, one storey lower: the notch is kept")
     rec.wait(1800)
-    rec.end()
-    page.get_by_role("button", name="Add to comparison").click()
-    page.wait_for_function(
-        "() => document.querySelector('.panel-foot').innerText.includes('In comparison')",
-        timeout=60000)
+    rec.shot("Keep it as option B")
+    pin()
 
-    # 6. Studies: daylight on the floors, the windows, the facade.
+    # 6. Test it: daylight, windows, the European standard, the wall, heating.
     page.get_by_role("button", name="Evaluate →").click()
     page.wait_for_selector(".tabs", timeout=60000)
     page.locator(".tabs button", has_text="daylight").click()
     page.wait_for_selector("[data-storey-table] td", timeout=180000)
     page.wait_for_selector(".rooms-view canvas", timeout=60000)
     page.wait_for_timeout(1500)
-    rec.shot("Annual daylight on every floor, checked against Radiance")
-    rec.wait(1800)
+    rec.chapter("Test it")
+    rec.shot("Annual daylight in every room, close to a full Radiance run")
+    rec.wait(2000)
     cut = page.get_by_label("Cut at storey")
     if cut.count():
         lo, hi = float(cut.get_attribute("min")), float(cut.get_attribute("max"))
@@ -397,31 +414,27 @@ def script(page, rec: Recorder) -> None:
     rec.wait(600)
     hero = page.locator(".hero-row").first
     before = hero.inner_text()
-    rec.shot("Change the windows: the light follows",
-             look=rec.rect(".rooms-view", "[data-glazing]"))
+    rec.shot("Ribbon windows instead: the light follows")
     glide(page.locator("[data-glazing]").get_by_role("button", name="Ribbon"), click=True)
     rec.end()
     page.wait_for_function("(b) => document.querySelector('.hero-row')?.innerText !== b",
                            arg=before, timeout=180000)
     page.wait_for_timeout(1500)
-    rec.shot("Change the windows: the light follows", look=rec.rect(".rooms-view", ".hero-row"))
+    rec.shot("Ribbon windows instead: the light follows")
     rec.wait(2200)
-    # EN 17037's other parts: view out, sunlight, glare, room by room.
-    rec.shot("EN 17037: view out, sunlight and glare, room by room",
-             look=rec.rect(".rooms-view", "[data-storey-table]"))
+    rec.shot("The European standard too: view out, sunlight and glare, room by room")
     glide(page.get_by_role("button", name="Europe (EN 17037, EN 16798-1)"), click=True)
     page.wait_for_selector("[data-en-parts]", timeout=60000)
     for name in ("View out", "Sunlight", "Glare"):
         glide(page.get_by_role("button", name=name, exact=True), click=True)
-        rec.wait(1600)
+        rec.wait(1500)
     rec.end()
     glide(page.locator(".tabs button", has_text="facade"), click=True)
     rec.end()
     page.wait_for_selector(".facade-section", timeout=60000)
     page.wait_for_timeout(1200)
-    rec.shot("Facade systems: build-up, U-values, cold spots", look=rec.rect(".section-board",
-                                                                             "[data-envelope]"))
-    rec.wait(1800)
+    rec.shot("Choose the wall: a masonry cavity, its U-values and cold-spot checks")
+    rec.wait(1200)
     glide(page.locator("[data-envelope]").get_by_role("button", name="Masonry cavity"), click=True)
     rec.end()
     page.wait_for_function(
@@ -429,25 +442,37 @@ def script(page, rec: Recorder) -> None:
         timeout=180000)
     page.wait_for_function("() => !document.body.innerText.includes('updating')", timeout=180000)
     page.wait_for_timeout(800)
-    rec.shot("Swap the wall: the section, U-values and checks follow",
-             look=rec.rect(".section-board", "[data-envelope]"))
+    rec.shot("Choose the wall: a masonry cavity, its U-values and cold-spot checks")
     rec.wait(2400)
     glide(page.locator(".tabs button", has_text="energy"), click=True)
     rec.end()
     page.wait_for_function("() => !document.body.innerText.includes('updating')", timeout=180000)
     page.wait_for_timeout(2000)
-    rec.shot("Heating and cooling with that wall, checked against EnergyPlus")
-    rec.wait(2400)
+    rec.shot("Heating and cooling with that wall and those windows, room by room")
+    rec.wait(2600)
 
-    # 7. Decide.
+    # 7. Decide. The new windows and wall changed the brief, so both options are studied again
+    # with them; the app does that on opening the comparison (cut out).
     page.get_by_role("button", name="Decide →").click()
     rec.end()
     page.wait_for_selector("table.compare", timeout=30000)
-    page.wait_for_timeout(1000)
-    rec.shot("Compare on the same numbers, then hand over", look=rec.rect("table.compare"))
-    rec.wait(2600)
+    page.reload()
+    page.wait_for_function("() => document.querySelectorAll('table.compare th a, table.compare"
+                           " thead th').length >= 2 && document.querySelector('table.compare')"
+                           ".innerText.includes('kWh')", timeout=300000)
+    page.wait_for_timeout(1500)
+    rec.chapter("Decide")
+    rec.shot("A and B on the same numbers: area, homes, sun, daylight, heating",
+             look=rec.rect("table.compare", pad=40))
+    rec.wait(3400)
+    rec.shot("Hand over to Rhino as a .3dm, or a decision sheet with every source")
+    with page.expect_download(timeout=60000):
+        glide(page.get_by_role("button", name="Download .3dm"), click=True)
+    rec.wait(2200)
 
-    # 8. Modelling, as in Rhino, on a fresh project on the same lot.
+    # 8. Or model it yourself, as in Rhino, on a fresh project on the same lot. Lot
+    # coordinates: x along the lot's long side, 0 to 60.4 m; y across it, 0 to 31.6 m. Both
+    # shapes stay inside the lot and under the 18.6 m base height.
     rec.end()
     pid = page.evaluate(
         "async (lot) => (await fetch('/api/projects', {method: 'POST', headers: {'Content-Type':"
@@ -457,33 +482,38 @@ def script(page, rec: Recorder) -> None:
     page.wait_for_selector(".vp-canvas", timeout=60000)
     page.wait_for_timeout(2500)
     typed("Perspective")
+    typed("ZE")  # the lot fills the view
     page.wait_for_timeout(800)
-    host = rec.rect(".vp-host", pad=0)
-    rec.shot("Model like Rhino: command line, snaps, construction planes", look=host)
-    typed("Polyline")
-    for q in ["4,6", "26,6", "26,20", "4,20"]:
-        typed(q, delay=35)
-    rec.look(rec.rect(".vp-line", ".vp-host", pad=0))
+    rec.chapter("Or model it yourself")
+    rec.shot("Model as in Rhino, on the lot: command line, snaps, construction planes")
+    # Right-drag down, as in Rhino: the view tilts to look more from above, over the neighbours.
+    host = page.locator(".vp-host").bounding_box()
+    hx, hy = host["x"] + host["width"] * 0.45, host["y"] + host["height"] * 0.4
+    mouse.move(hx, hy, steps=20)
+    mouse.down(button="right")
+    for i in range(1, 25):
+        mouse.move(hx + i * 0.6, hy + i * 2.2, steps=1)
+        page.wait_for_timeout(30)
+    mouse.up(button="right")
     rec.wait(500)
+    typed("Polyline")
+    for q in ["6,9", "26,9", "26,23", "6,23"]:
+        typed(q, delay=35)
+    rec.wait(400)
     typed("c")  # the underlined letter of Close
-    rec.look(host)
     typed("ExtrudeCrv")
-    typed("36")
-    page.wait_for_timeout(600)
-    typed("SelLast")
-    typed("ZS")
-    page.wait_for_timeout(900)
-    rec.shot("Real solids: twist it, bend it", look=host)
+    typed("18")
+    page.wait_for_timeout(800)
+    rec.shot("Real solids: twist and bend, with exact floor areas and checks")
     typed("SelLast")
     typed("Twist")
-    typed("15,13,0", delay=30)
-    typed("15,13,36", delay=30)
-    typed("70")
-    page.wait_for_timeout(1800)
+    typed("16,16,0", delay=30)
+    typed("16,16,18", delay=30)
+    typed("25")
+    page.wait_for_timeout(1500)
     typed("SelNone")
-    # A slab in front of the tower, toward the camera, picked from the Masses list.
     typed("Box")
-    for q in ["-16,2", "@8,30", "36"]:
+    for q in ["38,7", "@12,18", "15"]:
         typed(q, delay=30)
     page.wait_for_function("() => document.querySelectorAll('.mass').length >= 2", timeout=30000)
     page.wait_for_timeout(600)
@@ -491,15 +521,14 @@ def script(page, rec: Recorder) -> None:
     page.wait_for_timeout(400)
     typed("Bend")
     page.wait_for_timeout(300)
-    typed("-12,17,0", delay=30)  # an upright spine through the slab
-    typed("-12,17,36", delay=30)
-    typed("-16,17,18", delay=30)  # bent through a point to the side, about 48 degrees
+    typed("44,16,0", delay=30)  # an upright spine through the slab
+    typed("44,16,15", delay=30)
+    typed("47,16,10", delay=30)  # bent away from the twisted block, toward the lot's far side
     page.wait_for_timeout(1500)
-    typed("SelAll")
-    typed("ZS")
     typed("SelNone")
-    rec.wait(2000)
-    rec.card("Multitude", "Design first. Every number cited.", 2.6)
+    typed("ZE")  # both shapes on the whole lot
+    rec.wait(2600)
+    rec.card("Multitude", "From a vacant lot to a tested design. Every number cited.", 3.0)
 
 
 # --------------------------------------------------------------------------------------- render
@@ -508,7 +537,8 @@ W, H, FPS = 1920, 1080, 30
 WIN_W, WIN_H = W, H  # the app fills the frame; captions sit over its foot
 WIN_X, WIN_Y = 0, 0
 RADIUS = 0
-EASE = 0.75  # seconds for the camera to move
+EASE = 0.9  # seconds for the camera to move
+ZOOM = 1.25  # the closest the camera goes
 FONT_DIR = ROOT / "web" / "node_modules" / "@fontsource" / "geist-sans" / "files"
 BG_TOP, BG_BOTTOM = (22, 22, 27), (11, 11, 14)
 ACCENT = (255, 106, 51)
@@ -549,7 +579,7 @@ def _region(look, view) -> tuple[float, float, float, float]:
     x0, x1 = WIN_X + x0 * sx, WIN_X + x1 * sx
     y0, y1 = WIN_Y + y0 * sx, WIN_Y + y1 * sx
     w, h = (x1 - x0) * 1.08, (y1 - y0) * 1.08 + 70  # room for the caption
-    w = max(w, h * W / H, W / DPR)  # never closer than the capture's own resolution
+    w = max(w, h * W / H, W / ZOOM)  # a gentle push in at most: frames are enlarged
     h = w * H / W
     if w >= W:
         return (0.0, 0.0, float(W), float(H))
@@ -573,6 +603,7 @@ def render() -> None:
     times = [t for t, _ in frames]
     stage = _stage()
     cap_font = _font(500, 30)
+    step_font = _font(600, 20)
     title_font, sub_font = _font(600, 92), _font(400, 34)
 
     # Lay the shots end to end, with the camera's keys in output time.
@@ -644,11 +675,13 @@ def render() -> None:
         out.paste(part, (round(vx0), round(vy0)), mask if RADIUS else None)
         return out
 
-    def caption(out, text, alpha):
+    def caption(out, text, alpha, step=None):
         if not text or alpha <= 0:
             return out
         d = ImageDraw.Draw(out)
-        tw = d.textlength(text, font=cap_font)
+        tag = f"{step[0]}  {step[1].upper()}" if step and step[0] else ""
+        tagw = d.textlength(tag, font=step_font) + 28 if tag else 0
+        tw = d.textlength(text, font=cap_font) + tagw
         pw, ph = tw + 56, 62
         x0, y0 = (W - pw) / 2, H - ph - 34
         box = (round(x0), round(y0), round(x0 + pw), round(y0 + ph))
@@ -662,8 +695,11 @@ def render() -> None:
         layer = Image.new("RGBA", out.size, (0, 0, 0, 0))
         ld = ImageDraw.Draw(layer)
         ld.ellipse([x0 + 24, y0 + ph / 2 - 4, x0 + 32, y0 + ph / 2 + 4], fill=(*ACCENT, round(255 * alpha)))
-        ld.text((x0 + 42, y0 + ph / 2), text, font=cap_font, fill=(244, 244, 247, round(255 * alpha)),
-                anchor="lm")
+        if tag:
+            ld.text((x0 + 42, y0 + ph / 2 + 1), tag, font=step_font, fill=(*ACCENT, round(255 * alpha)),
+                    anchor="lm")
+        ld.text((x0 + 42 + tagw, y0 + ph / 2), text, font=cap_font,
+                fill=(244, 244, 247, round(255 * alpha)), anchor="lm")
         out.paste(layer, (0, 0), layer)
         return out
 
@@ -672,7 +708,8 @@ def render() -> None:
         d = ImageDraw.Draw(out)
         a = _smooth(min(t / 0.5, (s["seconds"] - t) / 0.5, 1.0))
         c = lambda v: tuple(round(x * a + y * (1 - a)) for x, y in zip(v, BG_TOP, strict=True))  # noqa: E731
-        d.rectangle([W / 2 - 260, H / 2 - 112, W / 2 - 238, H / 2 - 90], fill=c(ACCENT))
+        left = W / 2 - d.textlength(s["title"], font=title_font) / 2
+        d.rectangle([left - 4, H / 2 - 112, left + 18, H / 2 - 90], fill=c(ACCENT))
         d.text((W / 2, H / 2 - 30), s["title"], font=title_font, fill=c((246, 246, 248)), anchor="mm")
         d.text((W / 2, H / 2 + 52), s["sub"], font=sub_font, fill=c((160, 160, 170)), anchor="mm")
         return out
@@ -701,8 +738,8 @@ def render() -> None:
             last = j + 1 >= len(plan) or not plan[j + 1][2].get("same")
             fade_in = (t - a) / 0.3 if first else 1.0
             fade_out = (b - t) / 0.3 if last else 1.0
-            img = caption(img, s["caption"], _smooth(min(fade_in, fade_out, 1.0)))
-            if poster_at is None and "lot, from" not in s["caption"] and "Recipes" in s["caption"]:
+            img = caption(img, s["caption"], _smooth(min(fade_in, fade_out, 1.0)), s.get("step"))
+            if poster_at is None and "daylight" in s["caption"] and t - a > 1.5:
                 poster_at = f
                 img.save(OUT / "poster.png")
         ff.stdin.write(img.tobytes())
