@@ -36,8 +36,8 @@ PORT = 8790
 URL = f"http://127.0.0.1:{PORT}/"
 LOT = "1016280057"  # 1578 Lexington Avenue, Manhattan (R7-2, C1-5 overlay)
 LOT_NAME = "1578 LEXINGTON"
-# The app fills the video frame (1920 x 1080), captured at twice that and scaled down, so text and
-# lines stay sharp (the user's reference: the Bonobo demo).
+# The app fills the video frame (1920 x 1080), as in the user's reference, the Bonobo demo. Chrome's
+# screencast sends frames at the window's size even at DPR 2, so zoomed shots are enlarged.
 VIEW = {"width": 1920, "height": 1080}
 DPR = 2
 
