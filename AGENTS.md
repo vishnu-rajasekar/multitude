@@ -62,3 +62,11 @@ Suggested initial roles are Codex for setup/integration and Claude for architect
 ## Communication
 
 Use concise, concrete language. Explain what changed, why, how it was checked and what remains uncertain. Avoid inflated novelty or engineering claims. The user's writing preference is to avoid em dashes.
+
+## Simulation playground routing — 4 November 2026
+
+This repository owns **the existing architectural design application and its bounded studies**. The user has established a general agent-native simulation playground; CWFS is one study package, not the platform boundary.
+
+Before implementation, identify the task owner. The canonical navigation and six-milestone plan is [Noam start guide](/Users/apple/Desktop/DEV/noam/docs/PLAYGROUND_START_HERE.md). Platform architecture, shared contracts/runtime, node canvas/history, cross-domain studies, agent coordination and learning/experiment-selection policy belong in `/Users/apple/Desktop/DEV/noam`. Structural capabilities belong in `/Users/apple/Desktop/DEV/maxwell`; thermal/energy capabilities in `/Users/apple/Desktop/DEV/joule`; existing application/library changes stay with their owning repository. New domain repositories are scoped from Noam first.
+
+If the request belongs elsewhere, explain why, give the absolute owner path and a concise handoff, and redirect before editing implementation. Read-only discovery is allowed. Do not create a second orchestrator or silently edit sibling repositories. Explicitly authorised cross-repository tasks must name owners and file boundaries. Follow this repository's existing review, worktree, privacy, cost and numerical-evidence rules. Routing does not grant engineering approval or override those rules.
