@@ -1,6 +1,6 @@
 Fifth-round review, narrow scope. Your round-4 report is docs/reviews/2026-10-28-codex-review-4.md;
 Claude's response is the "Round 4" section of docs/reviews/2026-10-28-response.md. Review only
-`git diff d64f81a..HEAD`. Read-only: do not modify files. Run tests if your sandbox allows.
+`git diff c7cd260..HEAD`. Read-only: do not modify files. Run tests if your sandbox allows.
 
 1. For each of the 22 round-4 findings, say: fixed, partial or wrong, with evidence (rerun your
    counterexamples where you can).

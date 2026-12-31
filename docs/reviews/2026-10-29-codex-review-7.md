@@ -1,13 +1,13 @@
 ## Verdicts
 
-Reviewed only `aa27b64..HEAD` (`7caf7b0`), read-only. **One serious integration issue remains.** No other serious defects found in the scoped changes.
+Reviewed only `efb1f64..HEAD` (`6af0c56`), read-only. **One serious integration issue remains.** No other serious defects found in the scoped changes.
 
 | Item | Verdict | Evidence |
 |---|---|---|
 | F1: batched brief/edit responses | **Fixed** | Reran the actual hook with installed React/ReactDOM and deferred responses in a minimal DOM harness. The same batched sequence finishes on A at the baseline and correctly preserves edit B at HEAD. |
 | F2: walls between setback stations | **Partial** | Both original placements, X = 0.6–1.4 m and 0.4–1.2 m, now fail, requiring approximately 5.2 m clearance. Saved results can retain the old pass as current. See N1. |
 | F3: permissive coverage interpretation | **Partial** | Fresh analysis changes the original 50 × 80 m counterexample from definite failure to unassessed. Resolving the frontage still gives a coverage pass. Saved zoning retains the old bound. See N1. |
-| Fill coverage fix | **Fixed** | Reran the 20 × 50 m corner-lot control. Each portion meets its coverage limit; the worst coverage-to-limit ratio is approximately 0.9984. The final trace correctly reports success. This fix predates `aa27b64`, so it is verification of the requested baseline behavior. |
+| Fill coverage fix | **Fixed** | Reran the 20 × 50 m corner-lot control. Each portion meets its coverage limit; the worst coverage-to-limit ratio is approximately 0.9984. The final trace correctly reports success. This fix predates `efb1f64`, so it is verification of the requested baseline behavior. |
 
 ## New findings
 

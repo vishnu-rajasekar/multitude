@@ -1,4 +1,4 @@
-Reviewed HEAD `7caaedd`. No P1 finding established. No files were written. Concurrent working-tree changes appeared during review; findings below refer to HEAD.
+Reviewed HEAD `236dddf`. No P1 finding established. No files were written. Concurrent working-tree changes appeared during review; findings below refer to HEAD.
 
 1. **P2: Missing performance files prevent the entire API from starting.** [performance.py:58](/Users/apple/Desktop/DEV/Multitude/backend/multitude/performance.py:58)  
    Sky, room-table and weather files are read during import, outside study error handling. Simulating a missing `sky_jfk_mf1.npz` made importing `multitude.api` raise `FileNotFoundError`. The designer loses access to saved projects and modelling too. The daylight benchmark imports this module, so its missing-file rebuild path cannot recover that case.

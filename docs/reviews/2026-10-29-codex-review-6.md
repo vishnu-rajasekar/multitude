@@ -1,6 +1,6 @@
 ## Verdicts
 
-Reviewed only `6b62b18..HEAD` (`aa27b64`), read-only. **14 fixed, 6 partial. No item was shown to be wrong. Three substantive defects remain.**
+Reviewed only `609ef8a..HEAD` (`efb1f64`), read-only. **14 fixed, 6 partial. No item was shown to be wrong. Three substantive defects remain.**
 
 | Item | Verdict | Evidence |
 |---|---|---|

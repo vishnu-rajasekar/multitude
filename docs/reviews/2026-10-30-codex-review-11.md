@@ -1,4 +1,4 @@
-**All three counterexamples are fixed. One new P2 regression remains.** Reviewed `fd81b88..f74e2a1`; no files modified.
+**All three counterexamples are fixed. One new P2 regression remains.** Reviewed `034b08a..30f7386`; no files modified.
 
 | Item | Verdict and confirmation |
 |---|---|

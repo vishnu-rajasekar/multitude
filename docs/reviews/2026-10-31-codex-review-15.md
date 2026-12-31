@@ -1,4 +1,4 @@
-Reviewed `9c8a6b0`, read-only. Four original defects are fixed; one is partial. I reproduced three new regressions.
+Reviewed `461a40d`, read-only. Four original defects are fixed; one is partial. I reproduced three new regressions.
 
 | Original counterexample | Verdict | Rerun result |
 |---|---|---|

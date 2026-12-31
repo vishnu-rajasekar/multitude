@@ -1,6 +1,6 @@
 Fourth-round review of the Multitude repository, as an independent senior reviewer (computational
 design, zoning, geometry, building physics screening, full-stack). Claude Code wrote this code on
-28 Oct 2026 after the user agreed a new plan. Review `git diff 3a9f54c..HEAD` (the earlier code was
+28 Oct 2026 after the user agreed a new plan. Review `git diff df14d4d..HEAD` (the earlier code was
 reviewed in rounds 1 to 3). Read docs/STATUS.md, docs/DECISIONS.md (D11 to D14) and
 docs/DATA_REGISTER.md first. Read-only: do not modify files. Run `uv run pytest -q` and
 `uv run python evals/run_evals.py` if your sandbox allows.

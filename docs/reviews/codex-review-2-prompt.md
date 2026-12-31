@@ -1,7 +1,7 @@
 Second-round review. You reviewed this repository earlier; your findings are in
 docs/reviews/2026-10-28-codex-review.md and Claude's response is in
-docs/reviews/2026-10-28-response.md. Review the changes since commit ff5ecde
-(`git diff ff5ecde..HEAD`). Read-only: do not modify files. You may run `uv run pytest -q` and
+docs/reviews/2026-10-28-response.md. Review the changes since commit a0e5361
+(`git diff a0e5361..HEAD`). Read-only: do not modify files. You may run `uv run pytest -q` and
 `uv run python evals/run_evals.py` if your sandbox allows.
 
 1. For each of your 15 findings, say whether the fix is correct and complete, partial, or wrong,

@@ -1,6 +1,6 @@
 ## Verdicts
 
-Reviewed `d64f81a..6b62b18`, read-only. **16 findings fixed, 6 partial. Serious defects remain.** No round-4 finding was shown to be wrong.
+Reviewed `c7cd260..609ef8a`, read-only. **16 findings fixed, 6 partial. Serious defects remain.** No round-4 finding was shown to be wrong.
 
 | # | Round-4 finding | Verdict | Evidence |
 |---|---|---|---|
@@ -175,7 +175,7 @@ Reviewed `d64f81a..6b62b18`, read-only. **16 findings fixed, 6 partial. Serious 
 
 ## Checks run
 
-- Reviewed the requested committed diff at `6b62b18`, with surrounding code read only for context.
+- Reviewed the requested committed diff at `609ef8a`, with surrounding code read only for context.
 - **66 pytest tests passed**, with bytecode, capture and cache writes disabled. Six persistence-dependent tests were deselected.
 - **16 additional existing service tests passed in memory**, with `service.save()` disabled. Disk persistence was not tested.
 - **E1–E9 passed in memory**, without report or history writes.

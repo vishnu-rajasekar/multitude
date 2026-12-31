@@ -1,4 +1,4 @@
-Ninth-round review. Read-only: do not modify files. Review only `git diff 2242f3b..HEAD`.
+Ninth-round review. Read-only: do not modify files. Review only `git diff 512c1d5..HEAD`.
 
 What changed, in plain terms: an option used to save only its result. Now an option is a recipe
 plus a list of edits, replayed in order, then locks (backend/multitude/edits.py, service.py). Slow

@@ -1,4 +1,4 @@
-Reviewed `ef993ef`. **The original counterexamples are fixed. Two new serious defects reproduced.** No files changed.
+Reviewed `407cf0f`. **The original counterexamples are fixed. Two new serious defects reproduced.** No files changed.
 
 | Review 15 counterexample | Verdict | Current result |
 |---|---|---|

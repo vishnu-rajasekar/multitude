@@ -1,6 +1,6 @@
 Eighth-round review, very narrow. Your round-7 report is docs/reviews/2026-10-29-codex-review-7.md;
 Claude's response is the "Round 7" section of docs/reviews/2026-10-28-response.md. Review only
-`git diff 7caf7b0..HEAD`. Read-only: do not modify files.
+`git diff 6af0c56..HEAD`. Read-only: do not modify files.
 
 1. N1: rerun your serialize, migrate, freshness and refresh counterexamples for F2 and F3. Fixed,
    partial or wrong?

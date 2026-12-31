@@ -1,6 +1,6 @@
 ## Verdicts
 
-Reviewed only `7caf7b0..489fff8`, read-only.
+Reviewed only `6af0c56..7f40dcb`, read-only.
 
 - **N1 / F2: fixed.** Serialized old results migrate to zoning 0.3.0, become stale, and refresh under metrics 0.9.0. Both original wall placements now fail. The previously incorrect pass is replaced.
 - **N1 / F3: fixed.** The serialized old coverage failure becomes stale and refreshes to **unassessed**. Resolving the western frontage as a street and the northern edge as an attached neighbour still produces a coverage pass.

@@ -1,6 +1,6 @@
 ## Summary
 
-Reviewed `git diff 3a9f54c..HEAD` at `d64f81a`, without modifying files. The stacked floor-area and overlap fixes pass their controls, but significant defects remain in zoning checks, raised geometry, edit ordering and undo. Several normal interactions can return errors, replace the displayed edit or produce misleading results. I ran 54 tests successfully and all nine eval functions with persistence disabled; those checks do not cover the counterexamples below.
+Reviewed `git diff df14d4d..HEAD` at `c7cd260`, without modifying files. The stacked floor-area and overlap fixes pass their controls, but significant defects remain in zoning checks, raised geometry, edit ordering and undo. Several normal interactions can return errors, replace the displayed edit or produce misleading results. I ran 54 tests successfully and all nine eval functions with persistence disabled; those checks do not cover the counterexamples below.
 
 ## Findings
 

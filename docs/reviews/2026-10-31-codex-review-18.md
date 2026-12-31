@@ -1,4 +1,4 @@
-Found three defects in `7306d16`, ranked by severity. Coordinates below are metres.
+Found three defects in `898717a`, ranked by severity. Coordinates below are metres.
 
 1. **P1: Bend joins can grant excessive FAR and height.** [zoning.py:242](/Users/apple/Desktop/DEV/Multitude/backend/multitude/zoning.py:242)  
    Ran an L-shaped lot with vertices `(0,0),(100,0),(100,50),(50,50),(50,100),(0,100)` and wide street edges along the inward corner. The 30.48 m band included **199.37 m² beyond true distance**, adding **111.65 m² to the R7 floor-area cap**. Point `(25,25)` is 35.36 m from those street edges, yet receives a 25 m envelope instead of the narrow portion’s 22.86 m maximum. The same join also removes excessive buildable land when used for yards. A mixed wide/narrow street case inflated the corner coverage portion too.

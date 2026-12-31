@@ -1,6 +1,6 @@
 ## Verdicts
 
-Reviewed only `839fb4f..aa0be25`. Two medium issues remain: court measurement with wide passages, and overlapping option selections.
+Reviewed only `e2b71f9..6991798`. Two medium issues remain: court measurement with wide passages, and overlapping option selections.
 
 | Round-2 item | Verdict | Evidence |
 |---|---|---|

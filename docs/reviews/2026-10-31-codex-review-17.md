@@ -1,4 +1,4 @@
-Reviewed HEAD `05f231d`. No files changed.
+Reviewed HEAD `ba840d1`. No files changed.
 
 | Counterexample rerun | Verdict | Result |
 |---|---|---|

@@ -1,6 +1,6 @@
 Tenth-round review, narrow. Read-only: do not modify files. Your round-9 report is
 docs/reviews/2026-10-30-codex-review-9.md; my response is the "Round 9" section at the end of
-docs/reviews/2026-10-28-response.md. Review only `git diff cedf36c..HEAD`.
+docs/reviews/2026-10-28-response.md. Review only `git diff 4cec983..HEAD`.
 
 1. Rerun your counterexamples for findings 1 to 12. For each: fixed, partial or not fixed. Findings
    7, 10, 12 and parts of 4 are marked in the response as not tested by me: please run those.

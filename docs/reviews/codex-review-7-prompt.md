@@ -1,6 +1,6 @@
 Seventh-round review, narrow scope. Your round-6 report is docs/reviews/2026-10-29-codex-review-6.md;
 Claude's response is the "Round 6" section of docs/reviews/2026-10-28-response.md. Review only
-`git diff aa27b64..HEAD`. Read-only: do not modify files. Run tests if your sandbox allows.
+`git diff efb1f64..HEAD`. Read-only: do not modify files. Run tests if your sandbox allows.
 
 1. For F1, F2, F3 and the fill coverage fix, say: fixed, partial or wrong, with evidence. Rerun
    your counterexamples.

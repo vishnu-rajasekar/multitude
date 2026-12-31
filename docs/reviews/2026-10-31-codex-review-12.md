@@ -1,4 +1,4 @@
-Reviewed `49e64d8`. Found eight defects, ranked by severity. No files changed.
+Reviewed `cdf0b8e`. Found eight defects, ranked by severity. No files changed.
 
 1. **[P1] Draw can erase hand-drawn work on the next generation.**  
    [_start_of](/Users/apple/Desktop/DEV/Multitude/backend/multitude/service.py:220) clears all edits when its fallback keeps the finished geometry. Subsequent recipe generation discards that base.  

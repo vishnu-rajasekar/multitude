@@ -1,6 +1,6 @@
 ## Verdict per finding
 
-Reviewed through commit `839fb4f`. Most fixes are correct, but findings 5, 9 and 11 remain partial.
+Reviewed through commit `e2b71f9`. Most fixes are correct, but findings 5, 9 and 11 remain partial.
 
 | # | Verdict | Note |
 |---|---|---|

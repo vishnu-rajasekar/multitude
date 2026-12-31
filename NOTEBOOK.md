@@ -268,7 +268,7 @@ considered. It is what a design team would file at the end of RIBA Stage 1 or 2.
 "unassessed" and "declared" travel with the numbers.
 
 ### 25. Review loop, round two
-**Action:** Asked Codex to review only the fixes (`git diff ff5ecde..HEAD`), judge each of its
+**Action:** Asked Codex to review only the fixes (`git diff a0e5361..HEAD`), judge each of its
 own findings as fixed, partial or wrong, and check my response document for overclaiming.
 **Lesson:** Review, fix, re-review is a loop with a stopping rule: stop when a round finds nothing
 new and serious, not after a fixed number of rounds.

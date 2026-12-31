@@ -1,4 +1,4 @@
-Reviewed `b760a95` against its parent. I found one P1 and several P2 issues. I made no repository changes.
+Reviewed `538a5dd` against its parent. I found one P1 and several P2 issues. I made no repository changes.
 
 1. **P1: Lifted solids can become completely invisible to the sky mask.** [daylight.py:158](/Users/apple/Desktop/DEV/Multitude/backend/multitude/daylight.py:158)  
    Rays are tested against vertical edges only. A ray can enter through a mass’s underside and leave above its roof without crossing an edge within its height range. Reproduced with a window at `(0, 0, 1.5)` below a 200 × 200 m slab spanning z=3–6 m: **every mask entry returned 1.0**, although the slab blocks every sampled upward ray. This affects daylight and window solar gains. Test ray intersections with the full prism, including its horizontal faces.
